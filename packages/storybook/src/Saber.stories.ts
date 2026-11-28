@@ -276,7 +276,7 @@ function revealLoop(effect: SaberEffect, time: number): void {
     effect.params.start = easeInOut(Math.min(Math.max((t - 3.8) / 1.6, 0), 1));
 }
 
-export const logo: StoryObj = {
+export const presets: StoryObj = {
     play: ({ canvasElement }) => mount(canvasElement, false),
 };
 
