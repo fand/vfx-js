@@ -12,7 +12,9 @@ import {
     type ParticleEffect,
     type ParticleExplodeEffect,
     type PixelSortEffect,
+    SABER_PRESETS,
     type SaberEffect,
+    type SaberPresetName,
     type SourceChannel,
     SWIRL_PARTICLE_PALETTES,
     type SwirlParticleColorStop,
@@ -1058,7 +1060,15 @@ function addSwirlPaletteBindings(
 }
 
 /** Tweakpane for SaberEffect, bound to `effect.params`. */
-export function attachSaberPane(title: string, effect: SaberEffect): Pane {
+export function attachSaberPane(
+    title: string,
+    effect: SaberEffect,
+    selectors: {
+        preset?: SaberPresetName;
+        onPresetChange?: (preset: SaberPresetName) => void;
+        source?: SwirlSourceSelector;
+    } = {},
+): Pane {
     const container = document.createElement("div");
     container.className = PANE_CLASS;
     container.style.cssText =
@@ -1066,11 +1076,33 @@ export function attachSaberPane(title: string, effect: SaberEffect): Pane {
     document.body.appendChild(container);
 
     const pane = new Pane({ container, title, expanded: true });
+    const selection = { preset: selectors.preset ?? "electric" };
+    pane.addBinding(selection, "preset", {
+        options: Object.fromEntries(
+            Object.keys(SABER_PRESETS).map((key) => [key, key]),
+        ),
+    }).on("change", ({ value }) => {
+        effect.setParams({ preset: value });
+        selectors.onPresetChange?.(value);
+        pane.refresh();
+    });
+    if (selectors.source) {
+        const source = selectors.source;
+        const state = { source: source.value };
+        pane.addBinding(state, "source", {
+            options: Object.fromEntries(source.keys.map((key) => [key, key])),
+        }).on("change", ({ value }) => source.onChange(value));
+    }
     const p = effect.params;
     const range = (min: number, max: number, step: number) => ({
         min,
         max,
-        step,
+        // A step constraint rounds preset values during pane.refresh().
+        // Keep exact values; use the increment only for editing and formatting.
+        keyScale: step,
+        pointerScale: step,
+        format: (value: number) =>
+            value.toFixed(Math.max(0, Math.ceil(-Math.log10(step)))),
     });
 
     const line = pane.addFolder({ title: "Core" });
@@ -1085,12 +1117,12 @@ export function attachSaberPane(title: string, effect: SaberEffect): Pane {
     const brightness = pane.addFolder({ title: "Brightness flicker" });
     brightness.addBinding(p, "flickerIntensity", range(0, 1, 0.01));
     brightness.addBinding(p, "flickerSpeed", range(0, 30, 0.1));
-    brightness.addBinding(p, "flickerSeed", range(0, 10000, 1));
+    brightness.addBinding(p, "flickerSeed", { ...range(0, 10000, 1), step: 1 });
 
     const reveal = pane.addFolder({ title: "Reveal" });
     reveal.addBinding(p, "start", range(0, 1, 0.001));
     reveal.addBinding(p, "end", range(0, 1, 0.001));
-    reveal.addBinding(p, "segments", range(1, 8, 1));
+    reveal.addBinding(p, "segments", { ...range(1, 8, 1), step: 1 });
     reveal.addBinding(p, "fade", range(0, 300, 1));
 
     const glow = pane.addFolder({ title: "Glow" });
@@ -1103,7 +1135,7 @@ export function attachSaberPane(title: string, effect: SaberEffect): Pane {
             title: i === 3 ? "Layer 4 (Halo)" : `Layer ${i + 1}`,
             expanded: false,
         });
-        folder.addBinding(layer, "size", range(0, 200, 0.5));
+        folder.addBinding(layer, "size", range(0, 400, 0.5));
         folder.addBinding(layer, "intensity", range(0, 10, 0.01));
     });
 
@@ -1116,7 +1148,7 @@ export function attachSaberPane(title: string, effect: SaberEffect): Pane {
             expanded: false,
         });
         const d = p[key];
-        distortion.addBinding(d, "amount", range(0, 100, 0.5));
+        distortion.addBinding(d, "amount", range(0, 200, 0.5));
         distortion.addBinding(d, "type", {
             options: { Fluid: "fluid", Smoke: "smoke", Energy: "energy" },
         });
@@ -1126,21 +1158,22 @@ export function attachSaberPane(title: string, effect: SaberEffect): Pane {
             });
         }
         distortion.addBinding(d, "invert");
-        distortion.addBinding(d, "windSpeed", range(-240, 240, 1));
+        distortion.addBinding(d, "windSpeed", range(-500, 500, 1));
         distortion.addBinding(d, "windDirection", range(0, 360, 1));
         distortion.addBinding(d, "noiseSpeed", range(0, 3, 0.01));
-        distortion.addBinding(d, "noiseScale", range(1, 300, 1));
+        distortion.addBinding(d, "noiseScale", range(1, 1000, 1));
         distortion.addBinding(d, "noiseBias", range(0.1, 4, 0.01));
         distortion.addBinding(d, "noiseComplexity", {
             ...range(1, 8, 1),
+            step: 1,
             label: "Noise octaves",
         });
-        distortion.addBinding(d, "noiseAspectRatio", range(0.1, 5, 0.01));
+        distortion.addBinding(d, "noiseAspectRatio", range(0.1, 10, 0.01));
         distortion.addBinding(d, "motionBlur", {
             ...range(0, 0.25, 0.005),
             label: "Wind blur (s)",
         });
-        distortion.addBinding(d, "seed", range(0, 10000, 1));
+        distortion.addBinding(d, "seed", { ...range(0, 10000, 1), step: 1 });
     }
 
     const edge = pane.addFolder({ title: "Edge" });
@@ -1171,7 +1204,7 @@ export function attachSaberPane(title: string, effect: SaberEffect): Pane {
         label: "Saturation",
         ...range(0, 2, 0.01),
     });
-    output.addBinding(p, "source");
+    output.addBinding(p, "source", { label: "Show source" });
     output.addBinding(padState, "fullscreen").on("change", writePad);
     output.addBinding(padState, "pad", range(0, 400, 1)).on("change", writePad);
 
