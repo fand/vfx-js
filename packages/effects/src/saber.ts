@@ -713,7 +713,7 @@ export class SaberEffect implements Effect {
     #disposed = false;
     #readyKey = "";
     #readyParams: SaberParams | null = null;
-    #warnedError = false;
+    #warnedError: Error | null = null;
 
     constructor(initial: SaberOptions = {}) {
         this.params = {
@@ -797,11 +797,12 @@ export class SaberEffect implements Effect {
 
     #preparePrograms(ctx: EffectContext): void {
         // Live controls can select different shaders without setParams().
-        // Key only on what picks a shader, so scrolling and reveals do not plan again.
+        // Shaders depend on modes and on whether values are positive, zero or negative.
+        // Key only on that, so tweens, scrolling and reveals do not plan again.
         // A missed variant still renders; it just compiles when first drawn.
-        const { start, end, ...rest } = this.params;
+        const { start, end, color, ...rest } = this.params;
         const key = JSON.stringify([
-            rest,
+            shaderShape(rest),
             start > 0 || end < 1,
             this.#fuseWarps(ctx.dims),
             this.#regionKey.length > 0,
@@ -830,6 +831,19 @@ export class SaberEffect implements Effect {
         this.#preparePrograms(ctx);
         const programs = this.#programs;
         if (programs.isReady && !programs.error) {
+            // A failed link also reports isReady; its error lands a microtask later.
+            // Save the set as ready only once that is known.
+            if (!programs.isSettled) {
+                try {
+                    this.#render(ctx);
+                } catch (e) {
+                    // Next frame logs the error and draws the last ready set.
+                    if (!this.#readyParams) {
+                        throw e;
+                    }
+                }
+                return;
+            }
             if (programs.key !== this.#readyKey) {
                 this.#readyKey = programs.key;
                 this.#readyParams = structuredClone(this.params);
@@ -837,8 +851,8 @@ export class SaberEffect implements Effect {
             this.#render(ctx);
             return;
         }
-        if (programs.error && !this.#warnedError) {
-            this.#warnedError = true;
+        if (programs.error && programs.error !== this.#warnedError) {
+            this.#warnedError = programs.error;
             console.error(programs.error);
         }
         // Keep drawing the last ready configuration while new shaders compile.
@@ -848,7 +862,15 @@ export class SaberEffect implements Effect {
             return;
         }
         const params = this.params;
-        this.params = readyParams;
+        // Follow the current reveal and pad, so it does not jump back or miss outputRect().
+        const reveal = (p: SaberParams) => p.start > 0 || p.end < 1;
+        this.params = {
+            ...readyParams,
+            pad: params.pad,
+            ...(reveal(params) === reveal(readyParams)
+                ? { start: params.start, end: params.end }
+                : {}),
+        };
         try {
             this.#render(ctx);
         } finally {
@@ -948,6 +970,12 @@ export class SaberEffect implements Effect {
         if (reveal) {
             this.#updatePayload(ctx);
             usePayload = this.#payloadReady;
+        } else if (this.#payload) {
+            // Free the reveal targets; the next reveal makes them again.
+            this.#payload.dispose();
+            this.#arc?.dispose();
+            this.#payload = null;
+            this.#arc = null;
         }
         if (
             sourceChanged ||
@@ -1295,7 +1323,9 @@ export class SaberEffect implements Effect {
         this.#disposed = true;
         this.#traceMask?.dispose();
         this.#traceMask = null;
+        this.#payload?.dispose();
         this.#payload = null;
+        this.#arc?.dispose();
         this.#arc = null;
         this.#splat = null;
         this.#landed = null;
@@ -1309,6 +1339,7 @@ export class SaberEffect implements Effect {
         this.#field?.dispose();
         this.#field = null;
         this.#fieldWindow = [0, 0, 0, 0];
+        this.#core?.dispose();
         this.#core = null;
         this.#region = undefined;
         this.#regionKey = [];
@@ -1760,6 +1791,22 @@ function outputParam(
         : neutral;
 }
 
+// Keep modes; reduce numbers to their sign.
+function shaderShape(value: unknown): unknown {
+    if (typeof value === "number") {
+        return Number.isNaN(value) ? 0 : Math.sign(value);
+    }
+    if (Array.isArray(value)) {
+        return value.map(shaderShape);
+    }
+    if (value && typeof value === "object") {
+        return Object.fromEntries(
+            Object.entries(value).map(([k, v]) => [k, shaderShape(v)]),
+        );
+    }
+    return value;
+}
+
 function validateOptions(options: SaberOptions): void {
     const unknown = Reflect.ownKeys(options).filter(
         (key) => key !== "preset" && !Object.hasOwn(DEFAULT_PARAMS, key),
@@ -1770,6 +1817,14 @@ function validateOptions(options: SaberOptions): void {
             : "Use the current SaberParams controls; removed options have no compatibility aliases.";
         throw new TypeError(
             `Unknown Saber option${unknown.length === 1 ? "" : "s"}: ${unknown.map(String).join(", ")}. ${migration}`,
+        );
+    }
+    if (
+        options.glowLayers &&
+        options.glowLayers.length > DEFAULT_PARAMS.glowLayers.length
+    ) {
+        throw new RangeError(
+            `Saber has ${DEFAULT_PARAMS.glowLayers.length} glow layers; got ${options.glowLayers.length}.`,
         );
     }
     for (const group of ["coreDistortion", "glowDistortion"] as const) {

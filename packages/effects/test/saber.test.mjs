@@ -1583,3 +1583,81 @@ test("Saber replans live controls, but not layout moves or its animation clock",
     f.render(effect);
     assert.equal(f.draws.length, 0);
 });
+
+test("Saber does not replan when only magnitudes or color change", async () => {
+    const f = fixture();
+    const effect = new SaberEffect({ preset: "fire" });
+    let requests = 0;
+    f.ctx.createProgram = () => {
+        requests++;
+        return { isReady: true, ready: Promise.resolve() };
+    };
+    await effect.init(f.ctx);
+    f.render(effect);
+    const planned = requests;
+    effect.params.color = "#00ff88";
+    effect.params.glow *= 2;
+    effect.params.thickness += 1;
+    effect.params.glowLayers[0].intensity += 0.5;
+    f.render(effect);
+    assert.equal(requests, planned);
+    effect.dispose();
+});
+
+test("Saber logs each failed link and keeps drawing the last ready set", async () => {
+    const f = fixture();
+    const effect = new SaberEffect({ preset: "fire" });
+    await effect.init(f.ctx);
+    assert.ok(f.render(effect));
+    // Shaders of the ready set link; any other shader failed to link.
+    const linked = new Set(f.draws.map((d) => d.frag));
+    const draw = f.ctx.draw;
+    let throws = 0;
+    f.ctx.draw = (opts) => {
+        if (!linked.has(opts.frag)) {
+            throws++;
+            throw new Error("program failed to link");
+        }
+        draw(opts);
+    };
+    f.ctx.createProgram = () => {
+        const ready = Promise.reject(new Error("link failed"));
+        ready.catch(() => {});
+        return { isReady: true, ready };
+    };
+    const error = console.error;
+    const logged = [];
+    console.error = (e) => logged.push(e);
+    try {
+        effect.params.coreSoftness = 0;
+        effect.params.haloIntensity = 0;
+        // Before the link result is known, a failed draw skips the frame.
+        assert.doesNotThrow(() => f.render(effect));
+        assert.equal(throws, 1);
+        await Promise.resolve();
+        await Promise.resolve();
+        // Then the last ready set draws.
+        const fallback = f.render(effect);
+        assert.ok(fallback);
+        assert.ok(linked.has(fallback.frag));
+        assert.equal(throws, 1);
+        assert.equal(logged.length, 1);
+        // Another failing set logs again.
+        effect.params.haloIntensity = 100;
+        f.render(effect);
+        await Promise.resolve();
+        await Promise.resolve();
+        assert.ok(f.render(effect));
+        assert.equal(logged.length, 2);
+    } finally {
+        console.error = error;
+        effect.dispose();
+    }
+});
+
+test("Saber rejects more than four glow layers", () => {
+    assert.throws(
+        () => new SaberEffect({ glowLayers: [{}, {}, {}, {}, {}] }),
+        RangeError,
+    );
+});

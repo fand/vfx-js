@@ -5,6 +5,7 @@ export class SaberPrograms {
     #key = "";
     #programs: EffectProgram[] = [];
     #error: Error | null = null;
+    #settled = false;
 
     prepare(
         ctx: EffectContext,
@@ -39,11 +40,20 @@ export class SaberPrograms {
         this.#key = key;
         this.#programs = list;
         this.#error = null;
-        Promise.all(list.map((p) => p.ready)).catch((e: Error) => {
-            if (this.#programs === list) {
-                this.#error = e;
-            }
-        });
+        this.#settled = false;
+        Promise.all(list.map((p) => p.ready)).then(
+            () => {
+                if (this.#programs === list) {
+                    this.#settled = true;
+                }
+            },
+            (e: Error) => {
+                if (this.#programs === list) {
+                    this.#error = e;
+                    this.#settled = true;
+                }
+            },
+        );
     }
 
     get key(): string {
@@ -60,6 +70,11 @@ export class SaberPrograms {
         return this.#programs.map((p) => p.isReady).every(Boolean);
     }
 
+    /** Whether `error` is final for the current set; a failed link also reports isReady. */
+    get isSettled(): boolean {
+        return this.#settled;
+    }
+
     async ready(): Promise<void> {
         await Promise.all(this.#programs.map((p) => p.ready));
     }
@@ -69,5 +84,6 @@ export class SaberPrograms {
         this.#key = "";
         this.#programs = [];
         this.#error = null;
+        this.#settled = false;
     }
 }
