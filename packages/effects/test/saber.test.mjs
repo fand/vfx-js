@@ -954,16 +954,18 @@ test("all three glow layers distort regardless of effective radius", () => {
     });
     effect.init(f.ctx);
     f.render(effect);
-    const shares = () =>
-        f.draws.find((d) => d.uniforms.nearShares).uniforms.nearShares;
-    assert.deepEqual(shares(), [1, 1, 1, 1]);
-    assert.equal(
-        f.draws.find((d) => d.uniforms.glowPass === 1).uniforms.layered,
-        1,
+    // One combined glow enters the warp, so every layer moves with it.
+    const sum = () =>
+        f.draws.findLast((d) => d.uniforms.distortionBrightness >= 0).uniforms;
+    assert.ok(sum().weights.every((weight) => weight > 0));
+    assert.ok(
+        f.draws
+            .find((d) => d.uniforms.glowPass === 1)
+            .frag.includes("#define SCALAR_GLOW"),
     );
     effect.params.glowSizeMultiplier = 4;
     f.render(effect);
-    assert.deepEqual(shares(), [1, 1, 1, 1]);
+    assert.ok(sum().weights.every((weight) => weight > 0));
 });
 
 test("resize, layer changes and disposal release explicit targets without feedback", () => {
@@ -1178,11 +1180,8 @@ test("Halo borrows matching Core noise without owning it; stale grids fall back"
             f.ctx.src,
             { ...params, ...overrides },
             "halo",
-            false,
             undefined,
-            [1, 1, 1],
             [128, 96],
-            false,
             core,
         );
     const field = () => f.draws.at(-1).uniforms.noiseField;
@@ -1401,7 +1400,7 @@ test("fused Core modes reuse one composite across softness and shutter", () => {
     effect.dispose();
 });
 
-test("first Fire in a preset tour reuses an existing fused composite", () => {
+test("first Flame in a preset tour reuses an existing fused composite", () => {
     const f = fixture();
     const effect = new SaberEffect({ preset: "plasma" });
     effect.init(f.ctx);

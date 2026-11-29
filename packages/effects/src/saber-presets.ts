@@ -18,10 +18,6 @@ export type SaberPresetName =
 
 // Reset appearance on every selection, retaining source, edge, pad and reveal.
 const BASE = {
-    thickness: 2,
-    coreSoftness: 0,
-    coreBlendOnTop: false,
-
     flickerIntensity: 0,
     flickerSpeed: 12,
     flickerSeed: 0,

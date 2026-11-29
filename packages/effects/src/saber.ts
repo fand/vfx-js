@@ -14,10 +14,9 @@ import { padOutputRect } from "./_pad.js";
 import { coreBlurSigma } from "./_saber-blur.js";
 import { saberColorRamp } from "./_saber-color.js";
 import { GLSL_LINE_COVERAGE } from "./_saber-coverage.js";
-import { GLSL_SABER_FIELD } from "./_saber-field.js";
+import { GLSL_SABER_FIELD, hasLinearFloat32 } from "./_saber-field.js";
 import { saberFlickerGain } from "./_saber-flicker.js";
 import {
-    DEFAULT_DISTORTION,
     GLSL_SABER_LAYERS,
     type SaberDistortionParams,
     type SaberGlowLayer,
@@ -422,10 +421,9 @@ void main() {
 #else
         lights = texture(glowTex, uv);
 #ifdef SCALAR_GLOW
-        // Only the active group is warped. Reconstruct the stationary bypass
-        // and Halo from their cached base, preserving the former 16F store.
-        vec2 stationary = unpackHalf2x16(packHalf2x16(texture(glowBase, uv).ga));
-        lights = vec4(lights.r, stationary.x, 0.0, stationary.y);
+        // Only R is warped. Read Halo from the cached base at 16F precision.
+        float halo = unpackHalf2x16(packHalf2x16(vec2(texture(glowBase, uv).a, 0.0))).x;
+        lights = vec4(lights.r, 0.0, 0.0, halo);
 #endif
 #endif
 #ifdef WARPED_HALO
@@ -580,35 +578,20 @@ export type SaberOptions = Omit<
 // Distance-field support in CSS px. Preserve flood paths for core distortion.
 const FIELD_REACH = 96;
 
-// Light gain of the core line and the glow.
-const CORE_GAIN = 1;
-const GLOW_GAIN = 1;
-
+// Appearance comes from the neon preset, which sets every appearance key.
 const DEFAULT_PARAMS: SaberParams = {
-    color: "#3399ff",
-    gamma: 1,
-    brightness: 1,
-    saturation: 1,
-    coreSoftness: 0,
-    coreBlendOnTop: false,
-    haloIntensity: 100,
-    haloSize: 100,
-    flickerIntensity: 0,
-    flickerSpeed: 12,
-    flickerSeed: 0,
-    thickness: 2,
-    glow: 1,
-    glowLayers: [
-        { size: 3, intensity: 3 },
-        { size: 12, intensity: 6 },
-        { size: 36, intensity: 9 },
-        { size: 96, intensity: 12 },
-    ],
-    glowBias: 1,
-    glowSizeMultiplier: 1,
-    glowPreGamma: 1,
-    coreDistortion: { ...DEFAULT_DISTORTION },
-    glowDistortion: { ...DEFAULT_DISTORTION, composite: "distort", seed: 71 },
+    ...(SABER_PRESETS.neon as Omit<
+        SaberParams,
+        | "edge"
+        | "edgeThreshold"
+        | "source"
+        | "dynamic"
+        | "start"
+        | "end"
+        | "segments"
+        | "fade"
+        | "pad"
+    >),
     edge: "alpha",
     edgeThreshold: 0.5,
     source: true,
@@ -724,8 +707,6 @@ export class SaberEffect implements Effect {
                 ...layer,
             })) as SaberParams["glowLayers"],
         };
-        validateOptions(initial);
-        this.setParams(SABER_PRESETS.neon);
         this.setParams(initial);
     }
 
@@ -768,10 +749,7 @@ export class SaberEffect implements Effect {
             this.#readyKey = "";
             this.#readyParams = null;
             this.#warpComposer.invalidate();
-            this.#compactSupported = !!(
-                ctx.gl.getExtension("OES_texture_float_linear") &&
-                ctx.gl.getExtension("EXT_float_blend")
-            );
+            this.#compactSupported = hasLinearFloat32(ctx.gl);
             this.#dirty = true;
         });
         return ready;
@@ -779,10 +757,7 @@ export class SaberEffect implements Effect {
 
     #initTargets(ctx: EffectContext): void {
         this.#disposed = false;
-        this.#compactSupported = !!(
-            ctx.gl.getExtension("OES_texture_float_linear") &&
-            ctx.gl.getExtension("EXT_float_blend")
-        );
+        this.#compactSupported = hasLinearFloat32(ctx.gl);
         this.#compactField =
             this.#compactSupported &&
             this.params.start <= 0 &&
@@ -1064,7 +1039,6 @@ export class SaberEffect implements Effect {
                 originalCore,
                 this.params.coreDistortion,
                 "core",
-                false,
                 {
                     field,
                     compact: this.#compactField,
@@ -1073,9 +1047,7 @@ export class SaberEffect implements Effect {
                     lineWidth: !reveal && !soften ? thickness : 0,
                     reach: thickness + (soften ? softness + 2 : 0),
                 },
-                [1, 1, 1],
                 [originalCore.width, originalCore.height],
-                false,
                 undefined,
                 fuseWarps,
             );
@@ -1204,11 +1176,8 @@ export class SaberEffect implements Effect {
                     this.#glowBase,
                     this.params.glowDistortion,
                     "glow",
-                    true,
                     undefined,
-                    [1, 0, 0], // Packed active/bypass groups, Halo stays in A.
                     [core.width, core.height],
-                    true,
                     undefined,
                     fuseWarps,
                 );
@@ -1229,11 +1198,8 @@ export class SaberEffect implements Effect {
                         this.#glowBase,
                         this.params.coreDistortion,
                         "halo",
-                        false,
                         undefined,
-                        [1, 1, 1],
                         [core.width, core.height],
-                        false,
                         this.#glowPasses,
                         fuseWarps,
                     );
@@ -1290,8 +1256,8 @@ export class SaberEffect implements Effect {
                 ...(scalarGlowBase ? { glowBase: scalarGlowBase } : {}),
                 ...(haloTex ? { haloTex } : {}),
                 colorRamp: this.#colorRamp,
-                coreGain: CORE_GAIN * flickerGain,
-                glowGain: glowEnabled ? GLOW_GAIN * flickerGain : 0,
+                coreGain: flickerGain,
+                glowGain: glowEnabled ? flickerGain : 0,
                 source: source ? 1 : 0,
                 outputGamma: outputParam(this.params.gamma, 0.1, 10),
                 outputBrightness: outputParam(this.params.brightness, 0, 5),
@@ -1747,7 +1713,7 @@ function splatGeometry({
 }: TracedSource): EffectGeometry | null {
     let count = 0;
     for (const c of contours) {
-        count += c.t.length;
+        count += c.points.length / 2;
     }
     if (count === 0) {
         return null;
@@ -1757,7 +1723,7 @@ function splatGeometry({
     const sy = srcRect[3] / height;
     let o = 0;
     for (const c of contours) {
-        const arc = new Float64Array(c.t.length);
+        const arc = new Float64Array(c.points.length / 2);
         let length = 0;
         for (let i = 0; i < arc.length; i++) {
             arc[i] = length;
@@ -1767,7 +1733,7 @@ function splatGeometry({
                 (c.points[j * 2 + 1] - c.points[i * 2 + 1]) * sy,
             );
         }
-        for (let i = 0; i < c.t.length; i++) {
+        for (let i = 0; i < arc.length; i++) {
             position[o++] = srcRect[0] + (c.points[i * 2] + 0.5) * sx;
             position[o++] = srcRect[1] + (c.points[i * 2 + 1] + 0.5) * sy;
             position[o++] = arc[i] / Math.max(length, 1e-6);

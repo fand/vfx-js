@@ -51,3 +51,11 @@ vec4 sampleSaberField(sampler2D field, vec2 p) {
     return vec4(sampleSaberDistance(field, p), 0.0, 0.0, mix(mix(valid.x, valid.y, f.x), mix(valid.z, valid.w, f.x), f.y));
 }
 `;
+
+// Whether 32-bit float targets can be filtered and blended.
+export function hasLinearFloat32(gl: WebGL2RenderingContext): boolean {
+    return !!(
+        gl.getExtension("OES_texture_float_linear") &&
+        gl.getExtension("EXT_float_blend")
+    );
+}

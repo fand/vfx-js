@@ -1,15 +1,9 @@
 // Marching-squares contour tracer for binary masks.
-// It finds the closed boundary loops, with each vertex's position along its loop, so effects can animate along the outline.
+// It finds the closed boundary loops, so effects can animate along the outline.
 
 export type Contour = {
     /** Vertex positions as flat `[x0, y0, x1, y1, ...]`, texel units. */
     points: Float32Array;
-    /** Normalized arc length (0..1) at each vertex. */
-    t: Float32Array;
-    /** Total loop length in texels. */
-    length: number;
-    /** Signed loop area in texels²: positive for a filled region's outline, negative for a hole's. */
-    area: number;
 };
 
 // Directed segments per marching-squares case, oriented so the inside stays on the walk's left.
@@ -127,35 +121,12 @@ export function traceContours(
             continue;
         }
 
-        const n = loop.length;
-        const points = new Float32Array(n * 2);
-        const t = new Float32Array(n);
-        for (let i = 0; i < n; i++) {
+        const points = new Float32Array(loop.length * 2);
+        for (let i = 0; i < loop.length; i++) {
             points[i * 2] = ((loop[i] % strideX2) - 2) / 2;
             points[i * 2 + 1] = (Math.floor(loop[i] / strideX2) - 2) / 2;
         }
-
-        // Cumulative arc length, normalised over the closed loop, and the signed area.
-        let acc = 0;
-        let area2 = 0;
-        for (let i = 0; i < n; i++) {
-            t[i] = acc;
-            const j = (i + 1) % n;
-            const dx = points[j * 2] - points[i * 2];
-            const dy = points[j * 2 + 1] - points[i * 2 + 1];
-            acc += Math.hypot(dx, dy);
-            area2 +=
-                points[i * 2] * points[j * 2 + 1] -
-                points[j * 2] * points[i * 2 + 1];
-        }
-        if (acc <= 0) {
-            continue;
-        }
-        for (let i = 0; i < n; i++) {
-            t[i] /= acc;
-        }
-
-        contours.push({ points, t, length: acc, area: area2 / 2 });
+        contours.push({ points });
     }
 
     return contours;

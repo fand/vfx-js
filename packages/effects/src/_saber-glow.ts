@@ -7,7 +7,7 @@ import {
     remainingBlurSigma,
 } from "./_saber-blur.js";
 import { GLSL_LINE_COVERAGE } from "./_saber-coverage.js";
-import { GLSL_SABER_FIELD } from "./_saber-field.js";
+import { GLSL_SABER_FIELD, hasLinearFloat32 } from "./_saber-field.js";
 import type { SaberDeferredWarp } from "./_saber-warp.js";
 
 /** Independent procedural distortion. */
@@ -81,8 +81,6 @@ uniform vec2 windVelocity;
 uniform float motionBlur;
 uniform int glowPass;
 uniform int haloPass;
-uniform int layered;
-uniform vec3 layerShares;
 uniform float clock;
 uniform float amount;
 uniform float noiseScale;
@@ -173,7 +171,7 @@ vec3 lightAt(vec2 p) {
         * clamp((1.0 - p) * size + 0.5, 0.0, 1.0);
     vec4 sampled = texture(src, clamp(p, 0.0, 1.0));
     vec3 light = haloPass == 1 ? vec3(sampled.a) : sampled.rgb;
-    return (layered == 1 ? light * layerShares : vec3(light.r)) * inside.x * inside.y;
+    return vec3(light.r) * inside.x * inside.y;
 }
 
 
@@ -261,17 +259,6 @@ void main() {
         return;
     }
 #endif
-    if (amount <= 0.0) {
-        vec3 light = lightAt(uv);
-#ifdef SCALAR_GLOW
-        outColor = vec4(light.r, 0.0, 0.0, 1.0);
-#else
-        vec4 original = texture(src, uv);
-        if (layered == 1) light += original.rgb * (vec3(1.0) - layerShares);
-        outColor = vec4(light, layered == 1 ? original.a : 1.0);
-#endif
-        return;
-    }
     vec2 n = distortionAt(0.0);
     vec3 light;
     if (composite == 1) {
@@ -296,14 +283,11 @@ void main() {
             light /= 6.0;
         }
     }
-    // RGB retain the distorted/bypass groups; A is the undistorted Halo layer.
 #ifdef SCALAR_GLOW
-    // The final composite reads stationary channels; no need to sample them here.
+    // The final composite reads Halo from the glow base.
     outColor = vec4(light.r, 0.0, 0.0, 1.0);
 #else
-    vec4 original = texture(src, uv);
-    if (layered == 1) light += original.rgb * (vec3(1.0) - layerShares);
-    outColor = vec4(light, layered == 1 ? original.a : 1.0);
+    outColor = vec4(light, 1.0);
 #endif
 }
 `;
@@ -369,8 +353,8 @@ const FRAG_CACHED_CORE = noiseShaders(
             "#ifdef CORE_BOUNDS\n    if (coreMethod > 0) {\n    // The support",
         )
         .replace(
-            "#endif\n    if (amount <= 0.0)",
-            "    }\n#endif\n    if (amount <= 0.0)",
+            "#endif\n    vec2 n = distortionAt(0.0);",
+            "    }\n#endif\n    vec2 n = distortionAt(0.0);",
         ),
 ).cached;
 
@@ -406,7 +390,6 @@ export type SaberGlowLayers = {
     layer2: EffectRenderTarget;
     layer3: EffectRenderTarget;
     weights: number[];
-    nearShares: number[];
     outputSize: [number, number];
     layerScales: number[];
     preGamma: number;
@@ -415,7 +398,7 @@ export type SaberGlowLayers = {
     response: number;
 };
 
-export const GLSL_SABER_SAMPLE = `
+const GLSL_SABER_SAMPLE = `
 float layerAt(sampler2D image, float scale, vec2 outputSize) {
     vec2 size = vec2(textureSize(image, 0));
     if (scale == 1.0) return texture(image, uv).r;
@@ -449,7 +432,6 @@ uniform sampler2D layer1;
 uniform sampler2D layer2;
 uniform sampler2D layer3;
 uniform vec4 weights;
-uniform vec4 nearShares;
 uniform vec2 outputSize;
 uniform vec4 layerScales;
 uniform float preGamma;
@@ -478,9 +460,8 @@ vec4 sampleLayeredGlow() {
         amplified.x = 0.5 * (x.x + amplified.x);
         return min(amplified, 4096.0);
     }
-    float nearLight = dot(lights, nearShares);
-    float farLight = dot(lights, vec4(1.0) - nearShares);
-    return vec4(min(vec3(nearLight + farLight, nearLight, farLight), 4096.0), 1.0);
+    float sum = dot(lights, vec4(1.0));
+    return vec4(min(vec3(sum, sum, 0.0), 4096.0), 1.0);
 }
 `;
 
@@ -490,27 +471,15 @@ in vec2 uv;
 out vec4 outColor;
 ${GLSL_SABER_LAYERS}
 uniform float distortionBrightness;
-float sharedLight(float light, float share) {
-    if (share <= 0.0) return 0.0;
-    if (share >= 1.0) return light;
-    // Split transmission so Screen(active, bypass) preserves the original
-    // light even for partially protected layers.
-    return 1.0 - pow(max(1.0 - light, 0.0), share);
-}
 void main() {
     outColor = sampleLayeredGlow();
     // Screen the three bounded scalar layers before applying Glow noise.
-    // R carries the combined distorted group, G its stationary bypass, A Halo.
+    // R carries the combined glow, A Halo.
     // Core softening uses response=0 and keeps its linear sum unchanged.
     if (distortionBrightness >= 0.0) {
         vec3 light = clamp(outColor.rgb * distortionBrightness, 0.0, 1.0);
-        vec3 affected = vec3(sharedLight(light.r, nearShares.r),
-            sharedLight(light.g, nearShares.g), sharedLight(light.b, nearShares.b));
-        vec3 bypass = vec3(sharedLight(light.r, 1.0 - nearShares.r),
-            sharedLight(light.g, 1.0 - nearShares.g), sharedLight(light.b, 1.0 - nearShares.b));
         outColor.rgb = vec3(
-            1.0 - (1.0 - affected.r) * (1.0 - affected.g) * (1.0 - affected.b),
-            1.0 - (1.0 - bypass.r) * (1.0 - bypass.g) * (1.0 - bypass.b), 0.0);
+            1.0 - (1.0 - light.r) * (1.0 - light.g) * (1.0 - light.b), 0.0, 0.0);
     }
 }
 `;
@@ -524,7 +493,6 @@ export class SaberGlowPasses {
     #core: EffectRenderTarget | null = null;
     #output: EffectRenderTarget | null = null;
     #distortedGlow: EffectRenderTarget | null = null;
-    #scalarGlow = false;
     #noise: Partial<
         Record<
             "core" | "glow" | "halo",
@@ -547,21 +515,17 @@ export class SaberGlowPasses {
         src: EffectRenderTarget,
         params: Omit<SaberDistortionParams, "composite"> &
             Partial<Pick<SaberDistortionParams, "composite">>,
+        // Glow moves only R; the final composite reads Halo from src.
         kind: "core" | "glow" | "halo",
-        layered = false,
         bounds?: {
             field: EffectRenderTarget;
-            compact?: boolean;
-            origin?: readonly number[];
-            bufferSize?: readonly number[];
+            compact: boolean;
+            origin: readonly number[];
+            bufferSize: readonly number[];
             reach: number;
-            lineWidth?: number;
+            lineWidth: number;
         },
-        layerShares: readonly number[] = [1, 1, 1],
         outputSize: readonly number[] = [src.width, src.height],
-        // Packed Saber glow: only R moves; the final composite reads the
-        // stationary channels from src. General layered probes keep RGBA.
-        scalarGlow = false,
         // Halo may borrow Core's grid. Ownership stays with the Core passes;
         // different coordinates, evolution or noise settings fall back below.
         coreNoise?: SaberGlowPasses,
@@ -593,16 +557,14 @@ export class SaberGlowPasses {
             !defer &&
             target &&
             kind !== "core" &&
-            (target.width !== outputSize[0] ||
-                target.height !== outputSize[1] ||
-                (kind === "glow" && scalarGlow !== this.#scalarGlow))
+            (target.width !== outputSize[0] || target.height !== outputSize[1])
         ) {
             target.dispose();
             target = null;
         }
         if (!target) {
             target = ctx.createRenderTarget({
-                format: kind === "glow" && !scalarGlow ? "rgba16f" : "r16f",
+                format: "r16f",
                 ...(kind !== "core"
                     ? { size: [outputSize[0], outputSize[1]] as const }
                     : {}),
@@ -611,15 +573,15 @@ export class SaberGlowPasses {
                 this.#core = target;
             } else {
                 this.#distortedGlow = target;
-                this.#scalarGlow = scalarGlow;
             }
         }
         const angle = (params.windDirection * Math.PI) / 180;
         const distance = ctx.time * params.windSpeed;
         const composite =
             kind === "glow" ? (params.composite ?? "distort") : "distort";
+        const motionBlur = Math.max(0, Math.min(0.25, params.motionBlur));
         const fragment =
-            scalarGlow && kind === "glow"
+            kind === "glow"
                 ? FRAG_DISTORT_SCALAR
                 : bounds?.lineWidth && composite === "distort"
                   ? FRAG_DISTORT_CONTOUR
@@ -631,15 +593,9 @@ export class SaberGlowPasses {
                 ? {
                       contourField: bounds.field,
                       compactField: bounds.compact ? 1 : 0,
-                      fieldOrigin: [...(bounds.origin ?? [0, 0])],
-                      fieldBufferSize: [
-                          ...(bounds.bufferSize ?? [
-                              bounds.field.width,
-                              bounds.field.height,
-                          ]),
-                      ],
-                      signedCoreWidth:
-                          (bounds.lineWidth ?? 0) * ctx.dims.pixelRatio,
+                      fieldOrigin: [...bounds.origin],
+                      fieldBufferSize: [...bounds.bufferSize],
+                      signedCoreWidth: bounds.lineWidth * ctx.dims.pixelRatio,
                       supportReach:
                           (bounds.reach +
                               Math.SQRT2 *
@@ -648,11 +604,7 @@ export class SaberGlowPasses {
                                       1.5 ** Math.max(params.noiseBias, 0.05),
                                   ) *
                                   params.amount +
-                              Math.abs(params.windSpeed) *
-                                  Math.max(
-                                      0,
-                                      Math.min(0.25, params.motionBlur),
-                                  )) *
+                              Math.abs(params.windSpeed) * motionBlur) *
                               ctx.dims.pixelRatio +
                           8,
                   }
@@ -664,32 +616,17 @@ export class SaberGlowPasses {
                 outputSize[1] / ctx.dims.pixelRatio,
             ],
             noiseMargin: [
-                Math.max(
-                    0,
-                    Math.cos(angle) *
-                        params.windSpeed *
-                        Math.max(0, Math.min(0.25, params.motionBlur)),
-                ),
-                Math.max(
-                    0,
-                    Math.sin(angle) *
-                        params.windSpeed *
-                        Math.max(0, Math.min(0.25, params.motionBlur)),
-                ),
+                Math.max(0, Math.cos(angle) * params.windSpeed * motionBlur),
+                Math.max(0, Math.sin(angle) * params.windSpeed * motionBlur),
             ],
             wind: [Math.cos(angle) * distance, Math.sin(angle) * distance],
             windVelocity: [
                 Math.cos(angle) * params.windSpeed,
                 Math.sin(angle) * params.windSpeed,
             ],
-            motionBlur:
-                params.windSpeed !== 0
-                    ? Math.max(0, Math.min(0.25, params.motionBlur))
-                    : 0,
+            motionBlur: params.windSpeed !== 0 ? motionBlur : 0,
             glowPass: kind === "glow" ? 1 : 0,
             haloPass: kind === "halo" ? 1 : 0,
-            layered: layered ? 1 : 0,
-            layerShares: layerShares.slice(0, 3),
             // Isolated temporal correlations: ridged fields use a slower
             // evolution unit than Smoke. This is shared across all presets.
             clock:
@@ -714,138 +651,116 @@ export class SaberGlowPasses {
             composite: composite === "multiply" ? 1 : 0,
             polarity: params.invert ? -1 : 1,
         };
-        if (params.amount > 0) {
-            const width =
-                Math.ceil(
-                    (uniforms.bufferSize[0] +
-                        Math.abs(uniforms.windVelocity[0]) *
-                            uniforms.motionBlur) /
-                        2,
-                ) + 2;
-            const height =
-                Math.ceil(
-                    (uniforms.bufferSize[1] +
-                        Math.abs(uniforms.windVelocity[1]) *
-                            uniforms.motionBlur) /
-                        2,
-                ) + 2;
-            // Capture all inputs to distortionAt(0) and noiseGridOrigin(),
-            // including the host's content mapping. Light/coverage controls
-            // (amount, composite) do not change the grid.
-            const key = [
-                width,
-                height,
-                ctx.dims.pixelRatio,
-                ...ctx.dims.element,
-                ...ctx.dims.contentRect,
-                ...uniforms.bufferSize,
-                ...uniforms.noiseMargin,
-                ...uniforms.wind,
-                ...uniforms.windVelocity,
-                uniforms.clock,
-                uniforms.noiseScale,
-                uniforms.noiseBias,
-                uniforms.aspect,
-                uniforms.seed,
-                uniforms.complexity,
-                uniforms.noiseType,
-                uniforms.polarity,
-            ];
-            const shared =
-                kind === "halo" && coreNoise
-                    ? coreNoise.#noise.core
-                    : undefined;
-            const reusable =
-                shared?.gl === ctx.gl &&
-                shared.key.length === key.length &&
-                key.every((value, i) => value === shared.key[i]);
-            const shaders = noiseShaders(fragment);
-            let field: EffectRenderTarget;
-            if (reusable) {
-                this.#noise[kind]?.target.dispose();
-                delete this.#noise[kind];
-                field = shared.target;
-            } else {
-                let owned = this.#noise[kind]?.target;
-                if (
-                    owned &&
-                    (owned.width !== width || owned.height !== height)
-                ) {
-                    owned.dispose();
-                    owned = undefined;
-                }
-                owned ??= ctx.createRenderTarget({
-                    // Only RG carries the displacement. Keep 32-bit precision and
-                    // the existing float fallback without linear 32F support.
-                    ...(ctx.gl.getExtension("OES_texture_float_linear") &&
-                    ctx.gl.getExtension("EXT_float_blend")
-                        ? { format: "rg32f" as const }
-                        : { float: true }),
-                    size: [width, height],
-                });
-                this.#noise[kind] = { target: owned, key, gl: ctx.gl };
-                field = owned;
-                ctx.draw({
-                    frag: shaders.field,
-                    uniforms: { ...uniforms, noiseFieldPass: 1 },
-                    target: field,
-                });
-            }
-            const fusedCore = defer && kind === "core";
-            const warped = {
-                fragment: fusedCore ? FRAG_CACHED_CORE : shaders.cached,
-                uniforms: {
-                    ...uniforms,
-                    noiseField: field,
-                    ...(fusedCore
-                        ? {
-                              coreMethod: bounds
-                                  ? bounds.lineWidth && composite === "distort"
-                                      ? 2
-                                      : 1
-                                  : 0,
-                              // Uniform branches still declare these inputs for the
-                              // unbounded raster path. Never retain a stale sampler.
-                              contourField: bounds?.field ?? src,
-                              compactField: bounds?.compact ? 1 : 0,
-                              fieldOrigin: [...(bounds?.origin ?? [0, 0])],
-                              fieldBufferSize: [
-                                  ...(bounds?.bufferSize ?? [
-                                      src.width,
-                                      src.height,
-                                  ]),
-                              ],
-                              supportReach: uniforms.supportReach ?? 0,
-                              signedCoreWidth: uniforms.signedCoreWidth ?? 0,
-                          }
-                        : {}),
-                },
-            };
-            if (defer) {
-                if (kind === "core") {
-                    this.deferredCore = warped;
-                } else {
-                    this.deferred = warped;
-                }
-            } else {
-                ctx.draw({
-                    frag: warped.fragment,
-                    uniforms: warped.uniforms,
-                    target,
-                });
-            }
-        } else {
+        const width =
+            Math.ceil(
+                (uniforms.bufferSize[0] +
+                    Math.abs(uniforms.windVelocity[0]) * uniforms.motionBlur) /
+                    2,
+            ) + 2;
+        const height =
+            Math.ceil(
+                (uniforms.bufferSize[1] +
+                    Math.abs(uniforms.windVelocity[1]) * uniforms.motionBlur) /
+                    2,
+            ) + 2;
+        // Capture all inputs to distortionAt(0) and noiseGridOrigin(),
+        // including the host's content mapping. Light/coverage controls
+        // (amount, composite) do not change the grid.
+        const key = [
+            width,
+            height,
+            ctx.dims.pixelRatio,
+            ...ctx.dims.element,
+            ...ctx.dims.contentRect,
+            ...uniforms.bufferSize,
+            ...uniforms.noiseMargin,
+            ...uniforms.wind,
+            ...uniforms.windVelocity,
+            uniforms.clock,
+            uniforms.noiseScale,
+            uniforms.noiseBias,
+            uniforms.aspect,
+            uniforms.seed,
+            uniforms.complexity,
+            uniforms.noiseType,
+            uniforms.polarity,
+        ];
+        const shared =
+            kind === "halo" && coreNoise ? coreNoise.#noise.core : undefined;
+        const reusable =
+            shared?.gl === ctx.gl &&
+            shared.key.length === key.length &&
+            key.every((value, i) => value === shared.key[i]);
+        const shaders = noiseShaders(fragment);
+        let field: EffectRenderTarget;
+        if (reusable) {
             this.#noise[kind]?.target.dispose();
             delete this.#noise[kind];
-            if (defer) {
-                if (kind === "core") {
-                    this.deferredCore = { fragment, uniforms };
-                } else {
-                    this.deferred = { fragment, uniforms };
-                }
-            } else {
-                ctx.draw({ frag: fragment, uniforms, target });
+            field = shared.target;
+        } else {
+            let owned = this.#noise[kind]?.target;
+            if (owned && (owned.width !== width || owned.height !== height)) {
+                owned.dispose();
+                owned = undefined;
             }
+            owned ??= ctx.createRenderTarget({
+                // Only RG carries the displacement. Keep 32-bit precision and
+                // the existing float fallback without linear 32F support.
+                ...(hasLinearFloat32(ctx.gl)
+                    ? { format: "rg32f" as const }
+                    : { float: true }),
+                size: [width, height],
+            });
+            this.#noise[kind] = { target: owned, key, gl: ctx.gl };
+            field = owned;
+            ctx.draw({
+                frag: shaders.field,
+                uniforms: { ...uniforms, noiseFieldPass: 1 },
+                target: field,
+            });
+        }
+        const fusedCore = defer && kind === "core";
+        const warped = {
+            fragment: fusedCore ? FRAG_CACHED_CORE : shaders.cached,
+            uniforms: {
+                ...uniforms,
+                noiseField: field,
+                ...(fusedCore
+                    ? {
+                          coreMethod: bounds
+                              ? bounds.lineWidth && composite === "distort"
+                                  ? 2
+                                  : 1
+                              : 0,
+                          // Uniform branches still declare these inputs for the
+                          // unbounded raster path. Never retain a stale sampler.
+                          contourField: bounds?.field ?? src,
+                          compactField: bounds?.compact ? 1 : 0,
+                          fieldOrigin: [...(bounds?.origin ?? [0, 0])],
+                          fieldBufferSize: [
+                              ...(bounds?.bufferSize ?? [
+                                  src.width,
+                                  src.height,
+                              ]),
+                          ],
+                          supportReach: uniforms.supportReach ?? 0,
+                          signedCoreWidth: uniforms.signedCoreWidth ?? 0,
+                      }
+                    : {}),
+            },
+        };
+        if (defer) {
+            if (kind === "core") {
+                this.deferredCore = warped;
+            } else {
+                this.deferred = warped;
+            }
+        } else {
+            ctx.draw({
+                frag: warped.fragment,
+                uniforms: warped.uniforms,
+                target,
+            });
         }
         return target;
     }
@@ -944,7 +859,7 @@ export class SaberGlowPasses {
             (this.#down[0].width !== Math.max(1, Math.ceil(src.width / 2)) ||
                 this.#down[0].height !== Math.max(1, Math.ceil(src.height / 2)))
         ) {
-            this.releaseLayers();
+            this.#releaseLayers();
         }
         while (this.#down.length > depth) {
             this.#down.pop()?.dispose();
@@ -1103,11 +1018,10 @@ export class SaberGlowPasses {
             layerBias: [1, 1, 1, 1],
             inputGain: 1,
             response: 0,
-            nearShares: [1, 1, 1, 1],
         };
     }
 
-    releaseLayers(): void {
+    #releaseLayers(): void {
         for (const target of this.#down) {
             target.dispose();
         }
@@ -1124,7 +1038,7 @@ export class SaberGlowPasses {
     dispose(): void {
         this.deferred = null;
         this.deferredCore = null;
-        this.releaseLayers();
+        this.#releaseLayers();
         this.#noise.core?.target.dispose();
         this.#noise.halo?.target.dispose();
         this.#noise.glow?.target.dispose();
