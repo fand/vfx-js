@@ -136,10 +136,7 @@ async function createSource(
     }
 }
 
-type RevealLoop = (effect: SaberEffect, time: number) => void;
-
-async function mount(root: HTMLElement, loop?: RevealLoop): Promise<void> {
-    const reveal = loop !== undefined;
+async function mount(root: HTMLElement, reveal: boolean): Promise<void> {
     const stage = root.querySelector<HTMLElement>("[data-saber-stage]");
     const status = root.querySelector<HTMLElement>('[role="status"]');
     if (!stage || !status) {
@@ -226,7 +223,9 @@ async function mount(root: HTMLElement, loop?: RevealLoop): Promise<void> {
                 edgeThreshold: raster ? 0.35 : 0.5,
                 dynamic: nextSource === "video" || nextSource === "webcam",
             });
-            loop?.(effect, vfx.time);
+            if (reveal) {
+                revealLoop(effect, vfx.time);
+            }
             adding = vfx.add(next, { effect });
             await adding;
             if (!current()) {
@@ -255,7 +254,9 @@ async function mount(root: HTMLElement, loop?: RevealLoop): Promise<void> {
             dispose();
             return;
         }
-        loop?.(effect, vfx.time);
+        if (reveal) {
+            revealLoop(effect, vfx.time);
+        }
         frame = requestAnimationFrame(tick);
     };
     tick();
@@ -269,21 +270,10 @@ function revealLoop(effect: SaberEffect, time: number): void {
     effect.params.start = easeInOut(Math.min(Math.max((t - 3.8) / 1.6, 0), 1));
 }
 
-// Show the whole outline, then restart the reveal from nothing.
-function revealFromFullLoop(effect: SaberEffect, time: number): void {
-    const t = time % 5;
-    effect.params.start = 0;
-    effect.params.end = t < 2 ? 1 : easeInOut(Math.min((t - 2) / 2, 1));
-}
-
 export const presets: StoryObj = {
-    play: ({ canvasElement }) => mount(canvasElement),
+    play: ({ canvasElement }) => mount(canvasElement, false),
 };
 
 export const reveal: StoryObj = {
-    play: ({ canvasElement }) => mount(canvasElement, revealLoop),
-};
-
-export const revealFromFull: StoryObj = {
-    play: ({ canvasElement }) => mount(canvasElement, revealFromFullLoop),
+    play: ({ canvasElement }) => mount(canvasElement, true),
 };
