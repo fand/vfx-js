@@ -2,7 +2,11 @@ import { Backbuffer } from "./backbuffer.js";
 import type { Backend, BackendTexture, Uniforms } from "./backend.js";
 import type { GLRect } from "./gl-rect.js";
 import type { GlslVersion } from "./glsl-version.js";
-import { createPassMaterial, type Pass } from "./render-target.js";
+import {
+    createPassMaterial,
+    type Pass,
+    targetFormat,
+} from "./render-target.js";
 import type { VFXUniforms, VFXUniformValue } from "./types.js";
 import { Vec2, Vec4 } from "./vec.js";
 
@@ -124,7 +128,7 @@ export class PostEffectPass {
                     this.#size[0],
                     this.#size[1],
                     1,
-                    this.#float,
+                    targetFormat(backend, this.#float),
                 );
             } else {
                 this.#backbuffer = new Backbuffer(
@@ -132,7 +136,7 @@ export class PostEffectPass {
                     width,
                     height,
                     pixelRatio,
-                    this.#float,
+                    targetFormat(backend, this.#float),
                 );
             }
         }

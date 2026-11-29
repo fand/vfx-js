@@ -9,6 +9,7 @@ import type {
     ClearCommand,
     DrawCommand,
     PendingRead,
+    RenderTargetFormat,
     RenderTargetOpts,
     ShaderSource,
     TextureFilter,
@@ -34,7 +35,21 @@ const BufferUsage = { COPY_DST: 0x08, UNIFORM: 0x40 } as const;
 const FRAGMENT_STAGE = 0x2;
 
 const SCREEN_FORMAT: GPUTextureFormat = "rgba8unorm";
-const FLOAT_FORMAT: GPUTextureFormat = "rgba16float";
+
+const GPU_FORMATS: Record<RenderTargetFormat, GPUTextureFormat> = {
+    rgba8: "rgba8unorm",
+    r16f: "r16float",
+    rg16f: "rg16float",
+    rgba16f: "rgba16float",
+    rgba32f: "rgba32float",
+    rg32f: "rg32float",
+};
+
+// Optional features that 32-bit float targets need.
+const FLOAT32_FEATURES: GPUFeatureName[] = [
+    "float32-filterable",
+    "float32-blendable",
+];
 
 // Uniforms the player always passes; a shader may leave them out.
 const BUILTIN_UNIFORMS = new Set([
@@ -53,6 +68,14 @@ const BUILTIN_UNIFORMS = new Set([
     "backbuffer",
     "passIndex",
 ]);
+
+function isFloat32(format: RenderTargetFormat): boolean {
+    return format === "rgba32f" || format === "rg32f";
+}
+
+function hasFloat32(device: GPUDevice): boolean {
+    return FLOAT32_FEATURES.every((f) => device.features.has(f));
+}
 
 function unsupported(feature: string): Error {
     return new Error(
@@ -142,8 +165,7 @@ class GPURenderTargetHandle implements BackendRenderTarget {
     width: number;
     height: number;
     readonly samples = 1;
-    readonly float: boolean;
-    readonly format: GPUTextureFormat;
+    readonly format: RenderTargetFormat;
     readonly texture: GPUTextureHandle;
     readonly depthTexture = null;
     readonly #backend: WebGPUBackend;
@@ -152,13 +174,12 @@ class GPURenderTargetHandle implements BackendRenderTarget {
         backend: WebGPUBackend,
         width: number,
         height: number,
-        float: boolean,
+        format: RenderTargetFormat,
     ) {
         this.#backend = backend;
         this.width = Math.max(1, Math.floor(width));
         this.height = Math.max(1, Math.floor(height));
-        this.float = float;
-        this.format = float ? FLOAT_FORMAT : SCREEN_FORMAT;
+        this.format = format;
         this.texture = new GPUTextureHandle(backend, null);
         this.texture.needsUpdate = false;
     }
@@ -223,7 +244,11 @@ async function requestDevice(context: GPUCanvasContext): Promise<Device> {
     if (!adapter) {
         throw new Error("[VFX-JS] WebGPU found no GPU adapter.");
     }
-    const device = await adapter.requestDevice();
+    const device = await adapter.requestDevice({
+        requiredFeatures: FLOAT32_FEATURES.filter((f) =>
+            adapter.features.has(f),
+        ),
+    });
     context.configure({
         device,
         format: navigator.gpu.getPreferredCanvasFormat(),
@@ -276,6 +301,7 @@ export class WebGPUBackend implements Backend {
     #canvas: HTMLCanvasElement;
     #context: GPUCanvasContext;
     #gpu: Device;
+    #float32: boolean;
     #isLost = false;
     #disposed = false;
     #onLost = new Set<() => void>();
@@ -301,12 +327,13 @@ export class WebGPUBackend implements Backend {
         this.#canvas = canvas;
         this.#context = context;
         this.#gpu = gpu;
+        this.#float32 = hasFloat32(gpu.device);
         this.#emptyTexture = this.createTexture() as GPUTextureHandle;
         this.#screen = new GPURenderTargetHandle(
             this,
             canvas.width,
             canvas.height,
-            false,
+            "rgba8",
         );
         this.#targets.add(this.#screen);
         this.allocateTarget(this.#screen);
@@ -366,6 +393,11 @@ export class WebGPUBackend implements Backend {
         return texture instanceof GPUTextureHandle && texture.backend === this;
     }
 
+    // Fixed at creation, so targets and prepared pipelines agree after a restore.
+    floatFormat(): RenderTargetFormat {
+        return this.#float32 ? "rgba32f" : "rgba16f";
+    }
+
     createRenderTarget(
         width: number,
         height: number,
@@ -374,12 +406,14 @@ export class WebGPUBackend implements Backend {
         if (opts.depth || opts.mipmap || opts.samples === 4) {
             throw unsupported("Depth, mipmaps and MSAA on render targets");
         }
-        const target = new GPURenderTargetHandle(
-            this,
-            width,
-            height,
-            opts.float ?? false,
-        );
+        const format = opts.format ?? "rgba8";
+        // Shaders sample every texture with a filtering sampler.
+        if (isFloat32(format) && !this.#float32) {
+            throw new Error(
+                `[VFX-JS] ${format} render targets need the WebGPU features ${FLOAT32_FEATURES.join(" and ")}.`,
+            );
+        }
+        const target = new GPURenderTargetHandle(this, width, height, format);
         const wrap = opts.wrap;
         if (wrap !== undefined) {
             target.texture.wrapS = typeof wrap === "string" ? wrap : wrap[0];
@@ -415,11 +449,10 @@ export class WebGPUBackend implements Backend {
     prepare(
         program: BackendProgram,
         blend: BlendMode,
-        float: boolean,
+        formats: readonly RenderTargetFormat[],
     ): boolean {
         const { entry } = program as GPUProgramHandle;
-        const format = float ? FLOAT_FORMAT : SCREEN_FORMAT;
-        return this.#pipeline(entry, blend, format).pipeline !== null;
+        return this.#pipeline(entry, blend, formats).pipeline !== null;
     }
 
     createGeometry(): BackendGeometry {
@@ -484,11 +517,9 @@ export class WebGPUBackend implements Backend {
         }
         const rt = target ?? this.#screen;
         const entry = (command.program as GPUProgramHandle).entry;
-        const pipeline = this.#pipeline(
-            entry,
-            command.blend,
+        const pipeline = this.#pipeline(entry, command.blend, [
             rt.format,
-        ).pipeline;
+        ]).pipeline;
         const view = rt.texture.view;
         if (!pipeline || !view) {
             return;
@@ -558,7 +589,7 @@ export class WebGPUBackend implements Backend {
         this.#retire(target.texture.gpu);
         const gpu = this.#gpu.device.createTexture({
             size: [target.width, target.height],
-            format: target.format,
+            format: GPU_FORMATS[target.format],
             usage:
                 TextureUsage.RENDER_ATTACHMENT |
                 TextureUsage.TEXTURE_BINDING |
@@ -699,9 +730,9 @@ export class WebGPUBackend implements Backend {
     #pipeline(
         entry: ShaderEntry,
         blend: BlendMode,
-        format: GPUTextureFormat,
+        formats: readonly RenderTargetFormat[],
     ): PipelineState {
-        const key = `${blend}|${format}`;
+        const key = `${blend}|${formats.join(",")}`;
         let state = entry.pipelines.get(key);
         if (state) {
             return state;
@@ -717,7 +748,10 @@ export class WebGPUBackend implements Backend {
                 vertex: { module: vertexModule },
                 fragment: {
                     module: entry.module,
-                    targets: [{ format, blend: blendState(blend) }],
+                    targets: formats.map((format) => ({
+                        format: GPU_FORMATS[format],
+                        blend: blendState(blend),
+                    })),
                 },
                 primitive: { topology: "triangle-list" },
             })
@@ -885,6 +919,15 @@ export class WebGPUBackend implements Backend {
             return;
         }
         this.#gpu = gpu;
+        if (
+            this.#float32 &&
+            !hasFloat32(gpu.device) &&
+            [...this.#targets].some((t) => isFloat32(t.format))
+        ) {
+            console.error(
+                `[VFX-JS] The restored WebGPU device lacks ${FLOAT32_FEATURES.join(" or ")}. 32-bit float render targets will not draw.`,
+            );
+        }
         this.#samplers.clear();
         this.#uniformBuffers.clear();
         for (const [code, entry] of this.#shaders) {

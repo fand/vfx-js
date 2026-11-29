@@ -2,6 +2,7 @@ import type {
     Backend,
     BackendRenderTarget,
     BackendTexture,
+    RenderTargetFormat,
     TextureFilter,
     TextureWrap,
 } from "./backend.js";
@@ -24,7 +25,7 @@ export class Backbuffer {
         width: number,
         height: number,
         pixelRatio: number,
-        float: boolean | undefined,
+        format: RenderTargetFormat,
         opts: {
             wrap?: TextureWrap | readonly [TextureWrap, TextureWrap];
             filter?: TextureFilter;
@@ -40,7 +41,7 @@ export class Backbuffer {
         const pwidth = width * pixelRatio;
         const pheight = height * pixelRatio;
         const fbOpts = {
-            float,
+            format,
             wrap: opts.wrap,
             filter: opts.filter,
             mipmap: opts.mipmap,

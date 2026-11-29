@@ -120,9 +120,27 @@ export interface BackendTexture {
     dispose(): void;
 }
 
+/**
+ * Color format of a render target.
+ * R and RG formats read 0 for missing color channels and 1 for alpha.
+ * @internal
+ */
+export type RenderTargetFormat = (typeof RENDER_TARGET_FORMATS)[number];
+
+/** @internal */
+export const RENDER_TARGET_FORMATS = [
+    "rgba8",
+    "r16f",
+    "rg16f",
+    "rgba16f",
+    "rgba32f",
+    "rg32f",
+] as const;
+
 /** @internal */
 export type RenderTargetOpts = {
-    float?: boolean;
+    /** Default: `"rgba8"`. */
+    format?: RenderTargetFormat;
     wrap?: TextureWrap | readonly [TextureWrap, TextureWrap];
     filter?: TextureFilter;
     mipmap?: boolean;
@@ -134,6 +152,8 @@ export type RenderTargetOpts = {
 export interface BackendRenderTarget {
     readonly width: number;
     readonly height: number;
+
+    readonly format: RenderTargetFormat;
 
     /** Actual sample count. 1 when the GPU can't do the requested 4. */
     readonly samples: 1 | 4;
@@ -272,6 +292,13 @@ export interface Backend {
 
     /** Whether `texture` was made by this backend. */
     ownsTexture(texture: BackendTexture): boolean;
+
+    /** The RGBA float format a `float: true` target with `samples` gets. */
+    floatFormat(samples: 1 | 4): RenderTargetFormat;
+
+    /**
+     * Throws when the device can't render to or sample `format` as asked.
+     */
     createRenderTarget(
         width: number,
         height: number,
@@ -287,11 +314,15 @@ export interface Backend {
 
     /**
      * Start building what a draw with this state needs.
-     * `float` is true for a float render target, false for the canvas or
-     * an 8-bit target.
+     * `formats` lists the target formats, one per member of a target group.
+     * The canvas is `"rgba8"`.
      * Returns true once such a draw renders. Draws skip until then.
      */
-    prepare(program: BackendProgram, blend: BlendMode, float: boolean): boolean;
+    prepare(
+        program: BackendProgram,
+        blend: BlendMode,
+        formats: readonly RenderTargetFormat[],
+    ): boolean;
     createGeometry(
         geometry: EffectGeometry,
         program: BackendProgram,

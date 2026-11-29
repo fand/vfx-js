@@ -1,5 +1,6 @@
 import type {
     BackendRenderTarget,
+    RenderTargetFormat,
     RenderTargetOpts,
     TextureWrap,
 } from "../backend.js";
@@ -7,6 +8,48 @@ import type { GLContext, Restorable } from "./context.js";
 import { Texture } from "./texture.js";
 
 const warnedMultisample = new WeakSet<WebGL2RenderingContext>();
+
+/**
+ * The RGBA float format a `float: true` target gets.
+ * 4 samples use RGBA16F, even after a fallback to 1.
+ * @internal
+ */
+export function floatFormat(
+    ctx: GLContext,
+    samples: 1 | 4,
+): RenderTargetFormat {
+    return samples === 1 && ctx.floatLinearFilter ? "rgba32f" : "rgba16f";
+}
+
+type GLFormat = { internal: number; external: number; type: number };
+
+function glFormat(
+    gl: WebGL2RenderingContext,
+    format: RenderTargetFormat,
+): GLFormat {
+    switch (format) {
+        case "rgba8":
+            return {
+                internal: gl.RGBA8,
+                external: gl.RGBA,
+                type: gl.UNSIGNED_BYTE,
+            };
+        case "r16f":
+            return { internal: gl.R16F, external: gl.RED, type: gl.HALF_FLOAT };
+        case "rg16f":
+            return { internal: gl.RG16F, external: gl.RG, type: gl.HALF_FLOAT };
+        case "rgba16f":
+            return {
+                internal: gl.RGBA16F,
+                external: gl.RGBA,
+                type: gl.HALF_FLOAT,
+            };
+        case "rgba32f":
+            return { internal: gl.RGBA32F, external: gl.RGBA, type: gl.FLOAT };
+        case "rg32f":
+            return { internal: gl.RG32F, external: gl.RG, type: gl.FLOAT };
+    }
+}
 
 /**
  * Single color-attachment framebuffer, with an optional depth texture.
@@ -28,7 +71,7 @@ export class Framebuffer implements BackendRenderTarget, Restorable {
     gl: WebGL2RenderingContext;
     width: number;
     height: number;
-    float: boolean;
+    readonly format: RenderTargetFormat;
     mipmap: boolean;
     depth: boolean;
     samples: 1 | 4;
@@ -59,9 +102,23 @@ export class Framebuffer implements BackendRenderTarget, Restorable {
         this.gl = ctx.gl;
         this.width = Math.max(1, Math.floor(width));
         this.height = Math.max(1, Math.floor(height));
-        this.float = opts.float ?? false;
+        this.format = opts.format ?? "rgba8";
         this.mipmap = opts.mipmap ?? false;
         this.depth = opts.depth ?? false;
+        if (this.format === "rgba32f" || this.format === "rg32f") {
+            // Fail fast instead of letting blended draws drop silently.
+            if (!ctx.floatBlend) {
+                throw new Error(
+                    `[VFX-JS] ${this.format} render targets need EXT_float_blend.`,
+                );
+            }
+            const linear = opts.filter !== "nearest" || this.mipmap;
+            if (linear && !ctx.floatLinearFilter) {
+                throw new Error(
+                    `[VFX-JS] Linear or mipmapped ${this.format} render targets need OES_texture_float_linear.`,
+                );
+            }
+        }
         this.#multisampleRequested = opts.samples === 4;
         this.samples =
             this.#multisampleRequested && this.#supportsMultisample() ? 4 : 1;
@@ -91,6 +148,11 @@ export class Framebuffer implements BackendRenderTarget, Restorable {
         }
         this.#allocate();
         ctx.addResource(this);
+    }
+
+    /** True for any float format. */
+    get float(): boolean {
+        return this.format !== "rgba8";
     }
 
     setSize(width: number, height: number): void {
@@ -131,7 +193,7 @@ export class Framebuffer implements BackendRenderTarget, Restorable {
      */
     #supportsMultisample(): boolean {
         const gl = this.gl;
-        const format = this.float ? gl.RGBA16F : gl.RGBA8;
+        const format = glFormat(gl, this.format).internal;
         const counts = gl.getInternalformatParameter(
             gl.RENDERBUFFER,
             format,
@@ -288,27 +350,11 @@ export class Framebuffer implements BackendRenderTarget, Restorable {
         const tex = this.texture.texture;
         gl.bindTexture(gl.TEXTURE_2D, tex);
 
-        // Choose format based on float/non-float. For float textures, use
-        // RGBA16F as a fallback if linear filtering on RGBA32F is not
-        // supported by the GPU.
-        // Asking for 4 samples always gives RGBA16F, even after the fallback to 1.
-        const floatLinear =
-            this.#ctx.floatLinearFilter && !this.#multisampleRequested;
-        if (this.float && floatLinear && !this.#ctx.floatBlend) {
-            // Blending into RGBA32F needs EXT_float_blend; fail fast
-            // instead of letting blended draws drop silently.
-            throw new Error("[VFX-JS] EXT_float_blend is not supported.");
-        }
-        const internalFormat = this.float
-            ? floatLinear
-                ? gl.RGBA32F
-                : gl.RGBA16F
-            : gl.RGBA8;
-        const type = this.float
-            ? floatLinear
-                ? gl.FLOAT
-                : gl.HALF_FLOAT
-            : gl.UNSIGNED_BYTE;
+        const {
+            internal: internalFormat,
+            external: externalFormat,
+            type,
+        } = glFormat(gl, this.format);
 
         // Per-level texImage2D for both mip and non-mip — the texture
         // handle is reused across setSize / restore, and texStorage2D
@@ -327,7 +373,7 @@ export class Framebuffer implements BackendRenderTarget, Restorable {
                     w,
                     h,
                     0,
-                    gl.RGBA,
+                    externalFormat,
                     type,
                     null,
                 );
@@ -342,7 +388,7 @@ export class Framebuffer implements BackendRenderTarget, Restorable {
                 this.width,
                 this.height,
                 0,
-                gl.RGBA,
+                externalFormat,
                 type,
                 null,
             );

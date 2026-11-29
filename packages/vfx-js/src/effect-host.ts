@@ -13,6 +13,7 @@ import type {
     Uniform,
     Uniforms,
 } from "./backend.js";
+import { RENDER_TARGET_FORMATS } from "./backend.js";
 import {
     EFFECT_QUAD_TOKEN,
     EffectGeometryCache,
@@ -20,6 +21,7 @@ import {
 } from "./effect-geometry.js";
 import { detectGlslVersion } from "./glsl-version.js";
 import type { ProgramCache } from "./program-cache.js";
+import { targetFormat } from "./render-target.js";
 import type {
     Effect,
     EffectBlitOpts,
@@ -496,7 +498,6 @@ export class EffectHost {
 
     #createRenderTarget(opts?: EffectRenderTargetOpts): EffectRenderTarget {
         const persistent = opts?.persistent ?? false;
-        const float = opts?.float ?? false;
         const wrap = normalizeWrap(opts?.wrap);
         const filter = opts?.filter;
         const mipmapOpt = opts?.mipmap ?? false;
@@ -504,6 +505,13 @@ export class EffectHost {
         const mipmapAutoRegen = mipmapOpt === true;
         const depth = opts?.depth ?? false;
         const samples = this.#resolveSamples(opts?.samples);
+        const format =
+            opts?.format ?? targetFormat(this.#backend, opts?.float, samples);
+        if (!RENDER_TARGET_FORMATS.includes(format)) {
+            throw new Error(
+                `[VFX-JS] Unknown render target format "${format}". Use one of: ${RENDER_TARGET_FORMATS.join(", ")}.`,
+            );
+        }
         const explicitSize = opts?.size;
         const sizeW = explicitSize ? explicitSize[0] : this.#dims.outputBufferW;
         const sizeH = explicitSize ? explicitSize[1] : this.#dims.outputBufferH;
@@ -516,7 +524,7 @@ export class EffectHost {
             const pr = explicitSize ? 1 : this.#pixelRatio;
             const cssW = explicitSize ? sizeW : sizeW / pr;
             const cssH = explicitSize ? sizeH : sizeH / pr;
-            const bb = new Backbuffer(this.#backend, cssW, cssH, pr, float, {
+            const bb = new Backbuffer(this.#backend, cssW, cssH, pr, format, {
                 wrap,
                 filter,
                 mipmap,
@@ -557,7 +565,7 @@ export class EffectHost {
             getH = () => bb.target.height;
         } else {
             const fb = this.#backend.createRenderTarget(sizeW, sizeH, {
-                float,
+                format,
                 wrap,
                 filter,
                 mipmap,

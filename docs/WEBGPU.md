@@ -57,6 +57,10 @@ WebGPU backend:
 - Covers element shaders and post effects, written in WGSL.
 - Effects, shader presets, transitions and capture throw on WebGPU until PR 2.
 - No fallback to WebGL2 yet: `backend: "webgpu"` throws when WebGPU is missing.
+- Render targets take a format: `rgba8`, `r16f`, `rg16f`, `rgba16f`, `rgba32f` or `rg32f`.
+  Pipelines are keyed on the target formats.
+  `float: true` gets `rgba32f` when the device can filter and blend it, else `rgba16f`.
+  32-bit formats throw when the device lacks `float32-filterable` or `float32-blendable`.
 
 How user WGSL gets its inputs:
 

@@ -48,6 +48,7 @@ import {
     createPassMaterial,
     createRenderTarget,
     type Pass,
+    targetFormat,
 } from "./render-target.js";
 import type {
     Effect,
@@ -596,7 +597,7 @@ export class VFXPlayer {
                     bw,
                     bh,
                     this.#pixelRatio,
-                    false,
+                    "rgba8",
                 );
             })();
             sharedUniforms["backbuffer"] = { value: backbuffer.texture };
@@ -634,7 +635,7 @@ export class VFXPlayer {
                         cssW,
                         cssH,
                         pixelRatio,
-                        inputPasses[i].float,
+                        targetFormat(this.#backend, inputPasses[i].float),
                     ),
                 );
             } else {
@@ -801,7 +802,8 @@ export class VFXPlayer {
     }
 
     #prepare(pass: Pass, float: boolean): boolean {
-        return this.#backend.prepare(pass.program, pass.blend, float);
+        const format = targetFormat(this.#backend, float);
+        return this.#backend.prepare(pass.program, pass.blend, [format]);
     }
 
     async #addEffectElement(

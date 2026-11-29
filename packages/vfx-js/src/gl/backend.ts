@@ -9,6 +9,7 @@ import type {
     DrawCommand,
     PendingRead,
     PixelReadOpts,
+    RenderTargetFormat,
     RenderTargetOpts,
     ShaderSource,
     TextureSource,
@@ -16,7 +17,7 @@ import type {
 } from "../backend.js";
 import type { EffectGeometry } from "../types.js";
 import { GLContext } from "./context.js";
-import { Framebuffer } from "./framebuffer.js";
+import { Framebuffer, floatFormat } from "./framebuffer.js";
 import { CompiledGeometry } from "./geometry.js";
 import { MultiFramebuffer } from "./multi-framebuffer.js";
 import { applyBlend, applyDrawState, resetDrawState } from "./pass.js";
@@ -111,6 +112,10 @@ export class WebGLBackend implements Backend {
 
     ownsTexture(texture: BackendTexture): boolean {
         return (texture as Partial<Texture>).gl === this.#gl;
+    }
+
+    floatFormat(samples: 1 | 4): RenderTargetFormat {
+        return floatFormat(this.#ctx, samples);
     }
 
     createRenderTarget(

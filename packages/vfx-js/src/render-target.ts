@@ -3,6 +3,7 @@ import type {
     BackendProgram,
     BackendRenderTarget,
     BlendMode,
+    RenderTargetFormat,
     ShaderSource,
     Uniforms,
 } from "./backend.js";
@@ -35,6 +36,18 @@ export function createPass(
 }
 
 /**
+ * The format for a target made with the `float` option.
+ * @internal
+ */
+export function targetFormat(
+    backend: Backend,
+    float: boolean | undefined,
+    samples: 1 | 4 = 1,
+): RenderTargetFormat {
+    return float ? backend.floatFormat(samples) : "rgba8";
+}
+
+/**
  * Create a framebuffer matching the options passed to element/post-effect passes.
  * @internal
  */
@@ -45,7 +58,7 @@ export function createRenderTarget(
     opts: { float?: boolean } = {},
 ): BackendRenderTarget {
     return backend.createRenderTarget(width, height, {
-        float: opts.float ?? false,
+        format: targetFormat(backend, opts.float),
     });
 }
 

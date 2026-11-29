@@ -803,6 +803,17 @@ export type EffectRenderTargetOpts = {
     float?: boolean;
 
     /**
+     * Color format. Overrides `float`.
+     * Leave it out to get RGBA, 8-bit or float as `float` says.
+     * R and RG formats save memory: missing color channels read 0, alpha reads 1.
+     * 32-bit formats throw rather than lose precision when the GPU lacks:
+     * - WebGL: `EXT_float_blend`, plus `OES_texture_float_linear` for linear
+     *   filtering or mipmaps.
+     * - WebGPU: `float32-blendable` and `float32-filterable`.
+     */
+    format?: "rgba8" | "r16f" | "rg16f" | "rgba16f" | "rgba32f" | "rg32f";
+
+    /**
      * Whether the target content should persist across frames (Default: `false`).
      * Useful for feedback effects like trails or motion blur.
      */
@@ -849,8 +860,8 @@ export type EffectRenderTargetOpts = {
      * The target still samples and blits like a normal texture.
      * It uses about 5 times the memory, or 10 times with `depth: true`.
      * If the GPU can't take 4 samples for the format, it uses 1 and warns.
-     * With `float: true`, asking for 4 samples always gives 16-bit float,
-     * also when the GPU falls back to 1.
+     * With `float: true` and no `format`, asking for 4 samples always gives
+     * 16-bit float, also when the GPU falls back to 1.
      * Other values are ignored with a warning.
      */
     samples?: 1 | 4;
@@ -1164,8 +1175,9 @@ export type EffectContext = {
      * moment, even if you draw into it, resize it or dispose it before the promise resolves.
      * It resolves a frame or so later.
      *
-     * - 8-bit targets give a `Uint8Array`, `float: true` targets a `Float32Array`.
-     *   4 values per pixel (RGBA), premultiplied like everything VFX-JS draws.
+     * - 8-bit targets give a `Uint8Array`, float targets a `Float32Array`.
+     *   4 values per pixel (RGBA), also for R and RG formats.
+     *   Premultiplied like everything VFX-JS draws.
      * - `samples: 4` targets are resolved first.
      * - `persistent: true` targets give the side last written.
      *
