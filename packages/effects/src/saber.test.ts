@@ -1092,6 +1092,28 @@ test("compact fields fall back for reveal and return without retracing the sourc
     effect.dispose();
 });
 
+test("a second reveal without compact fields rebuilds the arc", async () => {
+    const f = fixture();
+    f.ctx.gl.getExtension = (name) => (name === "EXT_float_blend" ? null : {});
+    const effect = steadyEffect({ end: 0.5, glow: 0 });
+    effect.init(f.ctx);
+    f.render(effect);
+    f.reads[0].resolve(
+        rectangleMask(f.reads[0].target.width, f.reads[0].target.height),
+    );
+    await Promise.resolve();
+    f.render(effect);
+    effect.setParams({ end: 1 });
+    f.render(effect);
+    effect.setParams({ end: 0.5 });
+    f.render(effect);
+    const arc = f.draws.find(isCore).uniforms.arcTex;
+    assert.notEqual(arc, f.draws.find(isCore).uniforms.field);
+    assert.ok(f.draws.some((d) => d.target === arc));
+    assert.equal(f.reads.length, 1);
+    effect.dispose();
+});
+
 test("fields and noise grids use RG32F and fall back without float extensions", () => {
     for (const missing of [
         null,

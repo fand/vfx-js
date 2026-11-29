@@ -784,8 +784,11 @@ export class SaberEffect implements Effect {
             this.#regionKey.length > 0,
             ctx.vfxProps.glslVersion,
         ]);
+        // Targets are in buffer px; size choices such as mip depth depend on it.
         const rect = this.outputRect(ctx.dims);
-        this.#programs.prepare(ctx, key, [rect[2], rect[3]], (planning) => {
+        const { pixelRatio } = ctx.dims;
+        const size = [rect[2] * pixelRatio, rect[3] * pixelRatio] as const;
+        this.#programs.prepare(ctx, key, size, (planning) => {
             const probe = new SaberEffect(this.params);
             try {
                 probe.#initTargets(planning);
@@ -809,25 +812,24 @@ export class SaberEffect implements Effect {
         if (programs.isReady && !programs.error) {
             // A failed link also reports isReady; its error lands a microtask later.
             // Save the set as ready only once that is known.
-            if (!programs.isSettled) {
-                try {
-                    this.#render(ctx);
-                } catch (e) {
-                    // Next frame logs the error and draws the last ready set.
-                    if (!this.#readyParams) {
-                        throw e;
-                    }
+            if (programs.isSettled) {
+                if (programs.key !== this.#readyKey) {
+                    this.#readyKey = programs.key;
+                    this.#readyParams = structuredClone(this.params);
                 }
+                this.#render(ctx);
                 return;
             }
-            if (programs.key !== this.#readyKey) {
-                this.#readyKey = programs.key;
-                this.#readyParams = structuredClone(this.params);
+            try {
+                this.#render(ctx);
+                return;
+            } catch (e) {
+                // Next frame logs the error; draw the last ready set now.
+                if (!this.#readyParams) {
+                    throw e;
+                }
             }
-            this.#render(ctx);
-            return;
-        }
-        if (programs.error && programs.error !== this.#warnedError) {
+        } else if (programs.error && programs.error !== this.#warnedError) {
             this.#warnedError = programs.error;
             console.error(programs.error);
         }
@@ -952,6 +954,7 @@ export class SaberEffect implements Effect {
             this.#arc?.dispose();
             this.#payload = null;
             this.#arc = null;
+            this.#fieldHasPayload = false;
         }
         if (
             sourceChanged ||

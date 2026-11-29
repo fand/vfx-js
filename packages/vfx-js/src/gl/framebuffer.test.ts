@@ -141,6 +141,14 @@ describe("Framebuffer", () => {
                     format: "rg32f",
                 }),
         ).toThrow("OES_texture_float_linear");
+        expect(
+            () =>
+                new Framebuffer(makeCtx(gl, { floatBlend: true }), 8, 8, {
+                    format: "rg32f",
+                    filter: "nearest",
+                    mipmap: true,
+                }),
+        ).toThrow("OES_texture_float_linear");
         expect(gl.createTexture).not.toHaveBeenCalled();
         expect(gl.createFramebuffer).not.toHaveBeenCalled();
         const fb = new Framebuffer(makeCtx(gl, { floatBlend: true }), 8, 8, {

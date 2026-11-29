@@ -64,9 +64,10 @@ export class Framebuffer implements Restorable {
             if (!ctx.floatBlend) {
                 throw new Error("[VFX-JS] RG32F requires EXT_float_blend.");
             }
-            if (opts.filter !== "nearest" && !ctx.floatLinearFilter) {
+            const linear = opts.filter !== "nearest" || opts.mipmap;
+            if (linear && !ctx.floatLinearFilter) {
                 throw new Error(
-                    "[VFX-JS] Linear RG32F requires OES_texture_float_linear.",
+                    "[VFX-JS] Linear or mipmapped RG32F requires OES_texture_float_linear.",
                 );
             }
         }

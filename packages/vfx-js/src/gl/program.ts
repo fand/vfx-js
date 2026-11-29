@@ -140,6 +140,10 @@ export class Program implements Restorable {
     get program(): WebGLProgram {
         this.#finish();
         if (!this.#program) {
+            // GL calls do nothing on a lost context, and restore compiles again.
+            if (this.#pending && this.gl.isContextLost()) {
+                return this.#pending.program;
+            }
             throw this.#error ?? new Error("[VFX-JS] Program is not compiled");
         }
         return this.#program;

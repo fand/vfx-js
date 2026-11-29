@@ -760,13 +760,14 @@ export type EffectRenderTargetOpts = {
     float?: boolean;
 
     /**
-     * Explicit color storage, overriding `float`. Omitted preserves automatic
-     * RGBA8/16F/32F selection. Half-float formats retain HDR values with less
-     * memory; R/RG omit unused channels (sampling returns 0 for missing RGB,
-     * 1 for alpha). `readPixels` still returns four RGBA components per pixel.
-     * `rg32f` preserves 32-bit precision; requires EXT_float_blend and, for
-     * linear filtering, OES_texture_float_linear. Unsupported use throws;
-     * explicit formats never silently reduce precision.
+     * Color format. Overrides `float`.
+     * Leave it out to pick RGBA8/16F/32F as before.
+     * Half-float formats keep HDR values and use less memory.
+     * R/RG formats drop unused channels: missing RGB reads 0, alpha reads 1.
+     * `readPixels` still returns four RGBA values per pixel.
+     * `rg32f` keeps 32-bit precision. It needs EXT_float_blend, and
+     * OES_texture_float_linear for linear filtering or mipmaps.
+     * It throws when they are missing, and never falls back to lower precision.
      */
     format?: "rgba8" | "r16f" | "rg16f" | "rgba16f" | "rg32f";
 

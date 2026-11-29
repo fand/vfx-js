@@ -297,7 +297,7 @@ Always declare `#version 300 es` in `ctx.draw` shaders.
 | `src`, `target` | Input texture / output for this stage. `target: null` is the canvas. Both are premultiplied alpha. |
 | `uniforms` | User `uniforms` from `vfx.add`, evaluated each frame. |
 | `dims` | Sizes: `elementPixel`, `canvasPixel`, `pixelRatio`, `contentRect`, `srcRect`, `canvasRect`. |
-| `createRenderTarget(opts)` | `{ size?, float?, format?, persistent?, wrap?, filter?, mipmap?, depth?, samples? }`. Call in `init`. `format` overrides `float`: `rgba8`, `r16f`, `rg16f`, `rgba16f`, `rg32f`. RG32F keeps 32-bit vector precision; requires `EXT_float_blend` and, with linear filtering, `OES_texture_float_linear` (throws if unavailable). Use R/RG half-float for scalar/vector HDR intermediates; omitted retains automatic RGBA storage. |
+| `createRenderTarget(opts)` | `{ size?, float?, format?, persistent?, wrap?, filter?, mipmap?, depth?, samples? }`. Call in `init`. `format` overrides `float`: `rgba8`, `r16f`, `rg16f`, `rgba16f`, `rg32f`. `rg32f` keeps 32-bit precision. It needs `EXT_float_blend`, and `OES_texture_float_linear` for linear filtering or mipmaps; it throws if they are missing. Use `r16f`/`rg16f` for 1- or 2-channel HDR data. Leave `format` out to get RGBA as before. |
 | `wrapTexture(source, opts)` | Wrap an image, canvas, video or `WebGLTexture`. Call in `init`. With `autoUpdate: false`, call `tex.update()` after the source changes. |
 | `draw(opts)` | `{ frag, vert?, geometry?, uniforms?, target?, blend?, swap?, depthTest?, depthFunc?, depthWrite?, cull? }`. `target` can be an array to write several targets in one draw. |
 | `blit(source, target?)` | Copy a texture into a target. |
@@ -357,7 +357,7 @@ render(ctx) {
 - Depth options need a target made with `depth: true`. On other targets they are ignored with a warning. The canvas and `ctx.target` have no depth.
 - `rt.depthTexture` reads the depth as a texture: raw non-linear values in [0, 1], nearest sampling. Linearize it in your shader if you need distance. A persistent target gives the read side's depth.
 - Don't sample a target, or its `depthTexture`, while drawing into it. To read the previous frame, use `persistent: true`.
-- A multisampled target samples and blits like any other. If the GPU can't take 4 samples for the format, it falls back to 1 with a warning. With `float: true`, asking for 4 samples always gives 16-bit float, even after the fallback.
+- A multisampled target samples and blits like any other. If the GPU can't take 4 samples for the format, it falls back to 1 with a warning. Without `format`, `float: true` with 4 samples always gives 16-bit float, even after the fallback. An explicit `format` keeps its precision.
 - `samples` must be 1 or 4; other values use 1 with a warning.
 - `samples: 4` uses about 5 times the memory of a plain target, or 10 times with `depth: true`.
 - With `persistent: true`, depth does not carry over between frames: the side you draw into holds depth from two frames ago. Clear it every frame with `ctx.clear(rt, { color: false })` before drawing.

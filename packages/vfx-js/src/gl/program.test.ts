@@ -423,6 +423,7 @@ describe("Program: parallel compile", () => {
         p.ready.catch(failed);
         gl.isContextLost.mockReturnValue(true);
         expect(() => p.hasUniform("x")).not.toThrow();
+        expect(() => p.use()).not.toThrow();
         expect(linkChecks()).toBe(0);
         gl.isContextLost.mockReturnValue(false);
         state.done = true;
