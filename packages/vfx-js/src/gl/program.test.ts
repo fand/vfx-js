@@ -408,6 +408,29 @@ describe("Program: parallel compile", () => {
         );
     });
 
+    it("rejects `ready` instead of throwing when the extension is missing", async () => {
+        const { ctx, state } = makeCtx(false);
+        state.linked = false;
+        state.compiled = false;
+        const p = new Program(ctx, "V", "F", "300 es", true);
+        await expect(p.ready).rejects.toThrow(/Shader compile failed/);
+    });
+
+    it("keeps a pending compile while the context is lost", () => {
+        const { ctx, gl, state, linkChecks } = makeCtx(true);
+        const p = new Program(ctx, "V", "F", "300 es", true);
+        const failed = vi.fn();
+        p.ready.catch(failed);
+        gl.isContextLost.mockReturnValue(true);
+        expect(() => p.hasUniform("x")).not.toThrow();
+        expect(linkChecks()).toBe(0);
+        gl.isContextLost.mockReturnValue(false);
+        state.done = true;
+        expect(p.isReady).toBe(true);
+        expect(p.hasUniform("x")).toBe(false);
+        expect(failed).not.toHaveBeenCalled();
+    });
+
     it("rejects pending readiness on disposal", async () => {
         const { ctx } = makeCtx(true);
         const p = new Program(ctx, "V", "F", "300 es", true);

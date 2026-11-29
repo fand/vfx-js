@@ -1536,7 +1536,7 @@ test("Saber prepares shaders without GPU draws and waits before touching render 
     }
 });
 
-test("Saber replans live controls and layout, but not its animation clock", async () => {
+test("Saber replans live controls, but not layout moves or its animation clock", async () => {
     const f = fixture();
     const effect = new SaberEffect({ preset: "fire" });
     let done = true,
@@ -1557,17 +1557,23 @@ test("Saber replans live controls and layout, but not its animation clock", asyn
     assert.equal(requests, planned);
     done = false;
     effect.params.coreSoftness = 4;
-    f.render(effect);
-    assert.equal(f.draws.length, 0);
+    // While new shaders compile, the last ready configuration keeps drawing.
+    assert.ok(f.render(effect));
     assert.ok(requests > planned);
     done = true;
     assert.ok(f.render(effect));
-    done = false;
+    const resized = requests;
     f.resize();
+    f.ctx.dims.canvasRect = [10, 20, 256, 192];
     f.render(effect);
-    assert.equal(f.draws.length, 0);
-    done = true;
-    assert.ok(f.render(effect));
+    assert.equal(requests, resized);
+    effect.params.end = 0.5;
+    f.render(effect);
+    const revealed = requests;
+    assert.ok(revealed > resized);
+    effect.params.end = 0.6;
+    f.render(effect);
+    assert.equal(requests, revealed);
     done = false;
     f.restore();
     f.render(effect);

@@ -643,8 +643,8 @@ const DEFAULT_PARAMS: SaberParams = {
  * Over a white element the lines inside its edge are hard to see; use `source: false` to draw the light only.
  * All params are read every frame, so you can change `params` live.
  * Shaders are prepared asynchronously where parallel compilation is supported.
- * Initial setup waits for preparation; a new shader configuration defers rendering
- * until ready. Browsers without parallel compilation use the synchronous fallback.
+ * Initial setup waits for preparation; a new shader configuration keeps drawing
+ * the last ready one until it is ready. Browsers without parallel compilation use the synchronous fallback.
  *
  * `coreDistortion` and `glowDistortion` have independent wind/noise clocks.
  * Set both `windSpeed` and `noiseSpeed`
@@ -711,6 +711,9 @@ export class SaberEffect implements Effect {
     #payloadReady = false;
     #fieldHasPayload = false;
     #disposed = false;
+    #readyKey = "";
+    #readyParams: SaberParams | null = null;
+    #warnedError = false;
 
     constructor(initial: SaberOptions = {}) {
         this.params = {
@@ -761,6 +764,9 @@ export class SaberEffect implements Effect {
         // Restored targets and programs need preparation again.
         ctx.onContextRestored(() => {
             this.#programs.clear();
+            // Every program recompiles, so the last ready set is not ready either.
+            this.#readyKey = "";
+            this.#readyParams = null;
             this.#warpComposer.invalidate();
             this.#compactSupported = !!(
                 ctx.gl.getExtension("OES_texture_float_linear") &&
@@ -790,12 +796,15 @@ export class SaberEffect implements Effect {
     }
 
     #preparePrograms(ctx: EffectContext): void {
-        // Live controls can select different shaders without setParams(). Include
-        // layout too: cropped fields and fractional grids choose different paths.
-        // No animation clock: a steady configuration plans only once.
+        // Live controls can select different shaders without setParams().
+        // Key only on what picks a shader, so scrolling and reveals do not plan again.
+        // A missed variant still renders; it just compiles when first drawn.
+        const { start, end, ...rest } = this.params;
         const key = JSON.stringify([
-            this.params,
-            ctx.dims,
+            rest,
+            start > 0 || end < 1,
+            this.#fuseWarps(ctx.dims),
+            this.#regionKey.length > 0,
             ctx.vfxProps.glslVersion,
         ]);
         const rect = this.outputRect(ctx.dims);
@@ -819,12 +828,42 @@ export class SaberEffect implements Effect {
             return;
         }
         this.#preparePrograms(ctx);
-        // Do not touch cached render results until every required program is ready.
-        // New presets/layouts and restored contexts also take this path.
-        if (!this.#programs.isReady) {
+        const programs = this.#programs;
+        if (programs.isReady && !programs.error) {
+            if (programs.key !== this.#readyKey) {
+                this.#readyKey = programs.key;
+                this.#readyParams = structuredClone(this.params);
+            }
+            this.#render(ctx);
             return;
         }
-        this.#render(ctx);
+        if (programs.error && !this.#warnedError) {
+            this.#warnedError = true;
+            console.error(programs.error);
+        }
+        // Keep drawing the last ready configuration while new shaders compile.
+        // With none yet (or after context restore), skip the frame.
+        const readyParams = this.#readyParams;
+        if (!readyParams) {
+            return;
+        }
+        const params = this.params;
+        this.params = readyParams;
+        try {
+            this.#render(ctx);
+        } finally {
+            this.params = params;
+        }
+    }
+
+    #fuseWarps(dims: EffectDims): boolean {
+        // Fractional raster grids need the old intermediate's interpolation.
+        // Keep that path rather than evaluate a warp four times per final pixel.
+        return (
+            Number.isInteger(dims.pixelRatio) &&
+            this.outputRect(dims).every(Number.isInteger) &&
+            dims.srcRect.every(Number.isInteger)
+        );
     }
 
     #render(ctx: EffectContext): void {
@@ -839,14 +878,8 @@ export class SaberEffect implements Effect {
         const compact = this.#compactSupported && start <= 0 && end >= 1;
         const formatChanged = compact !== this.#compactField;
         if (formatChanged) {
-            field.dispose();
-            this.#floodScratch?.dispose();
-            this.#floodScratch = null;
+            // The window block below makes the new field.
             this.#compactField = compact;
-            field = ctx.createRenderTarget(
-                compact ? { format: "rg32f" } : { float: true },
-            );
-            this.#field = field;
         }
         if (!dynamic && this.#floodScratch) {
             this.#floodScratch.dispose();
@@ -987,12 +1020,7 @@ export class SaberEffect implements Effect {
             }
             originalCore = this.#softCore;
         }
-        // Fractional raster grids need the old intermediate's interpolation.
-        // Keep that path rather than evaluate a warp four times per final pixel.
-        const fuseWarps =
-            Number.isInteger(ctx.dims.pixelRatio) &&
-            this.outputRect(ctx.dims).every(Number.isInteger) &&
-            ctx.dims.srcRect.every(Number.isInteger);
+        const fuseWarps = this.#fuseWarps(ctx.dims);
         const visibleCoreKey = [
             fuseWarps,
             this.#coreVersion,
@@ -1616,7 +1644,8 @@ export class SaberEffect implements Effect {
         } else {
             read.dispose();
         }
-        this.#fieldHasPayload = withPayload;
+        // With no traced contours there is nothing to splat; do not rebuild every frame.
+        this.#fieldHasPayload = usePayload;
         this.#fieldVersion++;
 
         this.#dirty = false;

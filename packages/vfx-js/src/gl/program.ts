@@ -112,10 +112,24 @@ export class Program implements Restorable {
         this.#glslVersion = glslVersion ?? detectGlslVersion(fragSrc);
         this.#parallel = parallel;
         this.#start();
-        if (!parallel || !ctx.parallelCompile) {
-            this.#finish();
-        }
+        this.#finishUnlessParallel();
         ctx.addResource(this);
+    }
+
+    /** Without parallel compile, check the link now. */
+    #finishUnlessParallel(): void {
+        if (this.#parallel && this.#ctx.parallelCompile) {
+            return;
+        }
+        if (!this.#parallel) {
+            this.#finish();
+            return;
+        }
+        try {
+            this.#finish();
+        } catch {
+            // A parallel caller expects the error from `ready`, not a throw.
+        }
     }
 
     get glslVersion(): GlslVersion {
@@ -179,7 +193,11 @@ export class Program implements Restorable {
             this.#settled();
             return;
         }
-        if (typeof requestAnimationFrame === "function") {
+        // rAF stops in a background tab, so poll with a timer there.
+        const hidden =
+            typeof document !== "undefined" &&
+            document.visibilityState === "hidden";
+        if (!hidden && typeof requestAnimationFrame === "function") {
             requestAnimationFrame(this.#poll);
         } else {
             setTimeout(this.#poll, 16);
@@ -227,8 +245,12 @@ export class Program implements Restorable {
             }
             return;
         }
-        this.#pending = null;
         const gl = this.gl;
+        // A lost context reports a failed link. Restore compiles again.
+        if (gl.isContextLost()) {
+            return;
+        }
+        this.#pending = null;
         const { program, vs, fs } = pending;
 
         if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
@@ -276,9 +298,7 @@ export class Program implements Restorable {
         }
         this.#uniforms.clear();
         this.#start();
-        if (!this.#parallel || !this.#ctx.parallelCompile) {
-            this.#finish();
-        }
+        this.#finishUnlessParallel();
     }
 
     use(): void {
