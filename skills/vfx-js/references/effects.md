@@ -60,6 +60,7 @@ For the exact params, read the `.d.ts` files in `node_modules/@vfx-js/effects/li
 | `RainbowEffect` | Moving rainbow gradient. |
 | `RgbGlitchEffect` | Block glitch with RGB split. |
 | `RgbShiftEffect` | RGB channel shift. |
+| `SaberEffect` | A distorted core and four glow layers along the outline, with independent `coreDistortion` / `glowDistortion`, optional halo, brightness flicker and eleven presets. Defaults to Neon. `thickness` and `pad` use CSS px (`pad`: 80 or `"fullscreen"`); `source: false` draws light only. Outline from alpha, or `edge: "luminance"` with `edgeThreshold` for photos. `start` / `end` (0..1 along each outline loop) reveal or erase the contour; `segments` (default 3) creates several reveal heads; `fade` (CSS px, default 100) adds a fading tail behind `start` (0 = crisp cut). Outline caching: call `effect.invalidate()` after `await vfx.update(el)` changes content without resizing, or use `dynamic: true` for video. |
 | `ScanlineEffect` | CRT scanlines. |
 | `SinewaveEffect` | Sine wave distortion. |
 | `SliceShiftEffect` | Split into strips and shift each toward the center. |
@@ -134,6 +135,100 @@ await vfx.add(el, {
 
 Live demos: https://amagi.dev/vfx-js/storybook
 
+### Saber distortion and layered glow
+
+`SABER_PRESETS` holds eleven recipes keyed by `SaberPresetName`: `plasma`,
+`blaze`, `flame`, `ember`, `sunbeam`, `frost`, `toxic`, `ghost`, `storm`,
+`portal` and `neon`. Unknown names throw. Use
+`new SaberEffect({ preset: "flame", source: false })` or
+`effect.setParams({ preset: "flame", brightness: 0.5 })`. A preset resets
+appearance; explicit options override it, including partial distortion groups.
+Source/edge detection, dynamic input, padding and reveal settings are kept.
+Without a preset, construction starts from Neon, then applies explicit options.
+Use `coreDistortion: { amount: 0 }` and `glowDistortion: { amount: 0 }`
+for a steady outline.
+Unknown top-level or distortion-group options throw before changing state.
+Nested values are copied per instance; the shared recipes are frozen.
+Set `coreDistortion.noiseComplexity` and `glowDistortion.noiseComplexity`
+independently (integers 1..8). Presets use four octaves.
+
+`coreSoftness` (Neon default 25; two centered box filters of width `softness + 1` CSS px) filters the original core
+before Core Distortion; Glow layers 1–3 use the original sharp core. Halo is also
+blurred from the original core, then warped with Core Distortion. Zero
+skips the blur. Nonzero softness adds cached blur work and render targets.
+`coreBlendOnTop` (Neon default true) Screens the original core light into the scalar result before colorization
+when both Glow and nonzero Core Distortion are active.
+
+Output grading uses `gamma` (0.1..10), `brightness` (0..5), and
+`saturation` (0..2). Each is neutral at 1; named recipes may override them.
+The order is brightness multiplication, scalar Screen combination, hue/radiance colorization,
+saturation about the RGB mean, then `pow(rgb, gamma)` and display clipping.
+Gamma below 1 lifts midtones; above 1 darkens them. Saturation 0 makes grayscale;
+brightness 0 hides the effect. Grading adds no render pass.
+When Glow Distortion is active, each scalar Glow layer is multiplied by
+Brightness and clipped to 0..1 **before** Screen and distortion, so dark noise
+stays visible inside saturated light.
+
+`haloIntensity` and `haloSize` are Layer 4 multipliers in percent, 0..1000,
+neutral 100. Layer 4 radius is `size * glowSizeMultiplier * haloSize / 100`;
+its input gain includes `haloIntensity / 100`. Either multiplier at zero
+hides Layer 4. Halo shares `color` and follows Core Distortion, not Glow Distortion.
+
+`flickerIntensity` (0..1, default 0) modulates core, halo and glow brightness without
+affecting source pixels. Gain stays between `1 - flickerIntensity` and 1.
+`flickerSpeed` (default 12) sets smooth random keyframes per second; 0 freezes it.
+`flickerSeed` (integer, default 0) selects its pattern.
+
+`SaberOptions` accepts partial `coreDistortion` and `glowDistortion` groups;
+`SaberParams` holds their full live values. Glow uses
+`SaberDistortionParams`; Core omits `composite` and always distorts. Shared controls are `amount` (CSS px, 0 bypasses), `type` (`"fluid"`,
+`"smoke"`, `"energy"`) and `invert`. Only Glow accepts `composite`
+(`"distort"` warps; `"multiply"` modulates brightness, reaching full modulation
+at amount 100). Each group has
+independent `windSpeed` (CSS px/s), `windDirection` (degrees, 0 right / 90 up),
+`noiseSpeed` (evolution rate), `noiseScale` (CSS px), `noiseBias` (positive contrast
+control), `noiseComplexity` (1..8),
+`noiseAspectRatio` (horizontal frequency multiplier; above 1 compresses X),
+`motionBlur` (wind blur interval in seconds, 0..0.25)
+and deterministic `seed`. Noise is anchored to the element, so padding changes
+do not reseed it. Core and glow clocks follow VFX time independently; set wind
+and noise speeds to zero in a group to freeze it. Core distortion changes the
+displayed contour and Halo input; glow distortion changes only layers 1–3.
+
+Glow always uses exactly four `SaberGlowLayer` objects in `glowLayers`,
+each with `size` (approximate Gaussian sigma in CSS px) and `intensity` (input
+gain). Either value at zero disables that layer. Layer 4 is the Halo.
+Effective radius is `size * glowSizeMultiplier`; the multiplier defaults to 1,
+and zero disables glow. `pad` only bounds the
+output: allow roughly 3 times the largest effective radius plus distortion
+reach, or use `"fullscreen"`. Large radii use lower-resolution blurs.
+
+`glow` is input gain before per-layer Pre Gamma and amplification.
+`glowPreGamma` (0.1..5) raises each weighted, blurred layer to a power.
+Below 1 broadens dim tails; above 1 narrows them.
+`glowBias` (0..5, neutral 1) sets layer balance with relative
+input gains `[b, (1+2b)/3, (3+2b)/5, (4+b)/5]` before Pre Gamma.
+It is not a contrast exponent.
+`setParams({ glowDistortion: { amount: 20 } })` keeps other group values.
+
+Static core/glow passes are cached: a steady core with animated glow distortion
+reuses its blurred source. Live edits, `invalidate()`, dynamic sources, layout
+changes and context restoration refresh the caches.
+
+```ts
+const saber = new SaberEffect({
+    source: false,
+    coreDistortion: { amount: 0 },
+    pad: 320,
+    glowDistortion: {
+        amount: 32,
+        type: "fluid",
+        windDirection: 90,
+        windSpeed: 35,
+    },
+});
+```
+
 ## Writing an effect
 
 ```ts
@@ -202,7 +297,7 @@ Always declare `#version 300 es` in `ctx.draw` shaders.
 | `src`, `target` | Input texture / output for this stage. `target: null` is the canvas. Both are premultiplied alpha. |
 | `uniforms` | User `uniforms` from `vfx.add`, evaluated each frame. |
 | `dims` | Sizes: `elementPixel`, `canvasPixel`, `pixelRatio`, `contentRect`, `srcRect`, `canvasRect`. |
-| `createRenderTarget(opts)` | `{ size?, float?, persistent?, wrap?, filter?, mipmap?, depth?, samples? }`. Call in `init`. |
+| `createRenderTarget(opts)` | `{ size?, float?, format?, persistent?, wrap?, filter?, mipmap?, depth?, samples? }`. Call in `init`. `format` overrides `float`: `rgba8`, `r16f`, `rg16f`, `rgba16f`, `rg32f`. RG32F keeps 32-bit vector precision; requires `EXT_float_blend` and, with linear filtering, `OES_texture_float_linear` (throws if unavailable). Use R/RG half-float for scalar/vector HDR intermediates; omitted retains automatic RGBA storage. |
 | `wrapTexture(source, opts)` | Wrap an image, canvas, video or `WebGLTexture`. Call in `init`. With `autoUpdate: false`, call `tex.update()` after the source changes. |
 | `draw(opts)` | `{ frag, vert?, geometry?, uniforms?, target?, blend?, swap?, depthTest?, depthFunc?, depthWrite?, cull? }`. `target` can be an array to write several targets in one draw. |
 | `blit(source, target?)` | Copy a texture into a target. |
@@ -387,3 +482,18 @@ page.dispose();      // free it and restore the element
 - After drawing with raw `ctx.gl` (depth test, culling, own framebuffers, pixel store), call `ctx.resetState()` before the next `ctx.draw` / `ctx.blit` / `ctx.clear`, and before `render` returns. End transform feedback first.
 - Use `ctx.dims` for pixel sizes. Don't read DOM sizes in `render`.
 - Read pixels with `ctx.readPixels`, not raw `gl.readPixels`. It copies the target as it is when you call it, so call it in `render` after the draw you want to read. The promise rejects when the effect is disposed or the context is lost: always handle the rejection.
+
+
+### Preparing shaders without blocking a draw
+
+`ctx.createProgram({ frag, vert? })` (`EffectProgramOpts`) starts a compile and
+returns a VFX-owned `EffectProgram`. In `async init(ctx)`, await `program.ready`,
+then draw with the same sources: `ctx.draw({ frag, vert, uniforms })`.
+For live changes, check `program.isReady` and defer drawing until ready.
+No effect-owned disposal.
+Compilation uses `KHR_parallel_shader_compile` when available. Without it,
+creation falls back to synchronous compilation. Drawing before readiness also
+waits synchronously. `ready` rejects on compilation failure or disposal while pending.
+After context restoration, check readiness again (the program compiles again).
+Saber prepares its current shader configuration automatically, including live
+preset/layout changes. While a new configuration compiles, its rendering is deferred.
