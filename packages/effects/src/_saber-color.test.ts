@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
-import { saberColorRamp } from "../lib/esm/_saber-color.js";
+import { test } from "vitest";
+import { saberColorRamp } from "./_saber-color.js";
 
 function sample(color, light) {
     const ramp = saberColorRamp(color),

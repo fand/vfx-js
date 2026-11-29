@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
-import { saberColorRamp } from "../lib/esm/_saber-color.js";
-import { saberFlickerGain } from "../lib/esm/_saber-flicker.js";
-import { DEFAULT_DISTORTION, SaberGlowPasses } from "../lib/esm/_saber-glow.js";
-import { SaberEffect } from "../lib/esm/saber.js";
-import { SABER_PRESETS } from "../lib/esm/saber-presets.js";
+import { test } from "vitest";
+import { saberColorRamp } from "./_saber-color.js";
+import { saberFlickerGain } from "./_saber-flicker.js";
+import { DEFAULT_DISTORTION, SaberGlowPasses } from "./_saber-glow.js";
+import { SaberEffect } from "./saber.js";
+import { SABER_PRESETS } from "./saber-presets.js";
 
 function steadyEffect(options = {}) {
     if (options.preset) {
@@ -186,30 +186,6 @@ test("Halo scales only layer 4 and positive gains reuse the blur pyramid", () =>
     assert.ok(f.targets.filter((t) => t.explicit).every((t) => t.disposed));
 });
 
-test("output grading preserve cached shapes and reset with presets", () => {
-    const effect = steadyEffect();
-    const f = fixture();
-    effect.init(f.ctx);
-    const before = f.render(effect);
-    effect.setParams({
-        gamma: 0.7,
-        brightness: 0.4,
-        saturation: 0,
-    });
-    const after = f.render(effect);
-    assert.equal(f.draws.length, 1);
-    assert.equal(after.uniforms.core, before.uniforms.core);
-    assert.equal(after.uniforms.layer0, before.uniforms.layer0);
-    assert.equal(after.uniforms.outputGamma, 0.7);
-    assert.equal(after.uniforms.outputBrightness, 0.4);
-    assert.equal(after.uniforms.outputSaturation, 0);
-    effect.setParams({ preset: "neon" });
-    for (const key of ["gamma", "brightness", "saturation"]) {
-        assert.equal(effect.params[key], SABER_PRESETS.neon[key]);
-    }
-    effect.dispose();
-});
-
 test("distorted glow applies brightness before masking without rebuilding blur", () => {
     const effect = steadyEffect({
         glowDistortion: {
@@ -276,6 +252,10 @@ test("output grading bounds also apply to live parameter mutations", () => {
             ],
             expected,
         );
+    }
+    effect.setParams({ preset: "neon" });
+    for (const key of ["gamma", "brightness", "saturation"]) {
+        assert.equal(effect.params[key], SABER_PRESETS.neon[key]);
     }
     effect.dispose();
 });
@@ -431,11 +411,28 @@ function fixture({ width = 128, height = 96, pixelRatio = 1 } = {}) {
     const reads = [];
     const released = [];
     const clears = [];
-    let restored;
+    let restored = () => {};
+    // Programs created next report this state.
+    const programs = {
+        isReady: true,
+        ready: Promise.resolve(),
+        requests: 0,
+        sources: new Set(),
+    };
     const ctx = {
         time: 2,
         vfxProps: { glslVersion: "300 es" },
-        createProgram: () => ({ isReady: true, ready: Promise.resolve() }),
+        createProgram({ frag, vert }) {
+            programs.requests++;
+            programs.sources.add(`${vert ?? ""}\0${frag}`);
+            const ready = programs.ready;
+            return {
+                get isReady() {
+                    return programs.isReady;
+                },
+                ready,
+            };
+        },
         gl: { getExtension: () => ({}) },
         src: { width, height },
         target: null,
@@ -496,6 +493,7 @@ function fixture({ width = 128, height = 96, pixelRatio = 1 } = {}) {
         reads,
         released,
         clears,
+        programs,
         restore: () => restored(),
         render(effect) {
             draws.length = 0;
@@ -1094,19 +1092,7 @@ test("compact fields fall back for reveal and return without retracing the sourc
     effect.dispose();
 });
 
-test("devices without linear float filtering keep the legacy field", () => {
-    const f = fixture();
-    f.ctx.gl.getExtension = () => null;
-    const effect = steadyEffect({ glow: 0 });
-    effect.init(f.ctx);
-    f.render(effect);
-    const core = f.draws.find(isCore);
-    assert.equal(core.uniforms.field.format, undefined);
-    assert.equal(core.uniforms.compactField, 0);
-    effect.dispose();
-});
-
-test("noise grids retain precision with RG32F and fall back without float extensions", () => {
+test("fields and noise grids use RG32F and fall back without float extensions", () => {
     for (const missing of [
         null,
         "OES_texture_float_linear",
@@ -1130,6 +1116,9 @@ test("noise grids retain precision with RG32F and fall back without float extens
         for (const { target } of grids) {
             assert.equal(target.format, missing ? undefined : "rg32f");
         }
+        const core = f.draws.find(isCore);
+        assert.equal(core.uniforms.field.format, missing ? undefined : "rg32f");
+        assert.equal(core.uniforms.compactField, missing ? 0 : 1);
         const count = f.targets.length;
         f.render(effect);
         assert.equal(f.targets.length, count);
@@ -1420,21 +1409,9 @@ test("first Flame in a preset tour reuses an existing fused composite", () => {
 test("Saber prepares shaders without GPU draws and waits before touching render caches", async () => {
     const f = fixture();
     const effect = new SaberEffect({ preset: "flame" });
-    let done = false,
-        resolve;
-    const ready = new Promise((r) => {
-        resolve = r;
-    });
-    const sources = new Set();
-    f.ctx.createProgram = ({ frag, vert }) => {
-        sources.add(`${vert ?? ""}\0${frag}`);
-        return {
-            get isReady() {
-                return done;
-            },
-            ready,
-        };
-    };
+    const { promise, resolve } = Promise.withResolvers();
+    f.programs.isReady = false;
+    f.programs.ready = promise;
     const initialized = effect.init(f.ctx);
     assert.equal(
         f.targets.length,
@@ -1445,85 +1422,59 @@ test("Saber prepares shaders without GPU draws and waits before touching render 
     assert.equal(f.reads.length, 0);
     f.render(effect);
     assert.equal(f.draws.length, 0);
-    done = true;
+    f.programs.isReady = true;
     resolve();
     await initialized;
     const draw = f.render(effect);
     assert.ok(draw.uniforms.coreGain !== undefined);
     for (const draw of f.draws) {
         assert.ok(
-            sources.has(`${draw.vert ?? ""}\0${draw.frag}`),
+            f.programs.sources.has(`${draw.vert ?? ""}\0${draw.frag}`),
             "every draw was prepared",
         );
     }
 });
 
-test("Saber replans live controls, but not layout moves or its animation clock", async () => {
+test("Saber replans live controls, but not magnitudes, color, layout moves or its clock", async () => {
     const f = fixture();
     const effect = new SaberEffect({ preset: "flame" });
-    let done = true,
-        requests = 0;
-    f.ctx.createProgram = () => {
-        requests++;
-        return {
-            get isReady() {
-                return done;
-            },
-            ready: Promise.resolve(),
-        };
-    };
     await effect.init(f.ctx);
     f.render(effect);
-    const planned = requests;
+    const planned = f.programs.requests;
     f.render(effect);
-    assert.equal(requests, planned);
-    done = false;
-    effect.params.coreSoftness = 4;
-    // While new shaders compile, the last ready configuration keeps drawing.
-    assert.ok(f.render(effect));
-    assert.ok(requests > planned);
-    done = true;
-    assert.ok(f.render(effect));
-    const resized = requests;
-    f.resize();
-    f.ctx.dims.canvasRect = [10, 20, 256, 192];
-    f.render(effect);
-    assert.equal(requests, resized);
-    effect.params.end = 0.5;
-    f.render(effect);
-    const revealed = requests;
-    assert.ok(revealed > resized);
-    effect.params.end = 0.6;
-    f.render(effect);
-    assert.equal(requests, revealed);
-    done = false;
-    f.restore();
-    f.render(effect);
-    assert.equal(f.draws.length, 0);
-    effect.dispose();
-    done = true;
-    f.render(effect);
-    assert.equal(f.draws.length, 0);
-});
-
-test("Saber does not replan when only magnitudes or color change", async () => {
-    const f = fixture();
-    const effect = new SaberEffect({ preset: "flame" });
-    let requests = 0;
-    f.ctx.createProgram = () => {
-        requests++;
-        return { isReady: true, ready: Promise.resolve() };
-    };
-    await effect.init(f.ctx);
-    f.render(effect);
-    const planned = requests;
     effect.params.color = "#00ff88";
     effect.params.glow *= 2;
     effect.params.thickness += 1;
     effect.params.glowLayers[0].intensity += 0.5;
     f.render(effect);
-    assert.equal(requests, planned);
+    assert.equal(f.programs.requests, planned);
+    f.programs.isReady = false;
+    effect.params.coreSoftness = 4;
+    // While new shaders compile, the last ready configuration keeps drawing.
+    assert.ok(f.render(effect));
+    assert.ok(f.programs.requests > planned);
+    f.programs.isReady = true;
+    assert.ok(f.render(effect));
+    const resized = f.programs.requests;
+    f.resize();
+    f.ctx.dims.canvasRect = [10, 20, 256, 192];
+    f.render(effect);
+    assert.equal(f.programs.requests, resized);
+    effect.params.end = 0.5;
+    f.render(effect);
+    const revealed = f.programs.requests;
+    assert.ok(revealed > resized);
+    effect.params.end = 0.6;
+    f.render(effect);
+    assert.equal(f.programs.requests, revealed);
+    f.programs.isReady = false;
+    f.restore();
+    f.render(effect);
+    assert.equal(f.draws.length, 0);
     effect.dispose();
+    f.programs.isReady = true;
+    f.render(effect);
+    assert.equal(f.draws.length, 0);
 });
 
 test("Saber logs each failed link and keeps drawing the last ready set", async () => {
@@ -1542,11 +1493,12 @@ test("Saber logs each failed link and keeps drawing the last ready set", async (
         }
         draw(opts);
     };
-    f.ctx.createProgram = () => {
-        const ready = Promise.reject(new Error("link failed"));
-        ready.catch(() => {});
-        return { isReady: true, ready };
+    // Each failing set gets its own error.
+    const failLinks = () => {
+        f.programs.ready = Promise.reject(new Error("link failed"));
+        f.programs.ready.catch(() => {});
     };
+    failLinks();
     const error = console.error;
     const logged = [];
     console.error = (e) => logged.push(e);
@@ -1565,6 +1517,7 @@ test("Saber logs each failed link and keeps drawing the last ready set", async (
         assert.equal(throws, 1);
         assert.equal(logged.length, 1);
         // Another failing set logs again.
+        failLinks();
         effect.params.haloIntensity = 100;
         f.render(effect);
         await Promise.resolve();

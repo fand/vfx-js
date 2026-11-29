@@ -3,7 +3,7 @@
     "$schema": "../../node_modules/@biomejs/biome/configuration_schema.json",
     "extends": ["../../biome.json"],
     "files": {
-        "includes": ["**/src/**/*.ts", "**/test/**/*.mjs"]
+        "includes": ["**/src/**/*.ts"]
     },
     "overrides": [
         {

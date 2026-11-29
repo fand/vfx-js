@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { test } from "vitest";
 import {
     coreBlurKernel,
     coreBlurSigma,
     gaussianKernel,
-} from "../lib/esm/_saber-blur.js";
+} from "./_saber-blur.js";
 
 function expand({ weights, offsets }) {
     const taps = new Float64Array(25);

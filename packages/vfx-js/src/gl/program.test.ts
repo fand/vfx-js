@@ -331,16 +331,16 @@ describe("Program: parallel compile", () => {
         vi.useRealTimers();
     });
 
-    it("checks the link at once without `parallel`", () => {
-        const { ctx, linkChecks } = makeCtx(true);
-        const p = new Program(ctx, "V", "F", "300 es");
-        expect(linkChecks()).toBe(1);
-        expect(p.isReady).toBe(true);
-    });
-
-    it("checks the link at once when the extension is missing", () => {
-        const { ctx, linkChecks } = makeCtx(false);
-        const p = new Program(ctx, "V", "F", "300 es", true);
+    it.each([
+        { when: "without `parallel`", extension: true, parallel: false },
+        {
+            when: "when the extension is missing",
+            extension: false,
+            parallel: true,
+        },
+    ])("checks the link at once $when", ({ extension, parallel }) => {
+        const { ctx, linkChecks } = makeCtx(extension);
+        const p = new Program(ctx, "V", "F", "300 es", parallel);
         expect(linkChecks()).toBe(1);
         expect(p.isReady).toBe(true);
     });

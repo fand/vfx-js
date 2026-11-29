@@ -29,15 +29,19 @@ export default {
     },
 } satisfies Meta;
 
+function stopTracks(video: HTMLVideoElement): void {
+    const stream = video.srcObject;
+    if (stream instanceof MediaStream) {
+        for (const track of stream.getTracks()) {
+            track.stop();
+        }
+    }
+}
+
 function release(element: HTMLElement | undefined): void {
     if (element instanceof HTMLVideoElement) {
         element.pause();
-        const stream = element.srcObject;
-        if (stream instanceof MediaStream) {
-            for (const track of stream.getTracks()) {
-                track.stop();
-            }
-        }
+        stopTracks(element);
         element.srcObject = null;
         element.removeAttribute("src");
         element.load();
@@ -143,8 +147,6 @@ async function mount(root: HTMLElement, reveal: boolean): Promise<void> {
     let preset: SaberPresetName = "neon";
     let source: Source = "logo";
     let element: HTMLElement | undefined;
-    let pane: ReturnType<typeof attachSaberPane> | undefined;
-    let paneContainer: HTMLElement | null = null;
     let request = new AbortController();
     let adding: Promise<void> = Promise.resolve();
     let disposed = false;
@@ -162,17 +164,13 @@ async function mount(root: HTMLElement, reveal: boolean): Promise<void> {
         cancelAnimationFrame(frame);
         window.removeEventListener("pagehide", dispose);
         release(element);
+        // The Storybook decorator and initVFX() dispose the pane.
         vfx.destroy();
-        // Storybook's decorator may already have disposed and detached the pane.
-        if (paneContainer?.isConnected) {
-            pane?.dispose();
-            paneContainer.remove();
-        }
     };
     window.addEventListener("pagehide", dispose, { once: true });
     const showPane = () => {
         disposeAllPanes();
-        pane = attachSaberPane("Saber", effect, {
+        attachSaberPane("Saber", effect, {
             preset,
             onPresetChange: (value) => {
                 preset = value;
@@ -187,7 +185,6 @@ async function mount(root: HTMLElement, reveal: boolean): Promise<void> {
                       },
                   },
         });
-        paneContainer = pane.element.parentElement;
     };
     const switchSource = async (nextSource: Source) => {
         request.abort();
@@ -195,10 +192,7 @@ async function mount(root: HTMLElement, reveal: boolean): Promise<void> {
         request = pending;
         // Stop camera capture as soon as the user switches away, even while loading.
         if (source === "webcam" && element instanceof HTMLVideoElement) {
-            const stream = element.srcObject as MediaStream | null;
-            for (const track of stream?.getTracks() ?? []) {
-                track.stop();
-            }
+            stopTracks(element);
         }
         status.textContent = `Loading ${nextSource}…`;
         let next: HTMLElement | undefined;
