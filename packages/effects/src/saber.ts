@@ -150,7 +150,8 @@ void main() {
 }
 `;
 
-// Keep the full-buffer UV mapping while rasterizing only the retained field window.
+// Keep the full-buffer UV mapping while rasterizing only the field window.
+// A full window maps like the default vertex shader, so both cases share one program.
 const VERT_FIELD_WINDOW = `#version 300 es
 precision highp float;
 in vec3 position;
@@ -1572,7 +1573,7 @@ export class SaberEffect implements Effect {
         }
         ctx.draw({
             frag: FRAG_SEED,
-            ...(cropped ? { vert: VERT_FIELD_WINDOW } : {}),
+            vert: VERT_FIELD_WINDOW,
             uniforms: {
                 ...maskUniforms,
                 payload: withPayload ? payload : seedB,
@@ -1617,7 +1618,7 @@ export class SaberEffect implements Effect {
 
         ctx.draw({
             frag: FRAG_RESOLVE,
-            ...(cropped ? { vert: VERT_FIELD_WINDOW } : {}),
+            vert: VERT_FIELD_WINDOW,
             uniforms: { ...maskUniforms, seed: read },
             target: write,
             geometry: this.#region,
