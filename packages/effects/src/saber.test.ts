@@ -1435,6 +1435,33 @@ test("Saber prepares shaders without GPU draws and waits before touching render 
     }
 });
 
+test("a full outline already prepares the reveal shaders", async () => {
+    const f = fixture();
+    const effect = new SaberEffect();
+    await effect.init(f.ctx);
+    f.render(effect);
+    const prepared = new Set(f.programs.sources);
+    effect.setParams({ end: 0.5 });
+    const frags = new Set();
+    const collect = () => {
+        f.render(effect);
+        for (const draw of f.draws) {
+            frags.add(`${draw.vert ?? ""}\0${draw.frag}`);
+        }
+    };
+    collect();
+    f.reads[0].resolve(
+        rectangleMask(f.reads[0].target.width, f.reads[0].target.height),
+    );
+    await Promise.resolve();
+    collect();
+    assert.ok(f.draws.some((draw) => draw.vert));
+    for (const source of frags) {
+        assert.ok(prepared.has(source));
+    }
+    effect.dispose();
+});
+
 test("Saber replans live controls, but not magnitudes, color, layout moves or its clock", async () => {
     const f = fixture();
     const effect = new SaberEffect({ preset: "flame" });

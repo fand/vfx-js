@@ -790,10 +790,10 @@ export class SaberEffect implements Effect {
             try {
                 probe.#initTargets(planning);
                 probe.#render(planning);
-                if (this.params.start > 0 || this.params.end < 1) {
-                    planning.draw({ frag: FRAG_SPLAT, vert: VERT_SPLAT });
-                    planning.draw({ frag: FRAG_ARC });
-                }
+                // Reveal-only shaders are small; prepare them always so a reveal starts without a compile wait.
+                planning.draw({ frag: FRAG_TRACE_MASK });
+                planning.draw({ frag: FRAG_SPLAT, vert: VERT_SPLAT });
+                planning.draw({ frag: FRAG_ARC });
             } finally {
                 probe.dispose();
             }
