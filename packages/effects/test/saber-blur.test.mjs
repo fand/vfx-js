@@ -61,7 +61,7 @@ test("very wide clipped kernels retain their infinite-Gaussian normalization", (
     }
 });
 
-// Independent AE isolated-line measurements: softness 1 has a binomial kernel;
+// Isolated-line measurements: softness 1 has a binomial kernel;
 // softness 5 and 10 add variances 6.3321 and 19.9898 (16-bit quantization).
 test("core softness matches measured double-box profiles", () => {
     const taps = expand(coreBlurKernel(2));

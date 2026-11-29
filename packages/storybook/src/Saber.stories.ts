@@ -140,7 +140,7 @@ async function mount(root: HTMLElement, reveal: boolean): Promise<void> {
     }
     const vfx = initVFX();
     let effect = new SaberEffect({ source: !reveal, pad: 320 });
-    let preset: SaberPresetName = "electric";
+    let preset: SaberPresetName = "neon";
     let source: Source = "logo";
     let element: HTMLElement | undefined;
     let pane: ReturnType<typeof attachSaberPane> | undefined;

@@ -41,7 +41,6 @@ export type {
     EffectDepthFunc,
     EffectDims,
     EffectDrawOpts,
-    EffectDrawShader,
     EffectGeometry,
     EffectProgram,
     EffectProgramOpts,

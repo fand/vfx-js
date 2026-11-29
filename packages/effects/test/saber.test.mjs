@@ -70,7 +70,7 @@ test("brightness flicker is bounded, deterministic, continuous and independently
 
 test("presets reset appearance without changing input/reveal or sharing mutable state", () => {
     const effect = steadyEffect({
-        preset: "windy",
+        preset: "storm",
         source: false,
         edge: "luminance",
         pad: 177,
@@ -96,7 +96,7 @@ test("presets reset appearance without changing input/reveal or sharing mutable 
         assert.notEqual(SABER_PRESETS[name].glowLayers[0].size, 123);
     }
     effect.setParams({
-        preset: "fire",
+        preset: "flame",
         brightness: 2,
         glowDistortion: { amount: 7 },
     });
@@ -104,7 +104,7 @@ test("presets reset appearance without changing input/reveal or sharing mutable 
     assert.equal(effect.params.glowDistortion.amount, 7);
     assert.equal(
         effect.params.glowDistortion.windSpeed,
-        SABER_PRESETS.fire.glowDistortion.windSpeed,
+        SABER_PRESETS.flame.glowDistortion.windSpeed,
     );
     assert.throws(() => effect.setParams({ preset: "missing" }), RangeError);
 });
@@ -203,9 +203,9 @@ test("output grading preserve cached shapes and reset with presets", () => {
     assert.equal(after.uniforms.outputGamma, 0.7);
     assert.equal(after.uniforms.outputBrightness, 0.4);
     assert.equal(after.uniforms.outputSaturation, 0);
-    effect.setParams({ preset: "electric" });
+    effect.setParams({ preset: "neon" });
     for (const key of ["gamma", "brightness", "saturation"]) {
-        assert.equal(effect.params[key], SABER_PRESETS.electric[key]);
+        assert.equal(effect.params[key], SABER_PRESETS.neon[key]);
     }
     effect.dispose();
 });
@@ -993,10 +993,10 @@ test("resize, layer changes and disposal release explicit targets without feedba
     assert.ok(f.targets.filter((t) => t.explicit).every((t) => t.disposed));
 });
 
-test("default is Electric, with explicit constructor overrides applied last", () => {
+test("default is Neon, with explicit constructor overrides applied last", () => {
     assert.deepEqual(
         new SaberEffect().params,
-        new SaberEffect({ preset: "electric" }).params,
+        new SaberEffect({ preset: "neon" }).params,
     );
     const custom = new SaberEffect({
         color: "#123456",
@@ -1008,114 +1008,37 @@ test("default is Electric, with explicit constructor overrides applied last", ()
     assert.equal(custom.params.coreDistortion.amount, 7);
     assert.equal(
         custom.params.coreDistortion.noiseScale,
-        SABER_PRESETS.electric.coreDistortion.noiseScale,
+        SABER_PRESETS.neon.coreDistortion.noiseScale,
     );
 });
 
-test("removed and unknown options fail before any preset or parameter mutation", () => {
-    const removed = [
-        "intensity",
-        "coreIntensity",
-        "coreWhiteness",
-        "glowWhiteness",
-        "glowFlow",
-        "glowDistortAllLayers",
-        "toneMapping",
-        "amplitude",
-        "mainAmplitude",
-        "scale",
-        "sharpness",
-        "burst",
-        "speed",
-        "flicker",
-        "lines",
-        "variation",
-        "glowMode",
-        "glowFalloff",
-        "glowSpread",
-        "glowIntensityMultiplier",
-    ];
-    const effect = new SaberEffect({ preset: "fire" });
+test("unknown options and presets fail before any mutation", () => {
+    const effect = new SaberEffect({ preset: "flame" });
     const original = structuredClone(effect.params);
-    for (const key of [...removed, "typo"]) {
-        assert.throws(() => new SaberEffect({ [key]: 1 }), new RegExp(key));
+    const invalid = [
+        [{ typo: 1 }, /typo/],
+        [
+            { coreDistortion: { composite: "multiply" } },
+            /coreDistortion.composite/,
+        ],
+        [{ preset: "unknown" }, /Unknown Saber preset/],
+    ];
+    for (const [options, error] of invalid) {
+        assert.throws(() => new SaberEffect(options), error);
         assert.throws(
             () =>
-                effect.setParams({ preset: "fog", color: "#000000", [key]: 1 }),
-            new RegExp(key),
-        );
-        assert.deepEqual(effect.params, original, key);
-        assert.ok(!(key in effect.params));
-        for (const recipe of Object.values(SABER_PRESETS)) {
-            assert.ok(!(key in recipe));
-        }
-    }
-});
-
-test("removed nested controls reject atomically and presets expose 58 leaves", () => {
-    const effect = new SaberEffect({ preset: "fire" });
-    const before = structuredClone(effect.params);
-    for (const group of ["coreDistortion", "glowDistortion"]) {
-        for (const key of [
-            "noiseDetail",
-            "noiseTurbulence",
-            "directionality",
-            ...(group === "coreDistortion" ? ["composite"] : []),
-        ]) {
-            const invalid = {
-                preset: "fog",
-                brightness: 0,
-                [group]: { [key]: 1 },
-            };
-            assert.throws(
-                () => new SaberEffect(invalid),
-                new RegExp(`${group}.${key}`),
-            );
-            assert.throws(
-                () => effect.setParams(invalid),
-                new RegExp(`${group}.${key}`),
-            );
-            assert.deepEqual(effect.params, before);
-            for (const recipe of Object.values(SABER_PRESETS)) {
-                assert.ok(!(key in recipe[group]));
-            }
-        }
-    }
-    const count = (v) =>
-        typeof v === "object"
-            ? Object.values(v).reduce((n, x) => n + count(x), 0)
-            : 1;
-    for (const preset of Object.keys(SABER_PRESETS)) {
-        assert.equal(count(new SaberEffect({ preset }).params), 58);
-    }
-    effect.setParams({ glowDistortion: { composite: "multiply" } });
-    assert.equal(effect.params.glowDistortion.composite, "multiply");
-});
-
-test("only AE-inspired preset names and the Burning alias remain", () => {
-    assert.equal(Object.keys(SABER_PRESETS).length, 12);
-    assert.equal(SABER_PRESETS.embers, SABER_PRESETS.burning);
-    const effect = new SaberEffect({ preset: "fire" });
-    const original = structuredClone(effect.params);
-    for (const preset of [
-        "neon",
-        "plasma",
-        "ice",
-        "toxic",
-        "spectral",
-        "laser",
-        "unstable",
-    ]) {
-        assert.throws(
-            () => new SaberEffect({ preset }),
-            /Unknown Saber preset/,
-        );
-        assert.throws(
-            () => effect.setParams({ preset, color: "#000000" }),
-            /Unknown Saber preset/,
+                effect.setParams({
+                    preset: "frost",
+                    color: "#000000",
+                    ...options,
+                }),
+            error,
         );
         assert.deepEqual(effect.params, original);
     }
+    assert.equal(Object.keys(SABER_PRESETS).length, 11);
+    effect.setParams({ glowDistortion: { composite: "multiply" } });
+    assert.equal(effect.params.glowDistortion.composite, "multiply");
 });
 
 test("dynamic fields reuse flood scratch and release it when frozen", () => {
@@ -1322,7 +1245,7 @@ test("frozen Core shares its cached grid when only Halo light changes", () => {
     effect.dispose();
 });
 
-test("every active preset Core/Halo pair shares one noise grid; Torch skips both", () => {
+test("every active preset Core/Halo pair shares one noise grid; Ember skips both", () => {
     for (const preset of Object.keys(SABER_PRESETS)) {
         const f = fixture();
         const effect = new SaberEffect({ preset });
@@ -1332,7 +1255,7 @@ test("every active preset Core/Halo pair shares one noise grid; Torch skips both
             const grids = f.draws.filter(
                 (d) => d.uniforms.noiseFieldPass === 1,
             );
-            assert.equal(grids.length, preset === "torch" ? 1 : 2, preset);
+            assert.equal(grids.length, preset === "ember" ? 1 : 2, preset);
             assert.ok(
                 grids.every((d) => d.uniforms.haloPass === 0),
                 preset,
@@ -1359,7 +1282,7 @@ test("distance windows crop allocations, retain full-pixel sampling and restore 
     f.ctx.dims.element = [960, 540];
     f.ctx.dims.srcRect = [0, 0, 1920, 1080];
     f.ctx.dims.contentRect = [0, 0, 1920, 1080];
-    const effect = new SaberEffect({ preset: "fire", pad: 320 });
+    const effect = new SaberEffect({ preset: "flame", pad: 320 });
     effect.init(f.ctx);
     f.render(effect);
     const field = f.draws.find((d) => d.uniforms.revealEnd !== undefined)
@@ -1389,7 +1312,7 @@ test("distance windows crop allocations, retain full-pixel sampling and restore 
 
 test("fused Core/Glow/Halo keep no full-size warp targets and calibrate rounding once per context", () => {
     const f = fixture({ width: 320, height: 240, pixelRatio: 2 });
-    const effect = new SaberEffect({ preset: "fire" });
+    const effect = new SaberEffect({ preset: "flame" });
     effect.init(f.ctx);
     const first = f.render(effect);
     const probe = first.uniforms.warpRounding;
@@ -1421,7 +1344,7 @@ test("fused Core/Glow/Halo keep no full-size warp targets and calibrate rounding
 
 test("fractional raster grids retain intermediate interpolation", () => {
     const f = fixture({ width: 480, height: 360, pixelRatio: 1.5 });
-    const effect = new SaberEffect({ preset: "fire" });
+    const effect = new SaberEffect({ preset: "flame" });
     effect.init(f.ctx);
     const final = f.render(effect);
     assert.equal(final.uniforms.warpRounding, undefined);
@@ -1480,13 +1403,13 @@ test("fused Core modes reuse one composite across softness and shutter", () => {
 
 test("first Fire in a preset tour reuses an existing fused composite", () => {
     const f = fixture();
-    const effect = new SaberEffect({ preset: "arc-reactor" });
+    const effect = new SaberEffect({ preset: "plasma" });
     effect.init(f.ctx);
     const seen = new Set();
     for (const preset of Object.keys(SABER_PRESETS)) {
         effect.setParams({ preset });
         const current = f.render(effect);
-        if (preset === "fire") {
+        if (preset === "flame") {
             assert.equal(current.uniforms.cw_coreMethod, 2);
             assert.ok(seen.has(current.frag));
         }
@@ -1497,7 +1420,7 @@ test("first Fire in a preset tour reuses an existing fused composite", () => {
 
 test("Saber prepares shaders without GPU draws and waits before touching render caches", async () => {
     const f = fixture();
-    const effect = new SaberEffect({ preset: "fire" });
+    const effect = new SaberEffect({ preset: "flame" });
     let done = false,
         resolve;
     const ready = new Promise((r) => {
@@ -1538,7 +1461,7 @@ test("Saber prepares shaders without GPU draws and waits before touching render 
 
 test("Saber replans live controls, but not layout moves or its animation clock", async () => {
     const f = fixture();
-    const effect = new SaberEffect({ preset: "fire" });
+    const effect = new SaberEffect({ preset: "flame" });
     let done = true,
         requests = 0;
     f.ctx.createProgram = () => {
@@ -1586,7 +1509,7 @@ test("Saber replans live controls, but not layout moves or its animation clock",
 
 test("Saber does not replan when only magnitudes or color change", async () => {
     const f = fixture();
-    const effect = new SaberEffect({ preset: "fire" });
+    const effect = new SaberEffect({ preset: "flame" });
     let requests = 0;
     f.ctx.createProgram = () => {
         requests++;
@@ -1606,7 +1529,7 @@ test("Saber does not replan when only magnitudes or color change", async () => {
 
 test("Saber logs each failed link and keeps drawing the last ready set", async () => {
     const f = fixture();
-    const effect = new SaberEffect({ preset: "fire" });
+    const effect = new SaberEffect({ preset: "flame" });
     await effect.init(f.ctx);
     assert.ok(f.render(effect));
     // Shaders of the ready set link; any other shader failed to link.

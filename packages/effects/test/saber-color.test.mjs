@@ -12,7 +12,7 @@ function sample(color, light) {
     );
 }
 
-test("color response matches held-out AE core probes", () => {
+test("color response matches held-out core probes", () => {
     // Independent Core-only frames, Brightness .5; not used to fit the palette.
     const cases = [
         [

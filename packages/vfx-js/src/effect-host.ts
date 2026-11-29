@@ -276,10 +276,6 @@ type OwnedRT = {
     resolver: RenderTargetResolver;
 };
 
-// The program behind each handle from ctx.createProgram(), and back.
-const PROGRAMS = new WeakMap<EffectProgram, Program>();
-const PROGRAM_HANDLES = new WeakMap<Program, EffectProgram>();
-
 /**
  * One-to-one owner of an Effect's `EffectContext`.
  *
@@ -1054,15 +1050,6 @@ export class EffectHost {
     }
 
     #getProgram(opts: EffectDrawOpts): Program {
-        if (opts.program) {
-            const program = PROGRAMS.get(opts.program);
-            if (!program || program.gl !== this.#glCtx.gl) {
-                throw new Error(
-                    "[VFX-JS] ctx.draw() requires a program from the same VFX context.",
-                );
-            }
-            return program;
-        }
         return this.#resolveProgram(opts.frag, opts.vert, false);
     }
 
@@ -1083,21 +1070,14 @@ export class EffectHost {
 
     #createProgram(opts: EffectProgramOpts): EffectProgram {
         const program = this.#resolveProgram(opts.frag, opts.vert, true);
-        let handle = PROGRAM_HANDLES.get(program);
-        if (!handle) {
-            handle = {
-                __brand: "EffectProgram",
-                get ready() {
-                    return program.ready;
-                },
-                get isReady() {
-                    return program.isReady;
-                },
-            };
-            PROGRAM_HANDLES.set(program, handle);
-            PROGRAMS.set(handle, program);
-        }
-        return handle;
+        return {
+            get ready() {
+                return program.ready;
+            },
+            get isReady() {
+                return program.isReady;
+            },
+        };
     }
 
     #doDraw(opts: EffectDrawOpts): void {

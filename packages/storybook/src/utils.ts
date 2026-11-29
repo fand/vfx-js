@@ -1076,7 +1076,7 @@ export function attachSaberPane(
     document.body.appendChild(container);
 
     const pane = new Pane({ container, title, expanded: true });
-    const selection = { preset: selectors.preset ?? "electric" };
+    const selection = { preset: selectors.preset ?? "neon" };
     pane.addBinding(selection, "preset", {
         options: Object.fromEntries(
             Object.keys(SABER_PRESETS).map((key) => [key, key]),

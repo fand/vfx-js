@@ -440,7 +440,7 @@ void main() {
 
     float coreLight = texture(core, uv).r * coreGain;
     lights = max(lights, 0.0) * glowGain;
-    // AE combines scalar light before colorization, Saturation and Gamma.
+    // Combine scalar light before colorization, Saturation and Gamma.
     // Halo retains its measured extra Brightness factor inside core coverage.
     float haloLight = clamp(lights.a * outputBrightness, 0.0, 1.0);
     float haloContribution = haloLight * (1.0 - clamp(coreLight, 0.0, 1.0));
@@ -518,7 +518,7 @@ export type SaberParams = {
         SaberGlowLayer,
         SaberGlowLayer,
     ];
-    /** Approximate AE layer balance, 0..5. 1 preserves layer gains; 0 suppresses layer 1. Not a contrast exponent. */
+    /** Layer balance, 0..5. 1 preserves layer gains; 0 suppresses layer 1. Not a contrast exponent. */
     glowBias: number;
     /** Glow layer radius multiplier. 1 = neutral, 0 = no glow. */
     glowSizeMultiplier: number;
@@ -622,7 +622,7 @@ const DEFAULT_PARAMS: SaberParams = {
 
 /**
  * Electric lines along the outline of an element, with a glow.
- * Defaults to the Electric preset. Independent core/glow distortion animates
+ * Defaults to the Neon preset. Independent core/glow distortion animates
  * the contour and its four glow layers.
  *
  * ```ts
@@ -725,7 +725,7 @@ export class SaberEffect implements Effect {
             })) as SaberParams["glowLayers"],
         };
         validateOptions(initial);
-        this.setParams(SABER_PRESETS.electric);
+        this.setParams(SABER_PRESETS.neon);
         this.setParams(initial);
     }
 
@@ -1023,7 +1023,7 @@ export class SaberEffect implements Effect {
             this.#coreKey = coreKey;
             this.#coreVersion++;
         }
-        // Native Softness filters the original core before deformation. Cache
+        // Softness filters the original core before deformation. Cache
         // that source; the animated warp must not redistribute its blur energy.
         const softness = Math.max(0, this.params.coreSoftness);
         const soften = softness > 0;
@@ -1148,7 +1148,7 @@ export class SaberEffect implements Effect {
                 const layers = {
                     ...this.#preparedGlowLayers,
                     preGamma: outputParam(this.params.glowPreGamma, 0.1, 5),
-                    // AE line probes saturate Glow source mass at Core Size ~3.4
+                    // Line probes saturate Glow source mass at Core Size ~3.4
                     // (6.8 px full width). Preserve that measured mass limit;
                     // the wide contour footprint remains an approximation.
                     inputGain:
@@ -1158,8 +1158,8 @@ export class SaberEffect implements Effect {
                     weights: effectiveLayers.map((layer) =>
                         layer.size > 0 ? Math.max(0, layer.intensity) : 0,
                     ),
-                    // Small-signal slopes measured with isolated AE layers.
-                    // This approximates balance, not AE's nonlinear HDR transfer.
+                    // Small-signal slopes measured with isolated layers.
+                    // This approximates balance, not the nonlinear HDR transfer.
                     layerBias: [
                         bias,
                         (1 + 2 * bias) / 3,
@@ -1812,11 +1812,8 @@ function validateOptions(options: SaberOptions): void {
         (key) => key !== "preset" && !Object.hasOwn(DEFAULT_PARAMS, key),
     );
     if (unknown.length > 0) {
-        const migration = unknown.includes("toneMapping")
-            ? "toneMapping has been removed; use gamma, brightness and saturation."
-            : "Use the current SaberParams controls; removed options have no compatibility aliases.";
         throw new TypeError(
-            `Unknown Saber option${unknown.length === 1 ? "" : "s"}: ${unknown.map(String).join(", ")}. ${migration}`,
+            `Unknown Saber option${unknown.length === 1 ? "" : "s"}: ${unknown.map(String).join(", ")}.`,
         );
     }
     if (

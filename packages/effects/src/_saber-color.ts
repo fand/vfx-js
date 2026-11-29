@@ -1,7 +1,6 @@
-// Measured AE hue/radiance response: 36 hues, 33 quadratic luminance knots.
+// Hue/radiance response: 36 hues, 33 quadratic luminance knots.
 // Output Gamma/Saturation neutral.
 // Color chroma blends this saturated-hue response with neutral gray.
-// This is an empirical approximation, not VideoCopilot shader source.
 const HUE_RAMPS = [
     [
         0.0, 0.0, 0.0, 0.002335, 0.000366, 0.000366, 0.009338, 0.001556,

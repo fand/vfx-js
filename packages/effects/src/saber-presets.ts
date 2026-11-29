@@ -1,25 +1,21 @@
-import { aeLightOptions, aeTransportOptions } from "./_saber-ae-presets.js";
 import { DEFAULT_DISTORTION } from "./_saber-glow.js";
+import { lightOptions, transportOptions } from "./_saber-preset-data.js";
 import type { SaberOptions } from "./saber.js";
 
-/** Named looks for SaberEffect. AE-inspired recipes approximate its appearance, not its numeric units. */
+/** Named looks for SaberEffect. */
 export type SaberPresetName =
-    | "arc-reactor"
-    | "burning"
-    | "energy"
-    | "fog"
-    | "kryptonite"
-    | "torch"
-    | "tractor-beam"
-    | "windy"
-    | "wormhole"
-    | "electric"
-    | "fire"
-    | "embers";
+    | "plasma"
+    | "blaze"
+    | "sunbeam"
+    | "frost"
+    | "toxic"
+    | "ember"
+    | "ghost"
+    | "storm"
+    | "portal"
+    | "neon"
+    | "flame";
 
-// Glow uses native AE layer assignments and one measured unit conversion.
-// Core widths, softness and output grading also use measured AE mappings.
-// Distortion remains an approximation, calibrated separately.
 // Reset appearance on every selection, retaining source, edge, pad and reveal.
 const BASE = {
     thickness: 2,
@@ -31,9 +27,9 @@ const BASE = {
     flickerSeed: 0,
 } satisfies SaberOptions;
 
-function look(name: Exclude<SaberPresetName, "embers">): SaberOptions {
-    const light = aeLightOptions(name);
-    const transport = aeTransportOptions(name);
+function look(name: SaberPresetName): SaberOptions {
+    const light = lightOptions(name);
+    const transport = transportOptions(name);
     const result: SaberOptions = {
         ...BASE,
         ...light,
@@ -53,26 +49,23 @@ function look(name: Exclude<SaberPresetName, "embers">): SaberOptions {
     return Object.freeze(result);
 }
 
-const BURNING = look("burning");
-
 /**
- * Immutable appearance recipes, including eleven AE-inspired looks. Use `new SaberEffect({ preset: "electric" })`
- * or `effect.setParams({ preset: "fire", color: "#ff6633" })`.
+ * Immutable appearance recipes. Use `new SaberEffect({ preset: "neon" })`
+ * or `effect.setParams({ preset: "flame", color: "#ff6633" })`.
  * Explicit options override the preset; nested values are copied per instance.
  * Source, edge detection, pad and reveal settings are not part of these recipes.
  */
 export const SABER_PRESETS: Readonly<Record<SaberPresetName, SaberOptions>> =
     Object.freeze({
-        "arc-reactor": look("arc-reactor"),
-        burning: BURNING,
-        energy: look("energy"),
-        fog: look("fog"),
-        kryptonite: look("kryptonite"),
-        torch: look("torch"),
-        "tractor-beam": look("tractor-beam"),
-        windy: look("windy"),
-        wormhole: look("wormhole"),
-        electric: look("electric"),
-        fire: look("fire"),
-        embers: BURNING,
+        plasma: look("plasma"),
+        blaze: look("blaze"),
+        sunbeam: look("sunbeam"),
+        frost: look("frost"),
+        toxic: look("toxic"),
+        ember: look("ember"),
+        ghost: look("ghost"),
+        storm: look("storm"),
+        portal: look("portal"),
+        neon: look("neon"),
+        flame: look("flame"),
     });

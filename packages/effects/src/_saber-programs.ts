@@ -27,7 +27,7 @@ export class SaberPrograms {
                 generateMipmaps() {},
             }),
             draw: (opts) => {
-                programs.add(opts.program ?? ctx.createProgram(opts));
+                programs.add(ctx.createProgram(opts));
             },
             clear() {},
             releaseGeometry() {},

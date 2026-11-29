@@ -10,7 +10,7 @@ import { GLSL_LINE_COVERAGE } from "./_saber-coverage.js";
 import { GLSL_SABER_FIELD } from "./_saber-field.js";
 import type { SaberDeferredWarp } from "./_saber-warp.js";
 
-/** Independent procedural distortion; native noise patterns remain approximate. */
+/** Independent procedural distortion. */
 export type SaberDistortionParams = {
     /** Displacement in CSS px. 0 bypasses distortion. */
     amount: number;
@@ -24,7 +24,7 @@ export type SaberDistortionParams = {
     windSpeed: number;
     /** Degrees: 0 = right, 90 = up, in element-local coordinates. */
     windDirection: number;
-    /** AE-calibrated noise evolution rate. 0 freezes evolution, not wind. */
+    /** Noise evolution rate. 0 freezes evolution, not wind. */
     noiseSpeed: number;
     /** Largest noise wavelength in CSS px. */
     noiseScale: number;
@@ -32,7 +32,7 @@ export type SaberDistortionParams = {
     noiseBias: number;
     /** Number of noise octaves, 1..8. */
     noiseComplexity: number;
-    /** Horizontal frequency multiplier, positive. Above1 compresses X, as in AE. */
+    /** Horizontal frequency multiplier, positive. Above 1 compresses X. */
     noiseAspectRatio: number;
     /** Wind transport interval in seconds, 0..0.25. Six spatial samples at the current evolution time; zero wind bypasses. */
     motionBlur: number;
@@ -104,7 +104,7 @@ ${GLSL_LINE_COVERAGE}
 #endif
 ${SNOISE3D}
 
-// Native fields sample every two content pixels, then interpolate *biased*
+// Fields sample every two content pixels, then interpolate *biased*
 // vectors. The origin stays attached to the content, including odd padding.
 vec2 noiseGridOrigin() {
     vec2 contentOrigin = contentRectUv.xy * bufferSize;
@@ -112,7 +112,7 @@ vec2 noiseGridOrigin() {
     return floor((-contentOrigin - noiseMargin - anchor) / 2.0) * 2.0 + anchor;
 }
 
-// The three native modes share octave scales, but not their accumulation.
+// The three modes share octave scales, but not their accumulation.
 // Smoke adds bounded density; Energy adds ridges gated by coarser ridges.
 // Fluid advects that ridge field with a fractal displacement of its own.
 vec2 noisePair(vec3 p) {
@@ -145,12 +145,12 @@ vec2 fractalDensity(vec3 p) {
         vec2 value = noisePair(position);
         vec2 signal = noiseType == 1
             ? clamp(0.6 + 0.85 * value, 0.0, 1.0)
-            // The native signed-vector distribution has broad dark valleys.
+            // The target signed-vector distribution has broad dark valleys.
             // A squared ridge matches the mean but loses almost all <-0.9
             // excursions after four octaves, especially visible at Bias3.
             : pow(max(vec2(0.0), 1.0 - 1.2 * abs(value)), vec2(1.5));
         total += weight * signal * feedback;
-        // AE's isolated 1→4 octave increments retain fine ridges even where
+        // Octave increments retain fine ridges even where
         // the first octave is weak. Clamp the accumulated feedback so a later
         // ridge can recover; multiplying clamped factors only loses detail.
         if (noiseType != 1) feedback = clamp(2.0 * signal * feedback, 0.0, 1.0);
@@ -160,7 +160,7 @@ vec2 fractalDensity(vec3 p) {
         p.z -= clock * (lacunarity - 1.0);
         weight *= 0.5;
     }
-    // AE complexity sweeps retain the octave sum; normalizing it erases the
+    // Keep the raw octave sum; normalizing it erases the
     // measured darkening of Smoke and brightening of Energy/Fluid.
     vec2 mask = noiseType == 1 ? 1.0 - total : 1.25 * total;
     vec2 value = 2.0 * mask - 1.0;
@@ -193,10 +193,10 @@ vec2 distortionAt(float offset) {
     float sampleClock = clock;
     vec2 position = noiseGridOrigin() + floor(gl_FragCoord.xy) * 2.0;
     vec2 q = (position - wind - windVelocity * offset) / noiseScale;
-    // Native aspect sweeps keep Y unchanged and multiply X frequency.
+    // Aspect keeps Y unchanged and multiplies X frequency.
     // Dividing X inverted the elongation of flames and vortices.
     q.x *= aspect;
-    // One type-specific wavelength conversion, fitted to isolated AE fields.
+    // One type-specific wavelength conversion, fitted to isolated fields.
     float frequency = noiseType == 1 ? 1.15 : 0.625;
     q *= frequency;
     vec3 p = vec3(q, sampleClock) + vec3(seed * 0.123, seed * 0.719, seed * 0.317);
@@ -465,12 +465,12 @@ vec4 sampleLayeredGlow() {
     if (weights.w > 0.0) lights.w = layerAt(layer3, layerScales.w, outputSize) * weights.w;
     lights *= layerBias * inputGain;
     if (preGamma != 1.0) {
-        // AE isolated layers place Pre Gamma before amplification and Screen.
+        // Pre Gamma goes before amplification and Screen.
         // Keep zero layers dark, including at very small positive gamma.
         lights = pow(min(max(lights, 0.0), vec4(pow(4096.0, 1.0 / preGamma))), vec4(preGamma));
     }
     if (response == 1) {
-        // Isolated AE sweeps: a cubic response after per-layer Pre Gamma.
+        // Cubic response after per-layer Pre Gamma.
         // First layer blends this response equally with the linear signal.
         // Saturate the input before the polynomial to keep HDR finite.
         vec4 x = min(lights, 32.0);
@@ -499,7 +499,7 @@ float sharedLight(float light, float share) {
 }
 void main() {
     outColor = sampleLayeredGlow();
-    // AE Screens the three bounded scalar layers before applying Glow noise.
+    // Screen the three bounded scalar layers before applying Glow noise.
     // R carries the combined distorted group, G its stationary bypass, A Halo.
     // Core softening uses response=0 and keeps its linear sum unchanged.
     if (distortionBrightness >= 0.0) {

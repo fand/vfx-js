@@ -340,7 +340,6 @@ vi.mock("./backbuffer.js", () => {
 
 vi.mock("./gl/program.js", () => {
     class Program {
-        gl: unknown;
         vert: string;
         frag: string;
         glslVersion: string | undefined;
@@ -351,13 +350,12 @@ vi.mock("./gl/program.js", () => {
         isReady = false;
         ready = Promise.resolve();
         constructor(
-            _ctx: { gl: unknown },
+            _ctx: unknown,
             vert: string,
             frag: string,
             glslVersion?: string,
             parallel = false,
         ) {
-            this.gl = _ctx.gl;
             this.vert = vert;
             this.frag = frag;
             this.glslVersion =
@@ -1335,10 +1333,7 @@ describe("EffectHost depth", () => {
     }
 
     function drawWithDepth(
-        opts: Omit<
-            Parameters<EffectHost["ctx"]["draw"]>[0],
-            "frag" | "program"
-        >,
+        opts: Omit<Parameters<EffectHost["ctx"]["draw"]>[0], "frag">,
     ) {
         const { host, gl } = makeHost();
         host.setPhase("render");
@@ -1890,23 +1885,6 @@ describe("EffectHost.createProgram", () => {
         expect(program.isReady).toBe(true);
     });
 
-    it("gives the same handle for the same sources", () => {
-        const { host } = makeHost();
-        const a = host.ctx.createProgram({ frag: "a" });
-        expect(host.ctx.createProgram({ frag: "a" })).toBe(a);
-        expect(host.ctx.createProgram({ frag: "a", vert: "v" })).not.toBe(a);
-        expect(programs).toHaveLength(2);
-    });
-
-    it("draws with the program, compiling nothing more", () => {
-        const { host } = makeHost();
-        const program = host.ctx.createProgram({ frag: "a" });
-        host.setPhase("render");
-        host.ctx.draw({ program, uniforms: { x: 1 } });
-        expect(programs).toHaveLength(1);
-        expect(programs[0].useCount).toBe(1);
-    });
-
     it("shares the program with ctx.draw({ frag })", () => {
         const { host } = makeHost();
         host.ctx.createProgram({ frag: "a" });
@@ -1920,24 +1898,6 @@ describe("EffectHost.createProgram", () => {
         host.setPhase("render");
         host.ctx.draw({ frag: "a" });
         expect(programs[0].parallel).toBe(false);
-    });
-
-    it("rejects a program owned by another WebGL context", () => {
-        const { host: first } = makeHost();
-        const { host: second } = makeHost();
-        const program = first.ctx.createProgram({ frag: "a" });
-        second.setPhase("render");
-        expect(() => second.ctx.draw({ program })).toThrow(/same VFX context/);
-        expect(programs[0].useCount).toBe(0);
-    });
-
-    it("rejects a handle it did not make", () => {
-        const { host } = makeHost();
-        host.setPhase("render");
-        const fake = { __brand: "EffectProgram" } as never;
-        expect(() => host.ctx.draw({ program: fake })).toThrow(
-            /same VFX context/,
-        );
     });
 });
 

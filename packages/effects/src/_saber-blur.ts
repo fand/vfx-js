@@ -78,7 +78,7 @@ export function remainingBlurSigma(sigma: number, level: number): number {
     return Math.sqrt(Math.max(0, sigma * sigma - variance)) / scale;
 }
 
-/** AE core softness: two centered box filters of width softness + 1. */
+/** Core softness: two centered box filters of width softness + 1. */
 export function coreBlurSigma(softness: number): number {
     const width = Math.max(1, softness + 1);
     const whole = Math.floor((width - 1) / 2);

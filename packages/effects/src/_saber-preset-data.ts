@@ -1,14 +1,9 @@
 import type { SaberOptions } from "./saber.js";
 
-// Installed AE Saber preset exports (960x540 source). Keep native layer order.
-// Isolated probes: sigma = 2 * Spread * Size * SizeMultiplier, independent
-// of comp width. Glow input mass is proportional to native Core Size.
-// Values here are source data, not per-preset visual corrections.
-// Seed 5000 is the native default; use 0 as our deterministic default.
-// Seed patterns themselves are approximate, not native-identical.
-// Native noise popup: 1 Smoke, 2 Fluid, 3 Energy (not shader enum order).
-const AE_PRESETS = {
-    "arc-reactor": {
+// Preset source data. Keep glow layer order.
+// Glow sigma = 2 * spread * size * sizeMultiplier.
+const PRESET_DATA = {
+    plasma: {
         coreNoise: {
             motionBlur: 0.0,
             noiseSpeed: 2.0,
@@ -73,7 +68,7 @@ const AE_PRESETS = {
             },
         ],
     },
-    burning: {
+    blaze: {
         coreNoise: {
             motionBlur: 0.11,
             noiseSpeed: 0.51,
@@ -138,7 +133,7 @@ const AE_PRESETS = {
             },
         ],
     },
-    energy: {
+    sunbeam: {
         coreNoise: {
             motionBlur: 0.1,
             noiseSpeed: 1.0,
@@ -203,7 +198,7 @@ const AE_PRESETS = {
             },
         ],
     },
-    fog: {
+    frost: {
         coreNoise: {
             motionBlur: 0.1,
             noiseSpeed: 1.0,
@@ -268,7 +263,7 @@ const AE_PRESETS = {
             },
         ],
     },
-    kryptonite: {
+    toxic: {
         coreNoise: {
             motionBlur: 0.1,
             noiseSpeed: 1.0,
@@ -333,7 +328,7 @@ const AE_PRESETS = {
             },
         ],
     },
-    torch: {
+    ember: {
         coreNoise: {
             motionBlur: 0.1,
             noiseSpeed: 1.0,
@@ -398,7 +393,7 @@ const AE_PRESETS = {
             },
         ],
     },
-    "tractor-beam": {
+    ghost: {
         coreNoise: {
             motionBlur: 0.5,
             noiseSpeed: 0.5,
@@ -463,7 +458,7 @@ const AE_PRESETS = {
             },
         ],
     },
-    windy: {
+    storm: {
         coreNoise: {
             motionBlur: 0.0,
             noiseSpeed: 0.33,
@@ -528,7 +523,7 @@ const AE_PRESETS = {
             },
         ],
     },
-    wormhole: {
+    portal: {
         coreNoise: {
             motionBlur: 0.1,
             noiseSpeed: 1.0,
@@ -593,7 +588,7 @@ const AE_PRESETS = {
             },
         ],
     },
-    electric: {
+    neon: {
         coreNoise: {
             motionBlur: 0.1,
             noiseSpeed: 1.0,
@@ -658,7 +653,7 @@ const AE_PRESETS = {
             },
         ],
     },
-    fire: {
+    flame: {
         coreNoise: {
             motionBlur: 0.27,
             noiseSpeed: 1.0,
@@ -725,8 +720,8 @@ const AE_PRESETS = {
     },
 } as const;
 
-export function aeLightOptions(name: keyof typeof AE_PRESETS) {
-    const p = AE_PRESETS[name];
+export function lightOptions(name: keyof typeof PRESET_DATA) {
+    const p = PRESET_DATA[name];
     return {
         thickness: 2 * p.coreSize,
         coreSoftness: p.coreSoftness,
@@ -748,15 +743,13 @@ export function aeLightOptions(name: keyof typeof AE_PRESETS) {
     };
 }
 
-/** Only directly isolated distortion mappings; noise shape remains approximate. */
-export function aeTransportOptions(name: keyof typeof AE_PRESETS) {
-    const p = AE_PRESETS[name];
+export function transportOptions(name: keyof typeof PRESET_DATA) {
+    const p = PRESET_DATA[name];
     return {
         core: {
             ...p.coreNoise,
             motionBlur: p.coreNoise.motionBlur * 0.15,
-            // Preserve the requested four-octave budget. Native fractional
-            // complexity is retained in source data, not silently evaluated.
+            // Always use four noise octaves.
             noiseComplexity: 4,
             windSpeed: p.coreWindSpeed,
             windDirection: p.coreWindDirection,
