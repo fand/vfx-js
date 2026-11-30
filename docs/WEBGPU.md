@@ -24,7 +24,9 @@ Details are in the issue comments.
 - naga does not convert y in fragment code: `@builtin(position)` becomes `gl_FragCoord` and `dpdy` becomes `dFdy` as they are.
 - A top-left WGSL shader draws the same image in WebGL as in WebGPU (pixel diff 0) when the generated GLSL is patched at every texture read, `gl_FragCoord` and `dFdy`, and the WebGL data stays bottom-up.
   This held for uv through variables, reads inside functions, textures passed as parameters, `textureLoad`, level, bias, grad and offset reads, derivatives, multipass, ping-pong, a custom `@vertex`, and chains that mix hand-written GLSL with generated GLSL in either order.
-- The Bubble shader converts GLSL to WGSL to GLSL, takes the patch, and compiles and links in WebGL2. Its image was not checked.
+- The Bubble shader converts GLSL to WGSL to GLSL, takes the patch, and draws the same foam in WebGPU, in patched WebGL and in today's WebGL, for all three containment modes.
+  The backdrop matches exactly. Up to 2 % of the pixels differ by more than 2/255, all on bubble rims.
+  The patch adds none of that: most comes from `fwidth` called inside branches and loops, where its value is undefined and each compiler picks its own.
 
 Not measured yet: Safari WebGPU, Windows.
 
@@ -132,6 +134,11 @@ Rules for the WebGL backend:
 - Every upload sets `UNPACK_FLIP_Y_WEBGL`, typed arrays included, so row 0 of a data texture is row 0 in WGSL.
 - Each pass sets the target height uniform for the `gl_FragCoord` helper.
 - The library's vertex stage for generated shaders leaves the clip position alone and gives uv with y = 0 at the top.
+
+Rule for shaders:
+
+- Call `fwidth`, `dpdx` and `dpdy` only in uniform control flow, outside branches and loops.
+  Then the WGSL needs no `diagnostic(off, derivative_uniformity)`, and the backends agree.
 
 Bubble and Glass first:
 
