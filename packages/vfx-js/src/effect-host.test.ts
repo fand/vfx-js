@@ -85,7 +85,7 @@ type MockFramebuffer = {
     attachDepthTo: () => void;
     opts:
         | {
-              float?: boolean;
+              format?: string;
               wrap?: unknown;
               filter?: string;
               mipmap?: boolean;
@@ -108,7 +108,7 @@ type MockBackbuffer = {
         w: number;
         h: number;
         pr: number;
-        float?: boolean;
+        format?: string;
         opts?: {
             wrap?: unknown;
             filter?: string;
@@ -245,7 +245,9 @@ vi.mock("./gl/framebuffer.js", () => {
             fbEvents.push("resolveDepth:fb");
         }
     }
-    return { Framebuffer };
+    const floatFormat = (_ctx: unknown, samples: 1 | 4) =>
+        samples === 4 ? "rgba16f" : "rgba32f";
+    return { Framebuffer, floatFormat };
 });
 
 vi.mock("./backbuffer.js", () => {
@@ -256,18 +258,18 @@ vi.mock("./backbuffer.js", () => {
         disposed = false;
         readSides: [MockReadSide, MockReadSide];
         constructor(
-            ctx: { gl: unknown },
+            backend: { webgl: { gl: unknown } },
             w: number,
             h: number,
             pr: number,
-            float: boolean,
+            format: string,
             opts?: MockBackbuffer["ctorArgs"]["opts"],
         ) {
-            this.ctorArgs = { w, h, pr, float, opts };
+            this.ctorArgs = { w, h, pr, format, opts };
             const makeReadSide = (index: number): MockReadSide => ({
                 texture: { _brand: `mock-bb-tex-${index}` },
                 depthTexture: opts?.depth
-                    ? { _brand: `mock-bb-depth-${index}`, gl: ctx.gl }
+                    ? { _brand: `mock-bb-depth-${index}`, gl: backend.webgl.gl }
                     : null,
                 resolveColor: () => fbEvents.push(`resolveColor:bb${index}`),
                 resolveDepth: () => fbEvents.push(`resolveDepth:bb${index}`),
@@ -452,7 +454,12 @@ vi.mock("./effect-geometry.js", async () => {
 
 // Imports AFTER vi.mock.
 import { EffectHost } from "./effect-host.js";
+import { WebGLBackend } from "./gl/backend.js";
 import { ProgramCache } from "./program-cache.js";
+
+function makeBackend(glCtx: GLContext): WebGLBackend {
+    return new WebGLBackend(glCtx, {} as Quad);
+}
 
 // ---------------------------------------------------------------------------
 // Test GL stub
@@ -537,11 +544,10 @@ function makeCtxStub(gl: WebGL2RenderingContext): {
 function makeHost(glslVersion: "100" | "300 es" = "300 es") {
     const gl = makeGlStub();
     const { ctx: glCtx } = makeCtxStub(gl);
-    const quad = {} as Quad;
-    const programCache = new ProgramCache(glCtx);
+    const backend = makeBackend(glCtx);
+    const programCache = new ProgramCache(backend);
     const host = new EffectHost(
-        glCtx,
-        quad,
+        backend,
         2,
         {
             __brand: "EffectTexture",
@@ -844,10 +850,37 @@ describe("EffectHost.createRenderTarget", () => {
         expect(args.h).toBe(50);
     });
 
-    it("float: true flows through to Framebuffer opts", () => {
+    it("float: true picks the backend float format", () => {
         const { host } = makeHost();
         host.ctx.createRenderTarget({ float: true });
-        expect(framebuffers[0].opts?.float).toBe(true);
+        host.ctx.createRenderTarget({ float: true, samples: 4 });
+        host.ctx.createRenderTarget();
+        expect(framebuffers.map((fb) => fb.opts?.format)).toEqual([
+            "rgba32f",
+            "rgba16f",
+            "rgba8",
+        ]);
+    });
+
+    it("throws on an unknown format", () => {
+        const { host } = makeHost();
+        expect(() =>
+            host.ctx.createRenderTarget({
+                format: "rgba16float" as unknown as "rgba16f",
+            }),
+        ).toThrow('Unknown render target format "rgba16float"');
+    });
+
+    it("format overrides float", () => {
+        const { host } = makeHost();
+        host.ctx.createRenderTarget({ format: "rg32f" });
+        host.ctx.createRenderTarget({ format: "rgba8", float: true });
+        host.ctx.createRenderTarget({ format: "r16f", persistent: true });
+        expect(framebuffers.map((fb) => fb.opts?.format)).toEqual([
+            "rg32f",
+            "rgba8",
+        ]);
+        expect(backbuffers[0].ctorArgs.format).toBe("r16f");
     });
 
     it("wrap + filter flow through to Framebuffer opts", () => {
@@ -1761,9 +1794,9 @@ describe("EffectHost.onContextRestored", () => {
                 return spy;
             },
         } as unknown as GLContext;
+        const backend = makeBackend(glCtx);
         const host = new EffectHost(
-            glCtx,
-            {} as Quad,
+            backend,
             1,
             {
                 __brand: "EffectTexture",
@@ -1771,7 +1804,7 @@ describe("EffectHost.onContextRestored", () => {
                 height: 1,
             } as unknown as EffectTexture,
             { autoCrop: true, glslVersion: "300 es" },
-            new ProgramCache(glCtx),
+            new ProgramCache(backend),
         );
         const returned = host.ctx.onContextRestored(() => {});
         expect(returned).toBe(unsubSpies[0]);
@@ -1901,9 +1934,9 @@ describe("EffectHost.resetState", () => {
             removeResource: () => {},
             onContextRestored: () => () => {},
         } as unknown as GLContext;
+        const backend = makeBackend(glCtx);
         const host = new EffectHost(
-            glCtx,
-            {} as Quad,
+            backend,
             1,
             {
                 __brand: "EffectTexture",
@@ -1911,7 +1944,7 @@ describe("EffectHost.resetState", () => {
                 height: 1,
             } as unknown as EffectTexture,
             { autoCrop: true, glslVersion: "300 es" },
-            new ProgramCache(glCtx),
+            new ProgramCache(backend),
         );
         host.setPhase("render");
         return { host, gl };

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { GLContext } from "./context.js";
-import { Framebuffer } from "./framebuffer.js";
+import { Framebuffer, floatFormat } from "./framebuffer.js";
 
 /** Minimal WebGL2 mock — only what Framebuffer touches. */
 function makeMockGl() {
@@ -37,6 +37,11 @@ function makeMockGl() {
         RGBA8: 0x8058,
         RGBA16F: 0x881a,
         RGBA32F: 0x8814,
+        R16F: 0x822d,
+        RG16F: 0x822f,
+        RG32F: 0x8230,
+        RED: 0x1903,
+        RG: 0x8227,
         UNSIGNED_BYTE: 0x1401,
         FLOAT: 0x1406,
         HALF_FLOAT: 0x140b,
@@ -339,13 +344,13 @@ describe("Framebuffer", () => {
             expect(storageCalls(gl)[0][2]).toBe(gl.RGBA8);
         });
 
-        it("float + samples 4 → RGBA16F on both sides, no float-blend throw", () => {
+        it("rgba16f + samples 4 → RGBA16F on both sides, no float-blend throw", () => {
             const gl = makeMockGl();
             new Framebuffer(
                 makeCtx(gl, { floatLinearFilter: true, floatBlend: false }),
                 16,
                 16,
-                { float: true, samples: 4 },
+                { format: "rgba16f", samples: 4 },
             );
             expect(storageCalls(gl)[0][2]).toBe(gl.RGBA16F);
             const upload = gl.texImage2D.mock.calls[0];
@@ -353,7 +358,7 @@ describe("Framebuffer", () => {
             expect(upload[7]).toBe(gl.HALF_FLOAT);
         });
 
-        it("float + samples 1 keeps RGBA32F and the float-blend check", () => {
+        it("rgba32f checks float blending", () => {
             const gl = makeMockGl();
             expect(
                 () =>
@@ -361,7 +366,7 @@ describe("Framebuffer", () => {
                         makeCtx(gl, { floatLinearFilter: true }),
                         16,
                         16,
-                        { float: true },
+                        { format: "rgba32f" },
                     ),
             ).toThrow("EXT_float_blend");
         });
@@ -516,10 +521,10 @@ describe("Framebuffer", () => {
             gl.getInternalformatParameter.mockReturnValue(new Int32Array([2]));
             const ctx = makeCtx(gl);
             const fb = new Framebuffer(ctx, 16, 16, {
-                float: true,
+                format: "rgba16f",
                 samples: 4,
             });
-            new Framebuffer(ctx, 16, 16, { float: true, samples: 4 });
+            new Framebuffer(ctx, 16, 16, { format: "rgba16f", samples: 4 });
             expect(gl.getInternalformatParameter).toHaveBeenCalledWith(
                 gl.RENDERBUFFER,
                 gl.RGBA16F,
@@ -532,7 +537,7 @@ describe("Framebuffer", () => {
             warn.mockRestore();
         });
 
-        it("float + samples 4 fallback keeps RGBA16F and skips the float-blend check", () => {
+        it("rgba16f + samples 4 fallback keeps RGBA16F and skips the float-blend check", () => {
             const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
             const gl = makeMockGl();
             gl.getInternalformatParameter.mockReturnValue(new Int32Array([2]));
@@ -540,7 +545,7 @@ describe("Framebuffer", () => {
                 makeCtx(gl, { floatLinearFilter: true, floatBlend: false }),
                 16,
                 16,
-                { float: true, samples: 4 },
+                { format: "rgba16f", samples: 4 },
             );
             expect(fb.samples).toBe(1);
             const upload = gl.texImage2D.mock.calls[0];
@@ -549,13 +554,13 @@ describe("Framebuffer", () => {
             warn.mockRestore();
         });
 
-        it("float + samples 1 with float-linear still uses RGBA32F", () => {
+        it("rgba32f with float blending uses RGBA32F", () => {
             const gl = makeMockGl();
             new Framebuffer(
                 makeCtx(gl, { floatLinearFilter: true, floatBlend: true }),
                 16,
                 16,
-                { float: true },
+                { format: "rgba32f" },
             );
             const upload = gl.texImage2D.mock.calls[0];
             expect(upload[2]).toBe(gl.RGBA32F);
@@ -577,6 +582,133 @@ describe("Framebuffer", () => {
             const gl = makeMockGl();
             new Framebuffer(makeCtx(gl), 16, 16);
             expect(gl.getInternalformatParameter).not.toHaveBeenCalled();
+        });
+    });
+
+    describe("formats", () => {
+        it.each([
+            ["r16f", "R16F", "RED", "HALF_FLOAT"],
+            ["rg16f", "RG16F", "RG", "HALF_FLOAT"],
+            ["rgba16f", "RGBA16F", "RGBA", "HALF_FLOAT"],
+            ["rg32f", "RG32F", "RG", "FLOAT"],
+        ] as const)("%s allocates %s", (format, internal, external, type) => {
+            const gl = makeMockGl();
+            const fb = new Framebuffer(
+                makeCtx(gl, { floatLinearFilter: true, floatBlend: true }),
+                16,
+                16,
+                { format },
+            );
+            const upload = gl.texImage2D.mock.calls[0];
+            expect(upload[2]).toBe(gl[internal]);
+            expect(upload[6]).toBe(gl[external]);
+            expect(upload[7]).toBe(gl[type]);
+            expect(fb.format).toBe(format);
+            expect(fb.float).toBe(true);
+        });
+
+        it("defaults to rgba8", () => {
+            const gl = makeMockGl();
+            const fb = new Framebuffer(makeCtx(gl), 16, 16);
+            expect(gl.texImage2D.mock.calls[0][2]).toBe(gl.RGBA8);
+            expect(fb.format).toBe("rgba8");
+            expect(fb.float).toBe(false);
+        });
+
+        it("rg32f throws without float blending", () => {
+            const gl = makeMockGl();
+            expect(
+                () =>
+                    new Framebuffer(
+                        makeCtx(gl, { floatLinearFilter: true }),
+                        16,
+                        16,
+                        { format: "rg32f" },
+                    ),
+            ).toThrow("EXT_float_blend");
+        });
+
+        it("linear rg32f throws without float filtering", () => {
+            const gl = makeMockGl();
+            const ctx = makeCtx(gl, { floatBlend: true });
+            expect(
+                () => new Framebuffer(ctx, 16, 16, { format: "rg32f" }),
+            ).toThrow("OES_texture_float_linear");
+            expect(
+                () =>
+                    new Framebuffer(ctx, 16, 16, {
+                        format: "rg32f",
+                        filter: "nearest",
+                        mipmap: true,
+                    }),
+            ).toThrow("OES_texture_float_linear");
+        });
+
+        it("nearest rg32f works without float filtering", () => {
+            const gl = makeMockGl();
+            new Framebuffer(makeCtx(gl, { floatBlend: true }), 16, 16, {
+                format: "rg32f",
+                filter: "nearest",
+            });
+            expect(gl.texImage2D.mock.calls[0][2]).toBe(gl.RG32F);
+        });
+    });
+
+    describe("float: true (floatFormat into Framebuffer)", () => {
+        // Same formats and throws as before formats existed.
+        it.each([
+            [false, false, 1, "RGBA16F", null],
+            [true, false, 1, null, "EXT_float_blend"],
+            [true, true, 1, "RGBA32F", null],
+            [true, false, 4, "RGBA16F", null],
+            [false, false, 4, "RGBA16F", null],
+        ] as const)(
+            "floatLinear %s, floatBlend %s, samples %s",
+            (floatLinearFilter, floatBlend, samples, internal, error) => {
+                const gl = makeMockGl();
+                const ctx = makeCtx(gl, { floatLinearFilter, floatBlend });
+                const make = () =>
+                    new Framebuffer(ctx, 16, 16, {
+                        format: floatFormat(ctx, samples),
+                        samples,
+                    });
+                if (error) {
+                    expect(make).toThrow(error);
+                    return;
+                }
+                make();
+                expect(gl.texImage2D.mock.calls[0][2]).toBe(gl[internal]);
+            },
+        );
+
+        it("keeps RGBA16F after the MSAA fallback to 1 sample", () => {
+            const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+            const gl = makeMockGl();
+            gl.getInternalformatParameter.mockReturnValue(new Int32Array([2]));
+            const ctx = makeCtx(gl, { floatLinearFilter: true });
+            const fb = new Framebuffer(ctx, 16, 16, {
+                format: floatFormat(ctx, 4),
+                samples: 4,
+            });
+            expect(fb.samples).toBe(1);
+            expect(gl.texImage2D.mock.calls[0][2]).toBe(gl.RGBA16F);
+            warn.mockRestore();
+        });
+    });
+
+    describe("floatFormat", () => {
+        it("picks RGBA32F with float filtering", () => {
+            const ctx = makeCtx(makeMockGl(), { floatLinearFilter: true });
+            expect(floatFormat(ctx, 1)).toBe("rgba32f");
+        });
+
+        it("picks RGBA16F without float filtering", () => {
+            expect(floatFormat(makeCtx(makeMockGl()), 1)).toBe("rgba16f");
+        });
+
+        it("picks RGBA16F for 4 samples", () => {
+            const ctx = makeCtx(makeMockGl(), { floatLinearFilter: true });
+            expect(floatFormat(ctx, 4)).toBe("rgba16f");
         });
     });
 
