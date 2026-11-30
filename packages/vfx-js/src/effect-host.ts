@@ -115,6 +115,8 @@ function isTargetList(
     return Array.isArray(target);
 }
 
+const UV_FLIP = { height: 1 };
+
 const framebufferIds = new WeakMap<BackendRenderTarget, number>();
 let nextFramebufferId = 0;
 
@@ -238,7 +240,7 @@ export type HostFrameDims = {
      * Device-px viewport used when the draw's target is the stage's
      * assigned `ctx.target` (or `null` / omitted). For intermediate
      * stages this is `(0, 0, bufferW, bufferH)`; for the last stage it
-     * is the canvas-space element rect (bottom-left origin). User-
+     * is the canvas-space element rect (top-left origin). User-
      * allocated RTs keep their full-dim viewport regardless.
      */
     outputViewport: { x: number; y: number; w: number; h: number };
@@ -671,13 +673,18 @@ export class EffectHost {
             ),
         );
         const fb = resolveRt(target).getReadFbo();
-        const read = this.#backend.readPixels(fb, opts, (r) =>
+        const read = this.#backend.readPixels(fb, (r) =>
             this.#pendingReads.delete(r),
         );
         if (!read.settled) {
             this.#pendingReads.add(read);
         }
-        return read.promise;
+        if (opts?.flipY) {
+            return read.promise;
+        }
+        // Temporary: effects still get GL's bottom-up rows by default.
+        const rowLength = fb.width * 4;
+        return read.promise.then((px) => flipRows(px, rowLength));
     }
 
     #cancelReads(message: string): void {
@@ -1242,8 +1249,12 @@ export class EffectHost {
     #buildUniforms(userUniforms: EffectUniforms | undefined): Uniforms {
         const out: Uniforms = {};
         // Auto uniforms: contentRectUv (dst) + srcRectUv (src).
-        out["contentRectUv"] = { value: this.#dims.contentRectUv };
-        out["srcRectUv"] = { value: this.#dims.srcRectUv };
+        // Top-left UV rects; GLSL reads them bottom-left.
+        out["contentRectUv"] = {
+            value: this.#dims.contentRectUv,
+            glFlip: UV_FLIP,
+        };
+        out["srcRectUv"] = { value: this.#dims.srcRectUv, glFlip: UV_FLIP };
         if (!userUniforms) {
             return out;
         }
@@ -1318,6 +1329,24 @@ function isWebGLTextureHandle(
         s.naturalWidth === undefined &&
         s.videoWidth === undefined
     );
+}
+
+/** Reverse the row order of `data`, in place. */
+function flipRows(
+    data: Uint8Array | Float32Array,
+    rowLength: number,
+): Uint8Array | Float32Array {
+    const tmp = data.slice(0, rowLength);
+    for (
+        let top = 0, bottom = data.length - rowLength;
+        top < bottom;
+        top += rowLength, bottom -= rowLength
+    ) {
+        tmp.set(data.subarray(top, top + rowLength));
+        data.copyWithin(top, bottom, bottom + rowLength);
+        data.set(tmp, bottom);
+    }
+    return data;
 }
 
 function normalizeWrap(

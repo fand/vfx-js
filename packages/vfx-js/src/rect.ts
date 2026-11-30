@@ -137,7 +137,7 @@ function clamp(x: number, xmin: number, xmax: number): number {
 export type ElementRect = readonly [x: number, y: number, w: number, h: number];
 
 /**
- * `inner`'s position and size as bottom-left UV within `outer`.
+ * `inner`'s position and size as UV within `outer`, in the rects' origin.
  * Returns `[(inner.x - outer.x)/outer.w, (inner.y - outer.y)/outer.h,
  * inner.w/outer.w, inner.h/outer.h]`.
  *

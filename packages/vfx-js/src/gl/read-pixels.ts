@@ -1,5 +1,11 @@
-import type { PendingRead, PixelReadOpts } from "../backend.js";
+import type { PendingRead } from "../backend.js";
 import type { Framebuffer } from "./framebuffer.js";
+
+/** @internal */
+export type PixelReadOpts = {
+    /** Return rows top-down instead of GL's bottom-up. */
+    flipY?: boolean;
+};
 
 /** How often a pending read checks its fence, in ms. */
 const POLL_MS = 4;

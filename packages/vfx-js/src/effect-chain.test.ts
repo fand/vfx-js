@@ -183,6 +183,8 @@ function makeInput(overrides: Partial<ChainFrameInput> = {}): ChainFrameInput {
         deltaTime: 0,
         mouse: [0, 0],
         mouseViewport: [0, 0],
+        glMouseHeight: 0,
+        glMouseViewportHeight: 0,
         intersection: 1,
         enterTime: 0,
         leaveTime: 0,
@@ -660,7 +662,8 @@ describe("EffectChain: outputRect dims input", () => {
             }),
         );
         const dims = probe.mock.calls[0][0];
-        expect(dims.canvasRect).toEqual([-150, -120, 400, 400]);
+        // The element's top is 120 px down, so its bottom is 180 px up.
+        expect(dims.canvasRect).toEqual([-150, -180, 400, 400]);
     });
 
     it("post-effect canvasRect = [0, 0, canvasW, canvasH] (= contentRect)", () => {
@@ -1152,12 +1155,14 @@ describe("EffectChain: frame state", () => {
         }
     });
 
-    it("passes mouse / mouseViewport as given", () => {
+    it("passes mouse / mouseViewport to effects bottom-left", () => {
         const chain = makeChain([{ render: () => {} }]);
         chain.run(
             makeInput({
                 mouse: [100, 200],
                 mouseViewport: [50, 75],
+                glMouseHeight: 300,
+                glMouseViewportHeight: 100,
             }),
         );
         const call = hosts[0]._calls.find((c) => c[0] === "setFrameState");
@@ -1165,8 +1170,8 @@ describe("EffectChain: frame state", () => {
             throw new Error("setFrameState not called");
         }
         const state = call[1] as { mouse: unknown; mouseViewport: unknown };
-        expect(state.mouse).toEqual([100, 200]);
-        expect(state.mouseViewport).toEqual([50, 75]);
+        expect(state.mouse).toEqual([100, 100]);
+        expect(state.mouseViewport).toEqual([50, 25]);
     });
 
     it("passes enterProgress / leaveProgress as given", () => {

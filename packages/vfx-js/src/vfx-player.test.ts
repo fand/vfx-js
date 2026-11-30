@@ -174,109 +174,141 @@ describe("isRectInViewport", () => {
 describe("getIntermediatePassUniforms", () => {
     const pixelRatio = 2;
     const elementSize = { width: 100, height: 50 };
-    const glRect = { x: 10, y: 20, w: 100, h: 50 };
+    // Canvas 300 CSS px tall; the element's top is 20 px down.
+    const canvasH = 300;
+    const rect = { x: 10, y: 20, w: 100, h: 50 };
 
-    // Same as the toBuffer() GLSL snippet in the docs
-    function toBuffer(
-        uv: [number, number],
-        u: { resolution: [number, number]; offset: [number, number] },
-        bufferSize: [number, number],
-    ): [number, number] {
-        return [
-            (uv[0] * u.resolution[0] + u.offset[0]) / bufferSize[0],
-            (uv[1] * u.resolution[1] + u.offset[1]) / bufferSize[1],
-        ];
+    // The pre-top-left version: rects and mouse in bottom-left origin.
+    function bottomLeftReference(
+        glRect: { x: number; y: number; w: number; h: number },
+        bufferGlRect: { x: number; y: number; w: number; h: number },
+        passSize: readonly [number, number] | undefined,
+        mouse: readonly [number, number],
+        padding: readonly [number, number],
+    ) {
+        const mouseX = mouse[0] + padding[0] - bufferGlRect.x;
+        const mouseY = mouse[1] + padding[1] - bufferGlRect.y;
+        if (passSize) {
+            return {
+                offset: [0, 0],
+                mouse: [
+                    (mouseX / bufferGlRect.w) * passSize[0],
+                    (mouseY / bufferGlRect.h) * passSize[1],
+                ],
+            };
+        }
+        return {
+            offset: [
+                (glRect.x - bufferGlRect.x) * pixelRatio,
+                (glRect.y - bufferGlRect.y) * pixelRatio,
+            ],
+            mouse: [mouseX * pixelRatio, mouseY * pixelRatio],
+        };
     }
 
-    test("no overflow", () => {
-        const u = getIntermediatePassUniforms(
-            elementSize,
-            glRect,
-            glRect,
-            undefined,
-            [30, 40],
-            [0, 0],
-            pixelRatio,
-        );
-        expect(u).toStrictEqual({
-            resolution: [200, 100],
-            offset: [0, 0],
-            mouse: [40, 40],
-        });
-        expect(toBuffer([0, 0], u, [200, 100])).toStrictEqual([0, 0]);
-        expect(toBuffer([1, 1], u, [200, 100])).toStrictEqual([1, 1]);
+    const flipRect = (r: typeof rect) => ({
+        ...r,
+        y: canvasH - r.y - r.h,
     });
 
-    test("overflow", () => {
-        const bufferGlRect = { x: 0, y: 10, w: 120, h: 70 };
+    // GLSL reads `height - y - size`.
+    const gl = (v: [number, number], f: { height: number; size?: number }) => [
+        v[0],
+        f.height - v[1] - (f.size ?? 0),
+    ];
+
+    // Each case: buffer rect, fixed size, pointer clientY, padding, and how
+    // much taller `innerHeight` is than the viewport (a scrollbar).
+    const cases = [
+        { name: "no overflow", buffer: rect, size: undefined, extra: 0 },
+        {
+            name: "overflow",
+            buffer: { x: 0, y: 10, w: 120, h: 70 },
+            size: undefined,
+            extra: 0,
+        },
+        {
+            name: "fullscreen",
+            buffer: { x: 0, y: 0, w: 400, h: canvasH },
+            size: undefined,
+            extra: 0,
+        },
+        {
+            name: "fixed size",
+            buffer: { x: 0, y: 10, w: 120, h: 70 },
+            size: [60, 35] as const,
+            extra: 0,
+        },
+        {
+            name: "horizontal scrollbar",
+            buffer: { x: 0, y: 10, w: 120, h: 70 },
+            size: undefined,
+            extra: 15,
+        },
+    ];
+
+    for (const c of cases) {
+        test(`${c.name}: GLSL gets the same values as before`, () => {
+            const padding = [5, 5] as const;
+            const clientY = 40;
+            const innerHeight = canvasH - 2 * padding[1] + c.extra;
+            const u = getIntermediatePassUniforms(
+                elementSize,
+                rect,
+                c.buffer,
+                c.size,
+                [30, clientY],
+                padding,
+                pixelRatio,
+                c.extra,
+            );
+            const old = bottomLeftReference(
+                flipRect(rect),
+                flipRect(c.buffer),
+                c.size,
+                [30, innerHeight - clientY],
+                padding,
+            );
+            const offset = gl(u.offset, u.offsetGl);
+            const mouse = gl(u.mouse, u.mouseGl);
+            for (let i = 0; i < 2; i++) {
+                expect(offset[i]).toBeCloseTo(old.offset[i]);
+                expect(mouse[i]).toBeCloseTo(old.mouse[i]);
+            }
+        });
+    }
+
+    test("top-left values", () => {
+        const buffer = { x: 0, y: 10, w: 120, h: 70 };
         const u = getIntermediatePassUniforms(
             elementSize,
-            glRect,
-            bufferGlRect,
+            rect,
+            buffer,
             undefined,
             [30, 40],
             [5, 5],
             pixelRatio,
         );
-        expect(u).toStrictEqual({
-            resolution: [200, 100],
-            offset: [20, 20],
-            mouse: [70, 70],
-        });
-        expect(toBuffer([0, 0], u, [240, 140])).toStrictEqual([
-            20 / 240,
-            20 / 140,
-        ]);
-        expect(toBuffer([1, 1], u, [240, 140])).toStrictEqual([
-            220 / 240,
-            120 / 140,
-        ]);
+        expect(u.resolution).toEqual([200, 100]);
+        // The element's top-left corner, 10 px below the buffer's top.
+        expect(u.offset).toEqual([20, 20]);
+        // The pointer, 35 px below the buffer's top.
+        expect(u.mouse).toEqual([70, 70]);
     });
 
-    test("fullscreen", () => {
-        const bufferGlRect = { x: 0, y: 0, w: 400, h: 300 };
+    test("fixed size uses the whole buffer", () => {
         const u = getIntermediatePassUniforms(
             elementSize,
-            glRect,
-            bufferGlRect,
-            undefined,
-            [30, 40],
-            [5, 5],
-            pixelRatio,
-        );
-        expect(u).toStrictEqual({
-            resolution: [200, 100],
-            offset: [20, 40],
-            mouse: [70, 90],
-        });
-        expect(toBuffer([0, 0], u, [800, 600])).toStrictEqual([
-            20 / 800,
-            40 / 600,
-        ]);
-        expect(toBuffer([1, 1], u, [800, 600])).toStrictEqual([
-            220 / 800,
-            140 / 600,
-        ]);
-    });
-
-    test("fixed size", () => {
-        const bufferGlRect = { x: 0, y: 10, w: 120, h: 70 };
-        const u = getIntermediatePassUniforms(
-            elementSize,
-            glRect,
-            bufferGlRect,
+            rect,
+            { x: 0, y: 10, w: 120, h: 70 },
             [60, 35],
             [30, 40],
             [0, 0],
             pixelRatio,
         );
-        expect(u).toStrictEqual({
-            resolution: [60, 35],
-            offset: [0, 0],
-            mouse: [15, 15],
-        });
-        expect(toBuffer([0, 0], u, [60, 35])).toStrictEqual([0, 0]);
-        expect(toBuffer([1, 1], u, [60, 35])).toStrictEqual([1, 1]);
+        expect(u.resolution).toEqual([60, 35]);
+        expect(u.offset).toEqual([0, 0]);
+        expect(u.mouse).toEqual([15, 15]);
     });
 });
 
