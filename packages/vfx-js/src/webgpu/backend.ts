@@ -12,6 +12,7 @@ import type {
     RenderTargetFormat,
     RenderTargetOpts,
     ShaderSource,
+    TargetFormat,
     TextureFilter,
     TextureSource,
     TextureWrap,
@@ -47,6 +48,9 @@ const GPU_FORMATS: Record<RenderTargetFormat, GPUTextureFormat> = {
     rg32f: "rg32float",
 };
 
+// Tries to get a device back after a loss, 100 ms apart and doubling.
+const RESTORE_ATTEMPTS = 6;
+
 // Optional features that 32-bit float targets need.
 const FLOAT32_FEATURES: GPUFeatureName[] = [
     "float32-filterable",
@@ -71,7 +75,7 @@ const BUILTIN_UNIFORMS = new Set([
     "passIndex",
 ]);
 
-function isFloat32(format: RenderTargetFormat): boolean {
+function isFloat32(format: TargetFormat): boolean {
     return format === "rgba32f" || format === "rg32f";
 }
 
@@ -167,7 +171,7 @@ class GPURenderTargetHandle implements BackendRenderTarget {
     width: number;
     height: number;
     readonly samples = 1;
-    readonly format: RenderTargetFormat;
+    readonly format: TargetFormat;
     readonly texture: GPUTextureHandle;
     readonly depthTexture = null;
     readonly #backend: WebGPUBackend;
@@ -176,7 +180,7 @@ class GPURenderTargetHandle implements BackendRenderTarget {
         backend: WebGPUBackend,
         width: number,
         height: number,
-        format: RenderTargetFormat,
+        format: TargetFormat,
     ) {
         this.#backend = backend;
         this.width = Math.max(1, Math.floor(width));
@@ -445,12 +449,13 @@ export class WebGPUBackend implements Backend {
     prepare(
         program: BackendProgram,
         blend: BlendMode,
-        formats: readonly (RenderTargetFormat | null)[],
+        formats: readonly TargetFormat[],
     ): boolean {
+        if (this.#isLost) {
+            return false;
+        }
         const { entry } = program as GPUProgramHandle;
-        const gpuFormats = formats.map((f) =>
-            f === null ? this.#gpu.canvasFormat : GPU_FORMATS[f],
-        );
+        const gpuFormats = formats.map((f) => this.#gpuFormat(f));
         return this.#pipeline(entry, blend, gpuFormats).pipeline !== null;
     }
 
@@ -565,7 +570,7 @@ export class WebGPUBackend implements Backend {
         this.#retire(target.texture.gpu);
         const gpu = this.#gpu.device.createTexture({
             size: [target.width, target.height],
-            format: GPU_FORMATS[target.format],
+            format: this.#gpuFormat(target.format),
             usage:
                 TextureUsage.RENDER_ATTACHMENT |
                 TextureUsage.TEXTURE_BINDING |
@@ -606,6 +611,12 @@ export class WebGPUBackend implements Backend {
         }
     }
 
+    #gpuFormat(format: TargetFormat): GPUTextureFormat {
+        return format === "canvas"
+            ? this.#gpu.canvasFormat
+            : GPU_FORMATS[format];
+    }
+
     #attachment(target: GPURenderTargetHandle | null): Attachment | null {
         if (target) {
             const view = target.texture.view;
@@ -614,7 +625,7 @@ export class WebGPUBackend implements Backend {
                       view,
                       width: target.width,
                       height: target.height,
-                      format: GPU_FORMATS[target.format],
+                      format: this.#gpuFormat(target.format),
                   }
                 : null;
         }
@@ -900,13 +911,23 @@ export class WebGPUBackend implements Backend {
     #watchLoss(): void {
         const device = this.#gpu.device;
         device.lost.then((info) => {
-            if (this.#disposed || info.reason === "destroyed") {
+            // Only our own dispose() destroys the device on purpose.
+            // Any other loss is real, an unexpected destroy() included.
+            if (this.#disposed || device !== this.#gpu.device) {
                 return;
             }
-            console.warn(`[VFX-JS] WebGPU device lost: ${info.message}`);
+            console.warn(
+                `[VFX-JS] WebGPU device lost (${info.reason}): ${info.message}`,
+            );
             this.#isLost = true;
             this.#encoder = null;
+            this.#canvasTexture = null;
             this.#garbage = [];
+            // Pipelines belong to the lost device; prepare() reports false
+            // until they are built again.
+            for (const entry of this.#shaders.values()) {
+                entry.pipelines.clear();
+            }
             for (const cb of this.#onLost) {
                 cb();
             }
@@ -918,7 +939,18 @@ export class WebGPUBackend implements Backend {
 
     /** Get a new device and rebuild every resource on it. */
     async #restore(): Promise<void> {
-        const gpu = await requestDevice(this.#context);
+        let gpu: Device | undefined;
+        // The GPU process may need a moment to come back.
+        for (let attempt = 0; !gpu; attempt++) {
+            try {
+                gpu = await requestDevice(this.#context);
+            } catch (err) {
+                if (this.#disposed || attempt + 1 >= RESTORE_ATTEMPTS) {
+                    throw err;
+                }
+                await new Promise((r) => setTimeout(r, 100 * 2 ** attempt));
+            }
+        }
         if (this.#disposed) {
             gpu.device.destroy();
             return;

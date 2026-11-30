@@ -8,7 +8,11 @@ import "./preset.css";
 // Each story has GLSL and WGSL, so `backend` switches between the two.
 // WGSL has y = 0 at the top and GLSL at the bottom, so the WGSL flips y
 // where the picture depends on it. Both backends must draw the same image.
-type Args = { backend: "webgpu" | "webgl" };
+type Args = {
+    backend: "webgpu" | "webgl";
+    /** Omit for `devicePixelRatio`. */
+    pixelRatio?: number;
+};
 
 export default {
     title: "WebGPU",
@@ -98,28 +102,28 @@ function addImage(src = Jellyfish): HTMLImageElement {
 }
 
 export const ImageShader: Story = {
-    render: ({ backend }) => {
+    render: ({ backend, pixelRatio }) => {
         const img = addImage();
-        initVFX({ backend }).add(img, { shader: [gradient] });
+        initVFX({ backend, pixelRatio }).add(img, { shader: [gradient] });
         return img;
     },
 };
 
 export const LogoShader: Story = {
-    render: ({ backend }) => {
+    render: ({ backend, pixelRatio }) => {
         const img = addImage(Logo);
-        initVFX({ backend }).add(img, { shader: [gradient] });
+        initVFX({ backend, pixelRatio }).add(img, { shader: [gradient] });
         return img;
     },
 };
 
 export const TextShader: Story = {
-    render: ({ backend }) => {
+    render: ({ backend, pixelRatio }) => {
         const text = document.createElement("h1");
         text.textContent = "WebGPU text";
         text.style.cssText =
             "color: #fff; font: bold 96px sans-serif; margin: 0;";
-        const vfx = initVFX({ backend });
+        const vfx = initVFX({ backend, pixelRatio });
         // Capture the text after Storybook puts it on the page.
         setTimeout(() => vfx.add(text, { shader: [rgbShift] }));
         return text;
@@ -128,7 +132,7 @@ export const TextShader: Story = {
 
 // Stripes counted from the element's bottom edge, in device px.
 export const FragCoord: Story = {
-    render: ({ backend }) => {
+    render: ({ backend, pixelRatio }) => {
         const img = addImage();
         const stripes = pass(
             `void main() {
@@ -145,14 +149,14 @@ fn main(@builtin(position) pos: vec4f) -> @location(0) vec4f {
     return mix(img, vec4f(1.0, 1.0, 0.0, 1.0), band * 0.6);
 }`,
         );
-        initVFX({ backend }).add(img, { shader: [stripes] });
+        initVFX({ backend, pixelRatio }).add(img, { shader: [stripes] });
         return img;
     },
 };
 
 // A ring under the pointer.
 export const Mouse: Story = {
-    render: ({ backend }) => {
+    render: ({ backend, pixelRatio }) => {
         const img = addImage();
         const ring = pass(
             `void main() {
@@ -167,14 +171,14 @@ fn main(@builtin(position) pos: vec4f) -> @location(0) vec4f {
     return textureSample(src, srcSampler, uv) + vec4f(0.0, 1.0, 1.0, 1.0) * step(abs(d - 80.0), 12.0);
 }`,
         );
-        initVFX({ backend }).add(img, { shader: [ring] });
+        initVFX({ backend, pixelRatio }).add(img, { shader: [ring] });
         return img;
     },
 };
 
 // The overflow area is blue above the element and red below it.
 export const Overflow: Story = {
-    render: ({ backend }) => {
+    render: ({ backend, pixelRatio }) => {
         const img = addImage();
         const glow = pass(
             `void main() {
@@ -193,28 +197,31 @@ fn main(@builtin(position) pos: vec4f) -> @location(0) vec4f {
     return c;
 }`,
         );
-        initVFX({ backend }).add(img, { shader: [glow], overflow: 60 });
+        initVFX({ backend, pixelRatio }).add(img, {
+            shader: [glow],
+            overflow: 60,
+        });
         return img;
     },
 };
 
 // The image sits below the fold; scroll so it is half off the top.
 export const Scrolled: Story = {
-    render: ({ backend }) => {
+    render: ({ backend, pixelRatio }) => {
         const page = document.createElement("div");
         page.style.cssText =
             "position: absolute; top: 0; left: 0; width: 100%; height: 300vh; padding-top: 100vh; box-sizing: border-box;";
         const img = addImage();
         img.style.cssText = "display: block; width: 60vw; margin: 0 auto;";
         page.append(img);
-        const vfx = initVFX({ backend });
+        const vfx = initVFX({ backend, pixelRatio });
         setTimeout(() => vfx.add(img, { shader: [gradient] }));
         return page;
     },
 };
 
 export const Multipass: Story = {
-    render: ({ backend }) => {
+    render: ({ backend, pixelRatio }) => {
         const img = addImage();
         // The wave phase follows the height from the element's bottom edge.
         const wave = pass(
@@ -271,17 +278,15 @@ fn main(@builtin(position) pos: vec4f) -> @location(0) vec4f {
     return select(s, w, uv.x < 0.5);
 }`,
         };
-        initVFX({ backend }).add(img, { shader: [wave, smear, combine] });
+        initVFX({ backend, pixelRatio }).add(img, {
+            shader: [wave, smear, combine],
+        });
         return img;
     },
 };
 
-// The trail drifts upward, so a flipped history would show.
-export const Backbuffer: Story = {
-    render: ({ backend }) => {
-        const img = addImage(Logo);
-        const trail: VFXPass = {
-            frag: `
+const trailPass: VFXPass = {
+    frag: `
 precision highp float;
 uniform vec2 resolution;
 uniform vec2 offset;
@@ -296,7 +301,7 @@ void main() {
     outColor = vec4(step(length(p), .2));
     outColor += texture(backbuffer, uv - vec2(0, .01)) * vec4(.9, .95, 1, .97);
 }`,
-            wgsl: `
+    wgsl: `
 struct Uniforms {
     resolution: vec2f,
     offset: vec2f,
@@ -315,18 +320,23 @@ fn main(@builtin(position) pos: vec4f) -> @location(0) vec4f {
     p -= vec2f(sin(u.time), cos(u.time * 1.3) * 0.5);
     return vec4f(step(length(p), 0.2)) + prev * vec4f(0.9, 0.95, 1.0, 0.97);
 }`,
-        };
-        initVFX({ backend }).add(img, { shader: [trail], backbuffer: true });
+};
+
+// The trail drifts upward, so a flipped history would show.
+export const Backbuffer: Story = {
+    render: ({ backend, pixelRatio }) => {
+        const img = addImage(Logo);
+        initVFX({ backend, pixelRatio }).add(img, {
+            shader: [trailPass],
+            backbuffer: true,
+        });
         return img;
     },
 };
 
-export const PostEffect: Story = {
-    render: ({ backend }) => {
-        const img = addImage();
-        // Chromatic split, darker toward the bottom of the screen.
-        const chromatic = pass(
-            `void main() {
+// Chromatic split, darker toward the bottom of the screen.
+const chromatic = pass(
+    `void main() {
     vec2 uv = (gl_FragCoord.xy - offset) / resolution;
     vec2 d = (uv - .5) * .02;
     vec4 c = texture(src, uv);
@@ -335,7 +345,7 @@ export const PostEffect: Story = {
     c.rgb *= mix(.3, 1., uv.y);
     outColor = c;
 }`,
-            `@fragment
+    `@fragment
 fn main(@builtin(position) pos: vec4f) -> @location(0) vec4f {
     let uv = (pos.xy - u.offset) / u.resolution;
     let d = (uv - 0.5) * 0.02;
@@ -344,11 +354,60 @@ fn main(@builtin(position) pos: vec4f) -> @location(0) vec4f {
     c.b = textureSample(src, srcSampler, uv - d).b;
     return vec4f(c.rgb * mix(0.3, 1.0, 1.0 - uv.y), c.a);
 }`,
-        );
-        initVFX({ backend, postEffect: [chromatic] }).add(img, {
+);
+
+export const PostEffect: Story = {
+    render: ({ backend, pixelRatio }) => {
+        const img = addImage();
+        initVFX({ backend, pixelRatio, postEffect: [chromatic] }).add(img, {
             shader: [gradient],
         });
         return img;
+    },
+};
+
+// Story-only debug handle: remember each device VFX-JS gets, so the
+// "Lose device" button can destroy it like a GPU reset would.
+function trackDevices(): GPUDevice[] {
+    const w = window as unknown as { vfxDevices?: GPUDevice[] };
+    if (!w.vfxDevices) {
+        const devices: GPUDevice[] = [];
+        const request = GPUAdapter.prototype.requestDevice;
+        GPUAdapter.prototype.requestDevice = async function (desc) {
+            const device = await request.call(this, desc);
+            devices.push(device);
+            return device;
+        };
+        w.vfxDevices = devices;
+    }
+    return w.vfxDevices;
+}
+
+// An image, a backbuffer trail and a post effect. "Lose device" destroys
+// the device; the page shows plain HTML and then recovers by itself.
+export const DeviceLost: Story = {
+    render: ({ backend, pixelRatio }) => {
+        const devices = backend === "webgpu" ? trackDevices() : [];
+        const root = document.createElement("div");
+        root.style.cssText =
+            "display: flex; gap: 40px; align-items: center; justify-content: center; width: 100%;";
+        const img = addImage();
+        img.style.cssText = "width: 40vw;";
+        const logo = addImage(Logo);
+        logo.style.cssText = "width: 30vw;";
+        const button = document.createElement("button");
+        button.textContent = "Lose device";
+        button.style.cssText =
+            "position: fixed; top: 10px; left: 10px; z-index: 10000;";
+        button.onclick = () => devices.at(-1)?.destroy();
+        root.append(img, logo, button);
+
+        const vfx = initVFX({ backend, pixelRatio, postEffect: [chromatic] });
+        setTimeout(() => {
+            vfx.add(img, { shader: [gradient] });
+            vfx.add(logo, { shader: [trailPass], backbuffer: true });
+        });
+        return root;
     },
 };
 
@@ -356,8 +415,9 @@ fn main(@builtin(position) pos: vec4f) -> @location(0) vec4f {
 function heavyPass(iterations: number): VFXPass {
     // A new constant per load, so the browser's shader cache can't skip the build.
     const salt = Math.random().toFixed(6);
-    const glsl: string[] = [`c += vec3(${salt}) * 0.;`];
-    const wgsl: string[] = [`c += vec3f(${salt}) * 0.0;`];
+    // A factor that survives constant folding, so the compiled code differs too.
+    const glsl: string[] = [`c += vec3(${salt}e-6);`];
+    const wgsl: string[] = [`c += vec3f(${salt}e-6);`];
     for (let i = 0; i < iterations; i++) {
         const a = (i * 0.731 + 1).toFixed(3);
         const b = (i * 0.417 + 2).toFixed(3);
@@ -392,7 +452,7 @@ fn main(@builtin(position) pos: vec4f) -> @location(0) vec4f {
 
 export const HeavyShader: StoryObj<Args & { iterations: number }> = {
     args: { iterations: 1000 },
-    render: ({ backend, iterations }) => {
+    render: ({ backend, pixelRatio, iterations }) => {
         const img = addImage(Logo);
         // A spinner on the main thread shows any frame drop.
         const spinner = document.createElement("div");
@@ -411,7 +471,9 @@ export const HeavyShader: StoryObj<Args & { iterations: number }> = {
         // Read by the Playwright check.
         (window as unknown as { rafGaps: number[] }).rafGaps = gaps;
 
-        initVFX({ backend }).add(img, { shader: [heavyPass(iterations)] });
+        initVFX({ backend, pixelRatio }).add(img, {
+            shader: [heavyPass(iterations)],
+        });
         return img;
     },
 };

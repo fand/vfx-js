@@ -96,7 +96,7 @@ export class Framebuffer implements BackendRenderTarget, Restorable {
         ctx: GLContext,
         width: number,
         height: number,
-        opts: RenderTargetOpts = {},
+        opts: RenderTargetOpts & { format?: RenderTargetFormat } = {},
     ) {
         this.#ctx = ctx;
         this.gl = ctx.gl;

@@ -541,6 +541,9 @@ export type VFXElement = {
      */
     pendingOpacity?: string | null;
 
+    /** Opacity that hides the element under its overlay; null to leave it. */
+    hiddenOpacity?: string | null;
+
     /** Rendered even when off screen, so a transition can finish. */
     forceRender?: boolean;
 

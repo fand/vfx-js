@@ -2,7 +2,7 @@ import type {
     Backend,
     BackendRenderTarget,
     BackendTexture,
-    RenderTargetFormat,
+    TargetFormat,
     TextureFilter,
     TextureWrap,
 } from "./backend.js";
@@ -25,7 +25,7 @@ export class Backbuffer {
         width: number,
         height: number,
         pixelRatio: number,
-        format: RenderTargetFormat,
+        format: TargetFormat,
         opts: {
             wrap?: TextureWrap | readonly [TextureWrap, TextureWrap];
             filter?: TextureFilter;

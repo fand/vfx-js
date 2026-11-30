@@ -3,8 +3,8 @@ import type {
     Backend,
     BackendRenderTarget,
     BackendTexture,
-    RenderTargetFormat,
     ShaderLanguage,
+    TargetFormat,
     TextureSource,
     TextureWrap,
     Uniform,
@@ -245,6 +245,30 @@ export class VFXPlayer {
         this.#backend = backend;
         this.#programCache = new ProgramCache(backend);
         this.#emptyTexture = backend.createTexture();
+        // WebGPU rebuilds pipelines async after a loss: show the plain
+        // elements until then. WebGL rebuilds at restore, as before.
+        if (backend.shaderLanguage === "wgsl") {
+            backend.onLost(() => this.#showPlainUntilReady());
+        }
+    }
+
+    #showPlainUntilReady(): void {
+        for (const e of this.#elements) {
+            if (
+                e.chain ||
+                e.frozen ||
+                e.pendingOpacity !== undefined ||
+                e.hiddenOpacity === null ||
+                e.hiddenOpacity === undefined
+            ) {
+                continue;
+            }
+            e.pendingOpacity = e.hiddenOpacity;
+            e.element.style.setProperty(
+                "opacity",
+                e.originalOpacity.toString(),
+            );
+        }
     }
 
     #initPasses(): void {
@@ -598,7 +622,7 @@ export class VFXPlayer {
                     bw,
                     bh,
                     this.#pixelRatio,
-                    "rgba8",
+                    "canvas",
                 );
             })();
             sharedUniforms["backbuffer"] = { value: backbuffer.texture };
@@ -754,6 +778,7 @@ export class VFXPlayer {
     // Hide the element under its overlay, or freeze it inside a frozen root.
     // While its shaders build, the element stays visible.
     #register(elem: VFXElement, hiddenOpacity: string | null): void {
+        elem.hiddenOpacity = hiddenOpacity;
         if (this.#passesReady(elem)) {
             this.#hide(elem, hiddenOpacity);
         } else {
@@ -773,24 +798,22 @@ export class VFXPlayer {
         }
     }
 
-    /** Whether every pipeline of a shader-path element is built. */
+    /**
+     * Whether every pipeline of a shader-path element is built.
+     * The canvas and its stand-ins (the post-effect target, backbuffers)
+     * share the `"canvas"` format, so one pipeline serves all of them.
+     */
     #passesReady(e: VFXElement): boolean {
         const last = e.passes.length - 1;
         // Ask for every pass, so they all start building now.
         let ready = true;
         e.passes.forEach((p, i) => {
-            const targets =
-                i < last
-                    ? [targetFormat(this.#backend, p.float)]
-                    : e.backbuffer
-                      ? ["rgba8" as const]
-                      : this.#screenTargets();
-            ready = this.#prepare(p.pass, targets) && ready;
+            const format =
+                i < last ? targetFormat(this.#backend, p.float) : "canvas";
+            ready = this.#prepare(p.pass, format) && ready;
         });
         if (e.backbuffer) {
-            ready =
-                this.#prepare(this.#copyPass.pass, this.#screenTargets()) &&
-                ready;
+            ready = this.#prepare(this.#copyPass.pass, "canvas") && ready;
         }
         return ready;
     }
@@ -800,35 +823,20 @@ export class VFXPlayer {
         const last = this.#postEffectEntries.length - 1;
         let ready = true;
         this.#postEffectEntries.forEach(({ pass }, i) => {
-            const targets =
+            const format =
                 i < last || pass.persistent
-                    ? [targetFormat(this.#backend, pass.float)]
-                    : [null];
-            ready = this.#prepare(pass.pass, targets) && ready;
+                    ? targetFormat(this.#backend, pass.float)
+                    : "canvas";
+            ready = this.#prepare(pass.pass, format) && ready;
             if (i === last && pass.persistent) {
-                ready = this.#prepare(this.#copyPass.pass, [null]) && ready;
+                ready = this.#prepare(this.#copyPass.pass, "canvas") && ready;
             }
         });
         return ready;
     }
 
-    /** Where an element's last draw can go: the canvas or the post-effect target. */
-    #screenTargets(): (RenderTargetFormat | null)[] {
-        const hasPostEffect =
-            this.#postEffectEntries.length > 0 ||
-            this.#postEffectChain !== null;
-        return hasPostEffect ? [null, "rgba8"] : [null];
-    }
-
-    /** Start the pipelines for each target. True once all are built. */
-    #prepare(pass: Pass, targets: (RenderTargetFormat | null)[]): boolean {
-        let ready = true;
-        for (const format of targets) {
-            ready =
-                this.#backend.prepare(pass.program, pass.blend, [format]) &&
-                ready;
-        }
-        return ready;
+    #prepare(pass: Pass, format: TargetFormat): boolean {
+        return this.#backend.prepare(pass.program, pass.blend, [format]);
     }
 
     async #addEffectElement(
@@ -2440,10 +2448,10 @@ export class VFXPlayer {
             this.#postEffectTarget.height !== targetHeight
         ) {
             this.#postEffectTarget?.dispose();
-            this.#postEffectTarget = createRenderTarget(
-                this.#backend,
+            this.#postEffectTarget = this.#backend.createRenderTarget(
                 targetWidth,
                 targetHeight,
+                { format: "canvas" },
             );
         }
 

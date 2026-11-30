@@ -123,7 +123,17 @@ export class WebGLBackend implements Backend {
         height: number,
         opts?: RenderTargetOpts,
     ): BackendRenderTarget {
-        return new Framebuffer(this.#ctx, width, height, opts);
+        // The canvas stand-in is plain RGBA8 in WebGL.
+        const fbOpts =
+            opts?.format === "canvas"
+                ? { ...opts, format: "rgba8" as const }
+                : opts;
+        return new Framebuffer(
+            this.#ctx,
+            width,
+            height,
+            fbOpts as RenderTargetOpts & { format?: RenderTargetFormat },
+        );
     }
 
     createTargetGroup(

@@ -127,6 +127,14 @@ export interface BackendTexture {
  */
 export type RenderTargetFormat = (typeof RENDER_TARGET_FORMATS)[number];
 
+/**
+ * A render target format, or `"canvas"`: the canvas's own 8-bit format.
+ * Targets that stand in for the canvas use it, so a pass draws to them
+ * and to the canvas with one pipeline. Effects can't pick it.
+ * @internal
+ */
+export type TargetFormat = RenderTargetFormat | "canvas";
+
 /** @internal */
 export const RENDER_TARGET_FORMATS = [
     "rgba8",
@@ -140,7 +148,7 @@ export const RENDER_TARGET_FORMATS = [
 /** @internal */
 export type RenderTargetOpts = {
     /** Default: `"rgba8"`. */
-    format?: RenderTargetFormat;
+    format?: TargetFormat;
     wrap?: TextureWrap | readonly [TextureWrap, TextureWrap];
     filter?: TextureFilter;
     mipmap?: boolean;
@@ -153,7 +161,7 @@ export interface BackendRenderTarget {
     readonly width: number;
     readonly height: number;
 
-    readonly format: RenderTargetFormat;
+    readonly format: TargetFormat;
 
     /** Actual sample count. 1 when the GPU can't do the requested 4. */
     readonly samples: 1 | 4;
@@ -315,13 +323,13 @@ export interface Backend {
     /**
      * Start building what a draw with this state needs.
      * `formats` lists the target formats, one per member of a target group.
-     * `null` is the canvas.
+     * Use `"canvas"` for the canvas.
      * Returns true once such a draw renders. Draws skip until then.
      */
     prepare(
         program: BackendProgram,
         blend: BlendMode,
-        formats: readonly (RenderTargetFormat | null)[],
+        formats: readonly TargetFormat[],
     ): boolean;
     createGeometry(
         geometry: EffectGeometry,

@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Vec2 } from "../vec.js";
 import { WebGPUBackend } from "./backend.js";
 
@@ -164,9 +164,9 @@ struct Uniforms { offset: vec2f, resolution: vec2f, mouse: vec2f };
             language: "wgsl",
             frag: UNIFORM_WGSL,
         });
-        expect(backend.prepare(program, "normal", [null])).toBe(false);
+        expect(backend.prepare(program, "normal", ["canvas"])).toBe(false);
         await Promise.resolve();
-        expect(backend.prepare(program, "normal", [null])).toBe(true);
+        expect(backend.prepare(program, "normal", ["canvas"])).toBe(true);
         expect(
             (
                 device.createRenderPipelineAsync.mock.calls[0] as unknown as [
@@ -208,5 +208,292 @@ struct Uniforms { offset: vec2f, resolution: vec2f, mouse: vec2f };
             [4, 2],
         );
         expect(device.queue.submit).toHaveBeenCalledTimes(1);
+    });
+});
+
+describe("WebGPUBackend device loss", () => {
+    const LOSS_WGSL = `
+struct Uniforms { time: f32 };
+@group(0) @binding(0) var<uniform> u: Uniforms;
+@group(0) @binding(1) var src: texture_2d<f32>;
+@group(0) @binding(2) var srcSampler: sampler;
+@fragment fn main() -> @location(0) vec4f { return vec4f(1.0); }
+`;
+
+    type FakeDevice = ReturnType<typeof makeLossDevice>;
+
+    function makeLossDevice(name: string) {
+        let loseDevice!: (info: { reason: string; message: string }) => void;
+        const pass = {
+            setPipeline: vi.fn(),
+            setBindGroup: vi.fn(),
+            setViewport: vi.fn(),
+            draw: vi.fn(),
+            end: vi.fn(),
+        };
+        const encoder = {
+            beginRenderPass: vi.fn(() => pass),
+            finish: vi.fn(() => ({})),
+        };
+        const device = {
+            name,
+            features: new Set<string>(),
+            limits: { maxTextureDimension2D: 8192, maxColorAttachments: 8 },
+            lost: new Promise<{ reason: string; message: string }>((r) => {
+                loseDevice = r;
+            }),
+            lose: (reason = "unknown") => loseDevice({ reason, message: "" }),
+            pass,
+            createTexture: vi.fn(() => ({
+                createView: () => ({}),
+                destroy: vi.fn(),
+            })),
+            createShaderModule: vi.fn(() => ({})),
+            createBindGroupLayout: vi.fn(() => ({})),
+            createPipelineLayout: vi.fn(() => ({})),
+            createRenderPipelineAsync: vi.fn(() =>
+                Promise.resolve({ device: name }),
+            ),
+            createCommandEncoder: vi.fn(() => encoder),
+            createBindGroup: vi.fn(() => ({})),
+            createSampler: vi.fn(() => ({})),
+            createBuffer: vi.fn(() => ({})),
+            destroy: vi.fn(),
+            queue: {
+                submit: vi.fn(),
+                writeBuffer: vi.fn(),
+                copyExternalImageToTexture: vi.fn(),
+            },
+        };
+        return device;
+    }
+
+    /** Devices handed out by the next `requestAdapter().requestDevice()` calls. */
+    let nextDevices: (FakeDevice | null)[];
+    let requestAdapter: ReturnType<typeof vi.fn>;
+
+    beforeEach(() => {
+        nextDevices = [];
+        requestAdapter = vi.fn(async () => {
+            const device = nextDevices.shift();
+            if (!device) {
+                return null;
+            }
+            return {
+                features: new Set(),
+                requestDevice: async () => device,
+            };
+        });
+        vi.stubGlobal("navigator", {
+            gpu: {
+                requestAdapter,
+                getPreferredCanvasFormat: () => "bgra8unorm",
+            },
+        });
+    });
+
+    afterEach(() => {
+        vi.unstubAllGlobals();
+    });
+
+    function makeLossBackend(device: FakeDevice) {
+        const context = {
+            configure: vi.fn(),
+            unconfigure: vi.fn(),
+            getCurrentTexture: vi.fn(() => ({
+                width: 16,
+                height: 16,
+                createView: () => ({}),
+            })),
+        };
+        const backend = new WebGPUBackend(
+            { width: 16, height: 16 } as HTMLCanvasElement,
+            context as unknown as GPUCanvasContext,
+            {
+                adapter: {},
+                device,
+                vertexModule: {},
+                canvasFormat: "bgra8unorm",
+            } as never,
+        );
+        const lost = vi.fn();
+        const restored = vi.fn();
+        backend.onLost(lost);
+        backend.onRestored(restored);
+        return { backend, lost, restored };
+    }
+
+    const flush = () => new Promise((r) => setTimeout(r, 0));
+
+    function drawFrame(
+        backend: WebGPUBackend,
+        program: ReturnType<WebGPUBackend["createProgram"]>,
+        src: ReturnType<WebGPUBackend["createTexture"]>,
+    ) {
+        backend.beginFrame();
+        backend.draw({
+            program,
+            uniforms: { src: { value: src }, time: { value: 1 } },
+            target: null,
+            viewport: { x: 0, y: 0, w: 16, h: 16 },
+            blend: "normal",
+        });
+        backend.endFrame();
+    }
+
+    it("rebuilds every resource on a new device and draws again", async () => {
+        const first = makeLossDevice("first");
+        const second = makeLossDevice("second");
+        nextDevices.push(second);
+        const { backend, lost, restored } = makeLossBackend(first);
+        const program = backend.createProgram({
+            language: "wgsl",
+            frag: LOSS_WGSL,
+        });
+        const src = backend.createTexture({
+            width: 4,
+            height: 2,
+        } as unknown as HTMLCanvasElement);
+        const rt = backend.createRenderTarget(8, 8);
+        backend.prepare(program, "normal", ["canvas"]);
+        await flush();
+        expect(backend.prepare(program, "normal", ["canvas"])).toBe(true);
+        drawFrame(backend, program, src);
+        expect(first.pass.draw).toHaveBeenCalledTimes(1);
+
+        first.lose();
+        await Promise.resolve();
+        expect(lost).toHaveBeenCalledTimes(1);
+        expect(backend.isLost).toBe(true);
+        // No pipeline on a lost device, and no build either.
+        expect(backend.prepare(program, "normal", ["canvas"])).toBe(false);
+        drawFrame(backend, program, src);
+        expect(first.pass.draw).toHaveBeenCalledTimes(1);
+
+        await flush();
+        expect(requestAdapter).toHaveBeenCalledTimes(1);
+        expect(restored).toHaveBeenCalledTimes(1);
+        expect(backend.isLost).toBe(false);
+        // Textures (empty, src) and the target are allocated again.
+        expect(second.createTexture).toHaveBeenCalledTimes(3);
+        expect(second.createShaderModule).toHaveBeenCalledTimes(2);
+        expect(src.needsUpdate).toBe(true);
+        expect(rt.texture).toBeDefined();
+
+        expect(backend.prepare(program, "normal", ["canvas"])).toBe(false);
+        await flush();
+        expect(backend.prepare(program, "normal", ["canvas"])).toBe(true);
+        expect(second.createRenderPipelineAsync).toHaveBeenCalledTimes(1);
+
+        drawFrame(backend, program, src);
+        expect(second.pass.draw).toHaveBeenCalledTimes(1);
+        // The source is uploaded again, and the sampler and uniform buffer are new.
+        expect(second.queue.copyExternalImageToTexture).toHaveBeenCalled();
+        expect(second.createSampler).toHaveBeenCalledTimes(1);
+        expect(second.createBuffer).toHaveBeenCalledTimes(1);
+        expect(second.queue.submit).toHaveBeenCalledTimes(1);
+    });
+
+    it("does not restore after its own dispose()", async () => {
+        const device = makeLossDevice("only");
+        const { backend, lost } = makeLossBackend(device);
+        backend.dispose();
+        expect(device.destroy).toHaveBeenCalled();
+        device.lose("destroyed");
+        await flush();
+        expect(lost).not.toHaveBeenCalled();
+        expect(requestAdapter).not.toHaveBeenCalled();
+    });
+
+    it("treats a destroy() it did not make as a loss", async () => {
+        const first = makeLossDevice("first");
+        nextDevices.push(makeLossDevice("second"));
+        const { backend, lost, restored } = makeLossBackend(first);
+        first.lose("destroyed");
+        await flush();
+        expect(lost).toHaveBeenCalledTimes(1);
+        expect(restored).toHaveBeenCalledTimes(1);
+        expect(backend.isLost).toBe(false);
+    });
+
+    it("restores a device lost before the backend was made", async () => {
+        const first = makeLossDevice("first");
+        first.lose();
+        nextDevices.push(makeLossDevice("second"));
+        const { restored } = makeLossBackend(first);
+        await flush();
+        expect(restored).toHaveBeenCalledTimes(1);
+    });
+
+    it("restores again when the new device is lost while restoring", async () => {
+        const first = makeLossDevice("first");
+        const second = makeLossDevice("second");
+        const third = makeLossDevice("third");
+        second.lose();
+        nextDevices.push(second, third);
+        const { backend, lost, restored } = makeLossBackend(first);
+        first.lose();
+        await flush();
+        await flush();
+        expect(requestAdapter).toHaveBeenCalledTimes(2);
+        expect(lost).toHaveBeenCalledTimes(2);
+        expect(restored).toHaveBeenCalledTimes(2);
+        expect(backend.isLost).toBe(false);
+        const program = backend.createProgram({
+            language: "wgsl",
+            frag: LOSS_WGSL,
+        });
+        backend.prepare(program, "normal", ["canvas"]);
+        expect(third.createRenderPipelineAsync).toHaveBeenCalledTimes(1);
+        expect(second.createRenderPipelineAsync).not.toHaveBeenCalled();
+    });
+
+    it("retries while no adapter is available", async () => {
+        const first = makeLossDevice("first");
+        nextDevices.push(null, makeLossDevice("second"));
+        const { backend, restored } = makeLossBackend(first);
+        first.lose();
+        await new Promise((r) => setTimeout(r, 150));
+        expect(requestAdapter).toHaveBeenCalledTimes(2);
+        expect(restored).toHaveBeenCalledTimes(1);
+        expect(backend.isLost).toBe(false);
+    });
+
+    it("drops a restore that finishes after dispose()", async () => {
+        const first = makeLossDevice("first");
+        const second = makeLossDevice("second");
+        nextDevices.push(second);
+        const { backend, restored } = makeLossBackend(first);
+        first.lose();
+        await Promise.resolve();
+        backend.dispose();
+        await flush();
+        expect(restored).not.toHaveBeenCalled();
+        expect(second.destroy).toHaveBeenCalled();
+    });
+});
+
+describe("WebGPUBackend canvas format", () => {
+    it("gives canvas stand-in targets the canvas format, sharing one pipeline", async () => {
+        const device = makeDevice([]);
+        const backend = new WebGPUBackend(
+            { width: 16, height: 16 } as HTMLCanvasElement,
+            {} as GPUCanvasContext,
+            {
+                adapter: {},
+                device,
+                vertexModule: {},
+                canvasFormat: "bgra8unorm",
+            } as never,
+        );
+        const rt = backend.createRenderTarget(8, 8, { format: "canvas" });
+        expect(rt.format).toBe("canvas");
+        expect(device.createTexture).toHaveBeenLastCalledWith(
+            expect.objectContaining({ format: "bgra8unorm" }),
+        );
+        const program = backend.createProgram({ language: "wgsl", frag: WGSL });
+        backend.prepare(program, "normal", ["canvas"]);
+        backend.prepare(program, "normal", ["canvas"]);
+        expect(device.createRenderPipelineAsync).toHaveBeenCalledTimes(1);
     });
 });

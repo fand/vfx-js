@@ -88,6 +88,10 @@ How user WGSL gets its inputs:
   - Draws go straight to the canvas texture, in the preferred canvas format. There is no copy.
   - The player still works in bottom-left origin. The WebGPU backend converts in one place (`webgpu/top-left.ts`): viewports, and the `offset`, `mouse` and `viewport` uniforms, against the height of the target being drawn.
   - `resolution`, `time` and the other built-ins have no y and pass as they are.
+- Targets that stand in for the canvas (the post-effect target and the backbuffers copied to the canvas) use the canvas format, so one pipeline draws to both.
+  Post effects can't change after `new VFX()`, so no pipeline needs a rebuild when they turn on.
+- A lost device, a `destroy()` we did not call included, is restored by itself: a new device, then every texture, target and pipeline again.
+  Until an element's pipelines are built again, it shows as plain HTML.
 
 ### PR 2: Top-left origin on the JS side
 
