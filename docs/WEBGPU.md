@@ -21,6 +21,8 @@ Details are in the issue comments.
 - naga converts the Bubble shader both ways: GLSL to WGSL and WGSL to GLSL ES 3.00.
 - The film list in `BubbleEffect` stays.
   In WebGPU it costs at most 0.25 ms per pass, and without it the pipeline takes twice as long to build.
+- naga does not convert y in fragment code: `@builtin(position)` becomes `gl_FragCoord` and `dpdy` becomes `dFdy` as they are.
+  With a y-flip uniform on those two, a top-left WGSL shader draws the same image in WebGL as in WebGPU (pixel diff 0).
 
 Not measured yet: Safari WebGPU, Windows.
 
@@ -35,14 +37,22 @@ Not measured yet: Safari WebGPU, Windows.
 - **User shaders and effects**: they run only on the backend of the language they are written in.
   To support both backends, the user writes both GLSL and WGSL.
 - **While a pipeline builds**: show the original element.
+- **Coordinates**: top-left origin (y down) everywhere outside GLSL.
+  - WGSL: `@builtin(position)` and uv have y = 0 at the top, as WebGPU defines them. No flip, no extra copy to the canvas.
+  - JS side of the Effect API: `outputRect()`, the `dims` rects, `ctx.mouse` and `ctx.mouseViewport` move to top-left origin. `ctx.readPixels()` returns rows top-down and loses `flipY`.
+  - GLSL keeps the GL conventions inside the shader (`gl_FragCoord`, uv and the `mouse` uniform stay bottom-left). The WebGL backend converts at the edge.
+  - No option to pick the origin. This is a breaking change for effects.
+- **Vertex shaders in WGSL**: the `wgsl` module may hold a `@vertex` entry point next to the `@fragment` one. Without it the library supplies the vertex stage.
+- **Breaking changes are fine.** Everything ships in one major release.
 - **Windows**: later.
 
 ## Pull requests
 
-The work lands in three pull requests.
-The first two change nothing for current users: WebGPU stays opt-in until the third.
+The work is a stack of pull requests, each based on the one before.
+Nothing is merged or released until the whole stack works, the port of the existing effects included.
+Then the stack merges and ships as one major release.
 
-### PR 1: Backend interface and opt-in WebGPU backend
+### PR 1: Backend interface and opt-in WebGPU backend (#294)
 
 Backend interface:
 
@@ -55,7 +65,7 @@ WebGPU backend:
 - `new VFX({ backend: "webgpu" })`, marked experimental.
 - Getting a device is async, so `add()` queues work until the device is ready.
 - Covers element shaders and post effects, written in WGSL.
-- Effects, shader presets, transitions and capture throw on WebGPU until PR 2.
+- Effects, shader presets, transitions and capture throw on WebGPU until PR 3.
 - No fallback to WebGL2 yet: `backend: "webgpu"` throws when WebGPU is missing.
 - Render targets take a format: `rgba8`, `r16f`, `rg16f`, `rgba16f`, `rgba32f` or `rg32f`.
   Pipelines are keyed on the target formats.
@@ -68,9 +78,24 @@ How user WGSL gets its inputs:
 - Uniforms sit in one struct bound as `var<uniform>` at group 0.
   The library reads the struct from the source and fills the fields by name, built-ins (`resolution`, `time`, ...) and user uniforms alike.
 - A texture `var <name>: texture_2d<f32>` pairs with `var <name>Sampler: sampler`.
-- Targets keep rows bottom-up as in WebGL, so `@builtin(position)` equals `gl_FragCoord` and a shader ported line by line draws the same.
 
-### PR 2: Port shaders and effects
+Still to do in this PR, to follow the coordinate decision:
+
+- Drop the clip-space y flip and the copy that flips the screen target onto the canvas. Draw straight to the canvas.
+- Upload textures without a flip.
+- Give WGSL `offset`, `mouse` and the like in top-left origin.
+- Update the stories, the docs and the skill.
+
+### PR 2: Top-left origin on the JS side
+
+- `outputRect()`, the `dims` rects, `ctx.mouse` and `ctx.mouseViewport` use top-left origin.
+- `ctx.readPixels()` returns rows top-down. Remove `flipY`.
+- The player and the effect chain keep rects in top-left origin inside too, so DOM rects pass through without a flip.
+- The WebGL backend flips at its edge: viewports, and the values GLSL shaders read.
+- Update every built-in effect's JS to the new origin. The GLSL stays as it is.
+- No image may change. The visual regression tests are the check.
+
+### PR 3: Effect API on WebGPU, Bubble and Glass
 
 Effect API:
 
@@ -78,19 +103,26 @@ Effect API:
   The host builds them with `createRenderPipelineAsync`.
 - Until all of them are ready, the host skips the effect and shows the original element.
 - An effect that switches shaders at runtime keeps drawing with the old pipeline until the new one is ready.
+- `@vertex` in the `wgsl` module, custom geometry, depth, cull, several targets, mipmaps and `readPixels` on WebGPU.
 - `ctx.device` sits next to `ctx.gl` for low-level work.
 - Check Safari 26 before this API is fixed.
 
 Build:
 
 - WGSL is the source. The build runs naga to make the GLSL.
+- The build patches the generated GLSL: `gl_FragCoord.y` and `dFdy` go through a y-flip uniform.
 - The WebGL backend learns uniform blocks.
   naga's GLSL output puts all uniforms in one `std140` block.
 - The build also writes the map from naga's sampler names to ours.
 - The generated GLSL goes in its own chunk, loaded only on the WebGL2 fallback.
   It is about 2.6 times the size of the hand-written GLSL (131 KB vs 50 KB for one Bubble variant, 28 KB vs 15 KB gzipped).
 
-Bubble and Glass first:
+Two origins inside the WebGL backend:
+
+- Generated GLSL is top-left inside, hand-written GLSL is bottom-left.
+- The backend tracks which way up each texture and target is, and flips where the two meet in one chain.
+
+Bubble and Glass:
 
 - These two are why we migrate, so they prove the Effect API.
 - Write the WGSL by hand, built from template strings per mode and backdrop kind, as the GLSL is today.
@@ -102,17 +134,23 @@ To measure with them:
   The current GLSL is tuned by hand to compile fast, and naga's output may lose that.
 - Image and frame time of the generated GLSL.
 
-Then the rest:
+### PR 4: Port the other effects and presets
 
-- Shader presets and the other effects.
-- Effects that call `ctx.gl` directly need a rewrite: particle, swirl-particle, jpeg-glitch, bubble, `_scene3d`, `_holo`.
+- Shader presets and the other effects. Split into more pull requests if it gets large.
+- Effects that call `ctx.gl` directly need a rewrite: particle, swirl-particle, jpeg-glitch, `_scene3d`, `_holo`.
 - Move simulations to compute shaders.
   Each compute effect needs a WebGL2 answer: keep the old code, do nothing, or throw.
+- Transitions and capture on WebGPU.
 
-### PR 3: Switch the default (major release)
+### PR 5: Switch the default
 
 - `@vfx-js/core` picks WebGPU when it is there, else WebGL2.
 - Add the `/webgl` and `/webgpu` subpaths.
+
+### Release
+
+- Merge the stack once every effect, preset and story draws the same on both backends.
+- One major release, with a migration note: the new origin for effects, and how to stay on WebGL2.
 
 ## Open questions
 
