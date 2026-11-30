@@ -2416,26 +2416,17 @@ describe("EffectHost.draw with several targets", () => {
 });
 
 describe("EffectHost.readPixels", () => {
-    it("reads the framebuffer of a plain render target", () => {
-        const { host } = makeHost();
-        const rt = host.ctx.createRenderTarget({ size: [8, 4] });
-        void host.ctx.readPixels(rt, { flipY: true });
-        expect(pixelReads).toHaveLength(1);
-        expect(pixelReads[0].fb).toBe(framebuffers[0]);
-        // The backend always reads rows top-down.
-        expect(pixelReads[0].opts).toEqual({ flipY: true });
-    });
-
-    it("gives effects bottom-up rows unless flipY is set", async () => {
+    it("reads the framebuffer of a plain render target, rows top-down", async () => {
         const { host } = makeHost();
         const rt = host.ctx.createRenderTarget({ size: [1, 2] });
-        const topDown = () => new Uint8Array([1, 1, 1, 1, 2, 2, 2, 2]);
-        const bottomUp = host.ctx.readPixels(rt);
-        pixelReads[0].resolve(topDown());
-        expect(Array.from(await bottomUp)).toEqual([2, 2, 2, 2, 1, 1, 1, 1]);
-        const flipped = host.ctx.readPixels(rt, { flipY: true });
-        pixelReads[1].resolve(topDown());
-        expect(Array.from(await flipped)).toEqual([1, 1, 1, 1, 2, 2, 2, 2]);
+        const read = host.ctx.readPixels(rt);
+        expect(pixelReads).toHaveLength(1);
+        expect(pixelReads[0].fb).toBe(framebuffers[0]);
+        // GL reads bottom-up; the backend asks for the flip.
+        expect(pixelReads[0].opts).toEqual({ flipY: true });
+        const topDown = new Uint8Array([1, 1, 1, 1, 2, 2, 2, 2]);
+        pixelReads[0].resolve(topDown);
+        expect(await read).toBe(topDown);
     });
 
     it("reads the side last written of a persistent target", () => {

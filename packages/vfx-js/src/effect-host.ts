@@ -30,7 +30,6 @@ import type {
     EffectDims,
     EffectDrawOpts,
     EffectGeometry,
-    EffectReadPixelsOpts,
     EffectRenderTarget,
     EffectRenderTargetOpts,
     EffectTexture,
@@ -379,7 +378,7 @@ export class EffectHost {
             draw: (opts) => this.#draw(opts),
             blit: (source, target, opts) => this.#blit(source, target, opts),
             clear: (target, opts) => this.#clear(target, opts),
-            readPixels: (target, opts) => this.#readPixels(target, opts),
+            readPixels: (target) => this.#readPixels(target),
             resetState: () => this.#resetState(),
             onContextRestored: (cb) => {
                 const unsub = this.#backend.onRestored(cb);
@@ -650,7 +649,6 @@ export class EffectHost {
 
     #readPixels(
         target: EffectRenderTarget,
-        opts: EffectReadPixelsOpts | undefined,
     ): Promise<Uint8Array | Float32Array> {
         if (this.#phase === "disposed") {
             return Promise.reject(
@@ -679,12 +677,7 @@ export class EffectHost {
         if (!read.settled) {
             this.#pendingReads.add(read);
         }
-        if (opts?.flipY) {
-            return read.promise;
-        }
-        // Temporary: effects still get GL's bottom-up rows by default.
-        const rowLength = fb.width * 4;
-        return read.promise.then((px) => flipRows(px, rowLength));
+        return read.promise;
     }
 
     #cancelReads(message: string): void {
@@ -1329,24 +1322,6 @@ function isWebGLTextureHandle(
         s.naturalWidth === undefined &&
         s.videoWidth === undefined
     );
-}
-
-/** Reverse the row order of `data`, in place. */
-function flipRows(
-    data: Uint8Array | Float32Array,
-    rowLength: number,
-): Uint8Array | Float32Array {
-    const tmp = data.slice(0, rowLength);
-    for (
-        let top = 0, bottom = data.length - rowLength;
-        top < bottom;
-        top += rowLength, bottom -= rowLength
-    ) {
-        tmp.set(data.subarray(top, top + rowLength));
-        data.copyWithin(top, bottom, bottom + rowLength);
-        data.set(tmp, bottom);
-    }
-    return data;
 }
 
 function normalizeWrap(

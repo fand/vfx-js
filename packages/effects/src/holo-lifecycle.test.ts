@@ -85,7 +85,7 @@ afterEach(() => {
 
 /**
  * A fake EffectContext. Every draw, clear and blit fails if it touches a disposed target or texture, and
- * `ctx.readPixels` resolves to `pixels` (given bottom-up and premultiplied, flipped for `flipY`).
+ * `ctx.readPixels` resolves to `pixels` (top-down and premultiplied).
  */
 function makeCtx(o: { w?: number; h?: number; pixels?: Uint8Array } = {}) {
     const w = o.w ?? 40;
@@ -114,24 +114,10 @@ function makeCtx(o: { w?: number; h?: number; pixels?: Uint8Array } = {}) {
         getExtension: () => null,
         getParameter: () => "test renderer",
     };
-    const readPixels = vi.fn(
-        (t: { width: number; height: number }, opts?: { flipY?: boolean }) => {
-            const n = t.width * t.height * 4;
-            const px = o.pixels ?? new Uint8Array(n).fill(255);
-            if (!opts?.flipY) {
-                return Promise.resolve(px);
-            }
-            const row = t.width * 4;
-            const out = new Uint8Array(n);
-            for (let y = 0; y < t.height; y++) {
-                out.set(
-                    px.subarray((t.height - 1 - y) * row, (t.height - y) * row),
-                    y * row,
-                );
-            }
-            return Promise.resolve(out);
-        },
-    );
+    const readPixels = vi.fn((t: { width: number; height: number }) => {
+        const n = t.width * t.height * 4;
+        return Promise.resolve(o.pixels ?? new Uint8Array(n).fill(255));
+    });
     const dims = { element: [w, h], elementPixel: [w, h] };
     const ctx = {
         gl,
@@ -288,17 +274,16 @@ describe("HoloEffect emboss with the element as the logo", () => {
         );
     });
 
-    test("the readback is read top-down and un-premultiplied", async () => {
-        // 2 × 2, bottom-up: the bottom row is red at half alpha (premultiplied), the top row is clear
+    test("the readback is used top-down and un-premultiplied", async () => {
+        // 2 × 2, top-down: the top row is clear, the bottom row is red at half alpha (premultiplied)
         const pixels = new Uint8Array([
-            128, 0, 0, 128, 128, 0, 0, 128, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0, 0, 0, 0, 0, 0, 128, 0, 0, 128, 128, 0, 0, 128,
         ]);
         const { ctx, readPixels } = makeCtx({ w: 2, h: 2, pixels });
         const fx = new HoloEffect({ holo: element });
         await fx.init?.(ctx);
         frame(fx, ctx);
         expect(readPixels).toHaveBeenCalledTimes(1);
-        expect(readPixels.mock.calls[0][1]).toEqual({ flipY: true });
         await tick();
         const read = puts.find((p) => p.w === 2 && p.h === 2);
         expect(read).toBeDefined();

@@ -20,7 +20,6 @@ function makeCtx(w = 200, h = 100) {
     const targets: Target[] = [];
     const reads: {
         target: Target;
-        opts: unknown;
         resolve: (px: Uint8Array) => void;
         reject: (e: Error) => void;
     }[] = [];
@@ -41,9 +40,9 @@ function makeCtx(w = 200, h = 100) {
             targets.push(t);
             return t;
         },
-        readPixels: vi.fn((target: Target, opts?: unknown) => {
+        readPixels: vi.fn((target: Target) => {
             return new Promise<Uint8Array>((resolve, reject) => {
-                reads.push({ target, opts, resolve, reject });
+                reads.push({ target, resolve, reject });
             });
         }),
     };
@@ -104,7 +103,6 @@ describe("SourceCapture", () => {
         expect(targets[0]).toMatchObject({ width: 64, height: 32 });
         // The read copies the pixels when called, so the mask goes at once.
         expect(targets[0].disposed).toBe(true);
-        expect(reads[0].opts).toBeUndefined();
 
         const px = pixels(64, 32);
         reads[0].resolve(px);
@@ -115,16 +113,12 @@ describe("SourceCapture", () => {
         expect(framesToRead(cap, ctx, reads, 50)).toBe(-1);
     });
 
-    test("portrait elements get the long side as height; read options are passed", () => {
+    test("portrait elements get the long side as height", () => {
         const { ctx, reads, targets } = makeCtx(50, 200);
-        const cap = new SourceCapture({
-            longSide: 100,
-            read: { flipY: true },
-            onRead: () => true,
-        });
+        const cap = new SourceCapture({ longSide: 100, onRead: () => true });
         framesToRead(cap, ctx, reads);
         expect(targets[0]).toMatchObject({ width: 25, height: 100 });
-        expect(reads[0].opts).toEqual({ flipY: true });
+        expect(reads[0].target).toBe(targets[0]);
     });
 
     test("does not count frames while the source or the element is empty", () => {

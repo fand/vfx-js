@@ -1,7 +1,7 @@
 // Reads the element back from the GPU for the effects that build a shape
 // from it on the CPU (the silhouette effects). The capture loop is shared
 // here; what to read and what to do with the pixels stays in the effect.
-import type { EffectContext, EffectReadPixelsOpts } from "@vfx-js/core";
+import type { EffectContext } from "@vfx-js/core";
 import { captureContent } from "./_capture.js";
 
 /**
@@ -31,7 +31,7 @@ export const GROW_TOLERANCE = 1.25;
 
 /** The pixels of one capture. */
 export type SourceReadback = {
-    /** RGBA, premultiplied; rows bottom-up unless `read.flipY`. */
+    /** RGBA, premultiplied; rows top-down. */
     pixels: Uint8Array | Float32Array;
     width: number;
     height: number;
@@ -48,8 +48,6 @@ export type SourceCaptureOptions = {
      * mask. The element is read again when it grows well past it.
      */
     minLongSide?: number;
-    /** Options for `ctx.readPixels`. */
-    read?: EffectReadPixelsOpts;
     /**
      * Called with the pixels of a capture that is still current. Return
      * (or resolve to) false when they hold nothing usable yet: the
@@ -216,9 +214,7 @@ export class SourceCapture {
         this.#phase = "reading";
         const token = this.#token;
         // The read copies the pixels now, so the mask can go.
-        const read = this.#opts.read
-            ? ctx.readPixels(mask, this.#opts.read)
-            : ctx.readPixels(mask);
+        const read = ctx.readPixels(mask);
         mask.dispose();
         const retry = (backoff: boolean) => {
             this.#srcFrames = 0;

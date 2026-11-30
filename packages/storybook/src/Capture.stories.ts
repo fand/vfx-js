@@ -252,12 +252,9 @@ class LensEffect implements Effect {
         if (!this.page || !rect) {
             return;
         }
-        // mouseViewport is physical px with a bottom-left origin.
+        // mouseViewport is physical px, top-left origin, like the CSS rects.
         const [mx, my] = ctx.mouseViewport;
-        const pointer = [
-            mx / ctx.pixelRatio,
-            window.innerHeight - my / ctx.pixelRatio,
-        ];
+        const pointer = [mx / ctx.pixelRatio, my / ctx.pixelRatio];
         ctx.draw({
             frag: LENS_FRAG,
             uniforms: {

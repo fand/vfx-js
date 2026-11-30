@@ -54,13 +54,6 @@ export type ChainFrameInput = {
     elementRectOnCanvasPx: { x: number; y: number; w: number; h: number };
 
     /**
-     * Temporary: heights that turn `mouse` / `mouseViewport` (top-left,
-     * device px) back into the bottom-left values effects still read.
-     */
-    glMouseHeight: number;
-    glMouseViewportHeight: number;
-
-    /**
      * Destination for the last rendering stage. `null` draws to the
      * canvas; otherwise the handle's underlying FBO is used (e.g. when
      * a post-effect chain reads this chain's output as its input).
@@ -279,11 +272,8 @@ export class EffectChain {
             host.setFrameState({
                 time: input.time,
                 deltaTime: input.deltaTime,
-                mouse: [input.mouse[0], input.glMouseHeight - input.mouse[1]],
-                mouseViewport: [
-                    input.mouseViewport[0],
-                    input.glMouseViewportHeight - input.mouseViewport[1],
-                ],
+                mouse: input.mouse,
+                mouseViewport: input.mouseViewport,
                 intersection: input.intersection,
                 enterTime: input.enterTime,
                 leaveTime: input.leaveTime,
@@ -629,9 +619,9 @@ export class EffectChain {
         if (!effect.outputRect) {
             return undefined;
         }
-        const dims = this.#buildDims(input, contentRect, srcRect, canvasRect);
-        const rect = effect.outputRect(toEffectDims(dims));
-        return rect && flipElementRect(rect, dims.elementPixel[1]);
+        return effect.outputRect(
+            this.#buildDims(input, contentRect, srcRect, canvasRect),
+        );
     }
 
     #buildDims(
@@ -676,9 +666,7 @@ export class EffectChain {
         const renderPos = this.#renderingIndices.indexOf(k);
         const srcRect: ElementRect =
             renderPos <= 0 ? contentRect : this.#stages[renderPos - 1].dstRect;
-        return toEffectDims(
-            this.#buildDims(input, contentRect, srcRect, canvasRect),
-        );
+        return this.#buildDims(input, contentRect, srcRect, canvasRect);
     }
 
     #ensureIntermediate(k: number, bufferSize: [number, number]): void {
@@ -778,22 +766,4 @@ export class EffectChain {
             srcRectUv,
         };
     }
-}
-
-/** A rect between top-left and bottom-left, in an element `height` px tall. */
-function flipElementRect(rect: ElementRect, height: number): ElementRect {
-    return [rect[0], height - rect[1] - rect[3], rect[2], rect[3]];
-}
-
-/**
- * Temporary: effects still read `dims` rects in bottom-left origin.
- * `contentRect` is the same in both.
- */
-function toEffectDims(dims: EffectDims): EffectDims {
-    const height = dims.elementPixel[1];
-    return {
-        ...dims,
-        srcRect: flipElementRect(dims.srcRect, height),
-        canvasRect: flipElementRect(dims.canvasRect, height),
-    };
 }

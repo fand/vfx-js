@@ -950,12 +950,6 @@ export type EffectClearOpts = {
     depth?: boolean;
 };
 
-/** Options for {@link EffectContext.readPixels}. */
-export type EffectReadPixelsOpts = {
-    /** Return rows top-down (canvas / `ImageData` order) instead of bottom-up. Default: `false`. */
-    flipY?: boolean;
-};
-
 export type EffectDrawOpts = {
     frag: string;
     vert?: string;
@@ -1185,7 +1179,7 @@ export type EffectContext = {
      * - `samples: 4` targets are resolved first.
      * - `persistent: true` targets give the side last written.
      *
-     * Rows are bottom-up (GL order) unless `opts.flipY` is set.
+     * Rows are top-down, like `ImageData`.
      * The promise rejects when the effect is disposed or the WebGL context is
      * lost before it resolves.
      *
@@ -1198,7 +1192,7 @@ export type EffectContext = {
      *     ctx.blit(ctx.src, this.small);
      *     if (this.wantPixels) {
      *         this.wantPixels = false;
-     *         ctx.readPixels(this.small, { flipY: true }).then(
+     *         ctx.readPixels(this.small).then(
      *             (px) => this.analyze(px),
      *             () => {}, // disposed or context lost
      *         );
@@ -1207,10 +1201,7 @@ export type EffectContext = {
      * }
      * ```
      */
-    readPixels(
-        target: EffectRenderTarget,
-        opts?: EffectReadPixelsOpts,
-    ): Promise<Uint8Array | Float32Array>;
+    readPixels(target: EffectRenderTarget): Promise<Uint8Array | Float32Array>;
 
     /**
      * Raw WebGL2 context, for low-level operations
