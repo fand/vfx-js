@@ -126,10 +126,10 @@ function clamp(x: number, xmin: number, xmax: number): number {
 }
 
 /**
- * Rect in element-local physical px, bottom-left origin (matches GL UV
- * convention and `elementRectOnCanvasPx`).
+ * Rect in element-local physical px, top-left origin (y down), like DOM
+ * rects and `elementRectOnCanvasPx`.
  *
- * `x: 0` = element's left edge, `y: 0` = element's bottom edge.
+ * `x: 0` = element's left edge, `y: 0` = element's top edge.
  * Negative coords / oversized w/h extend past the element.
  *
  * @internal

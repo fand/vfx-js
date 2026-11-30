@@ -10,7 +10,7 @@
   <rect x="0" y="0" width="760" height="552" fill="#ffffff"/>
 
   <!-- title -->
-  <text x="30" y="28" font-size="15" font-weight="700">EffectDims — nested rects (element-local physical px, origin bottom-left)</text>
+  <text x="30" y="28" font-size="15" font-weight="700">EffectDims — nested rects (element-local physical px, origin top-left, y down)</text>
 
   <!-- canvasRect : whole canvas, element sits inside; origin often negative -->
   <rect class="rect" x="30" y="48" width="660" height="372" stroke="#9ca3af" stroke-dasharray="6 5"/>
@@ -41,13 +41,13 @@
   <!-- pad annotation between content and outputRect -->
   <text x="365" y="356" class="lbl muted" text-anchor="middle">pad (glow / blur / shadow room)</text>
 
-  <!-- origin marker at element's bottom-left -->
-  <circle cx="262" cy="296" r="4" fill="#111827"/>
-  <line x1="262" y1="296" x2="322" y2="296" stroke="#111827" stroke-width="1.5" marker-end="url(#ah)"/>
-  <line x1="262" y1="296" x2="262" y2="244" stroke="#111827" stroke-width="1.5" marker-end="url(#ah)"/>
-  <text x="328" y="300" class="mono">x</text>
-  <text x="256" y="240" class="mono" text-anchor="end">y</text>
-  <text x="262" y="312" class="lbl muted" text-anchor="middle">(0,0)</text>
+  <!-- origin marker at element's top-left -->
+  <circle cx="262" cy="200" r="4" fill="#111827"/>
+  <line x1="262" y1="200" x2="322" y2="200" stroke="#111827" stroke-width="1.5" marker-end="url(#ah)"/>
+  <line x1="262" y1="200" x2="262" y2="252" stroke="#111827" stroke-width="1.5" marker-end="url(#ah)"/>
+  <text x="328" y="204" class="mono">x</text>
+  <text x="256" y="262" class="mono" text-anchor="end">y</text>
+  <text x="256" y="196" class="lbl muted" text-anchor="end">(0,0)</text>
 
   <defs>
     <marker id="ah" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto">

@@ -170,7 +170,8 @@ interface Effect {
 - `render` — issue `ctx.draw()` calls. Omit to make the stage a passthrough.
 - `dispose` — drop refs; managed RTs are freed for you.
 - `outputRect` — declare the rect this stage writes into, in
-  element-local physical px. Omit when output is the same size as input.
+  element-local physical px, top-left origin (y down). Omit when output
+  is the same size as input.
 
 ### Context
 
@@ -178,7 +179,7 @@ interface Effect {
 | ---------------- | ------------------------------------------------------------------------ |
 | `time` / `deltaTime` | Wall-clock seconds since VFX start / since last render.              |
 | `resolution`     | Canvas size in physical px.                                              |
-| `mouse` / `mouseViewport` | Element-local / canvas-local, bottom-left origin.               |
+| `mouse` / `mouseViewport` | Element-local / viewport, top-left origin (y down).             |
 | `intersection`   | 0..1 viewport overlap.                                                   |
 | `src` / `target` | Input texture / output RT for this stage. `target: null` = canvas.       |
 | `uniforms`       | User uniforms from `VFXProps.uniforms`. Re-evaluated each frame.         |
@@ -295,6 +296,11 @@ idempotent; otherwise the host frees it on effect disposal.
 | `contentRect`  | phys px          | The element rect                         |
 | `srcRect`      | phys px          | Previous stage's output rect             |
 | `canvasRect`   | phys px          | Canvas rect in element-local coords      |
+
+Rects are top-left origin (y down), like DOM rects. GLSL keeps GL
+conventions: `gl_FragCoord` and the `uv` / `uvContent` / `uvSrc`
+varyings run bottom-up, so flip y next to the uniform when a shader
+needs a JS value (`elementPixel[1] - y`).
 
 Common `outputRect` returns: `dims.contentRect` (same as element),
 element + N px on every side (glow / blur / shadow), `dims.canvasRect`

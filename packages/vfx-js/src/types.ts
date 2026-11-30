@@ -1050,10 +1050,14 @@ export type EffectContext = {
     /** Canvas resolution, physical px. */
     readonly resolution: readonly [number, number];
 
-    /** Mouse position on the element (element-local, bottom-left origin). */
+    /**
+     * Mouse position on the element, element-local physical px, top-left
+     * origin (y down). GLSL's `uv` runs bottom-up: pass
+     * `elementPixel[1] - mouse[1]` to a shader that wants GL space.
+     */
     readonly mouse: readonly [number, number];
 
-    /** Mouse position on the canvas (canvas-local, bottom-left origin). */
+    /** Mouse position in the viewport, physical px, top-left origin (y down). */
     readonly mouseViewport: readonly [number, number];
 
     readonly intersection: number;
@@ -1375,7 +1379,8 @@ export interface Effect {
      * The rect this stage draws into, as `[x, y, w, h]`.
      *
      * Coordinates are in physical pixels, relative to the element, with
-     * the origin at the bottom-left.
+     * the origin at the top-left (y down), like `dims.srcRect` and
+     * `dims.canvasRect`.
      *
      * Omit this method (or return `undefined`) when the effect does not
      * change the size of the content, such as a grayscale or invert
