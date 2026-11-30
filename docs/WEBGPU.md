@@ -22,7 +22,9 @@ Details are in the issue comments.
 - The film list in `BubbleEffect` stays.
   In WebGPU it costs at most 0.25 ms per pass, and without it the pipeline takes twice as long to build.
 - naga does not convert y in fragment code: `@builtin(position)` becomes `gl_FragCoord` and `dpdy` becomes `dFdy` as they are.
-  With a y-flip uniform on those two, a top-left WGSL shader draws the same image in WebGL as in WebGPU (pixel diff 0).
+- A top-left WGSL shader draws the same image in WebGL as in WebGPU (pixel diff 0) when the generated GLSL is patched at every texture read, `gl_FragCoord` and `dFdy`, and the WebGL data stays bottom-up.
+  This held for uv through variables, reads inside functions, textures passed as parameters, `textureLoad`, level, bias, grad and offset reads, derivatives, multipass, ping-pong, a custom `@vertex`, and chains that mix hand-written GLSL with generated GLSL in either order.
+- The Bubble shader converts GLSL to WGSL to GLSL, takes the patch, and compiles and links in WebGL2. Its image was not checked.
 
 Not measured yet: Safari WebGPU, Windows.
 
@@ -110,17 +112,26 @@ Effect API:
 Build:
 
 - WGSL is the source. The build runs naga to make the GLSL.
-- The build patches the generated GLSL: `gl_FragCoord.y` and `dFdy` go through a y-flip uniform.
+- The build patches the generated GLSL so it reads top-left while all WebGL data stays bottom-up:
+  - `gl_FragCoord` goes through a helper that flips y with the target height.
+  - `texture`, `textureLod`, `textureGrad`, `texelFetch` and their offset forms flip y at the read.
+  - `dFdy` is negated.
+  - The patch fails the build on any texture or derivative builtin it does not know (`textureGather`, cube and 3D samplers, ...).
+- naga runs with `--keep-coordinate-space`, so a custom `@vertex` keeps its clip position. Without it the image and the front face flip.
 - The WebGL backend learns uniform blocks.
   naga's GLSL output puts all uniforms in one `std140` block.
 - The build also writes the map from naga's sampler names to ours.
+- The generated GLSL is committed, like the other generated data in `packages/effects/scripts`, so the normal build and CI need no Rust toolchain.
 - The generated GLSL goes in its own chunk, loaded only on the WebGL2 fallback.
   It is about 2.6 times the size of the hand-written GLSL (131 KB vs 50 KB for one Bubble variant, 28 KB vs 15 KB gzipped).
 
-Two origins inside the WebGL backend:
+Rules for the WebGL backend:
 
-- Generated GLSL is top-left inside, hand-written GLSL is bottom-left.
-- The backend tracks which way up each texture and target is, and flips where the two meet in one chain.
+- One orientation for all data: textures and targets are bottom-up, as today.
+  Hand-written GLSL and generated GLSL share them, with no flip pass between the two.
+- Every upload sets `UNPACK_FLIP_Y_WEBGL`, typed arrays included, so row 0 of a data texture is row 0 in WGSL.
+- Each pass sets the target height uniform for the `gl_FragCoord` helper.
+- The library's vertex stage for generated shaders leaves the clip position alone and gives uv with y = 0 at the top.
 
 Bubble and Glass first:
 
@@ -155,5 +166,6 @@ Then the rest:
 ## Open questions
 
 - Whether the struct reader in PR 1 is enough for user WGSL. It does not take nested structs or field attributes.
+- The sign of the `textureGrad` gradients in the patch is reasoned, not measured. No test so far can tell a wrong sign.
 - Whether the WebGL2 fallback of Bubble and Glass keeps the hand-written GLSL, if the generated one freezes too long.
 - Safari WebGPU and Windows behavior.
