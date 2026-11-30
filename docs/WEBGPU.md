@@ -82,13 +82,12 @@ How user WGSL gets its inputs:
 - Uniforms sit in one struct bound as `var<uniform>` at group 0.
   The library reads the struct from the source and fills the fields by name, built-ins (`resolution`, `time`, ...) and user uniforms alike.
 - A texture `var <name>: texture_2d<f32>` pairs with `var <name>Sampler: sampler`.
-
-Still to do in this PR, to follow the coordinate decision:
-
-- Drop the clip-space y flip and the copy that flips the screen target onto the canvas. Draw straight to the canvas.
-- Upload textures without a flip.
-- Give WGSL `offset`, `mouse` and the like in top-left origin.
-- Update the stories, the docs and the skill.
+- WGSL sees top-left origin:
+  - `@builtin(position)` and the library varyings `uv`, `uvContent`, `uvSrc` have y = 0 at the top.
+  - Textures are uploaded without a flip, and render targets store the top row first.
+  - Draws go straight to the canvas texture, in the preferred canvas format. There is no copy.
+  - The player still works in bottom-left origin. The WebGPU backend converts in one place (`webgpu/top-left.ts`): viewports, and the `offset`, `mouse` and `viewport` uniforms, against the height of the target being drawn.
+  - `resolution`, `time` and the other built-ins have no y and pass as they are.
 
 ### PR 2: Top-left origin on the JS side
 

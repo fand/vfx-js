@@ -229,13 +229,14 @@ struct Uniforms {
 
 @fragment
 fn main(@builtin(position) pos: vec4f) -> @location(0) vec4f {
-    let uv = (pos.xy - u.offset) / u.resolution;  // same as gl_FragCoord
+    let uv = (pos.xy - u.offset) / u.resolution;  // y = 0 at the top
     let color = textureSample(src, srcSampler, uv);
     return color * (0.5 + 0.5 * sin(u.time));
 }
 ```
 
-- Write one `@fragment` entry point. VFX-JS supplies the vertex stage. Inputs: `@builtin(position)` (bottom-left origin, like `gl_FragCoord`) and `@location(0) uv: vec2f`.
+- Write one `@fragment` entry point. VFX-JS supplies the vertex stage. Inputs: `@builtin(position)` and `@location(0) uv: vec2f`.
+- **y = 0 is the top in WGSL, unlike GLSL.** This holds for `@builtin(position)`, `uv`, and the `offset`, `mouse` and `viewport` uniforms, and textures read top row first. `uv = (pos.xy - offset) / resolution` gives `uv.y = 0` at the element's top edge. When porting GLSL, flip y only where the picture depends on it, e.g. `1.0 - uv.y` for a bottom-to-top gradient.
 - Uniforms: one struct bound with `var<uniform>` at group 0. Fields are filled by name from the built-in uniforms and your `uniforms`. Missing fields read 0. Use `f32`/`i32`/`u32`, vectors, matrices, and `array<vec4f, N>`; no `bool` (pass `autoCrop` as `f32`).
 - Textures: `var <name>: texture_2d<f32>` reads `src`, `backbuffer` or a pass target. Pair it with `var <name>Sampler: sampler`; wrap and filter come from the texture.
 - Output is the same as GLSL: straight (not premultiplied) alpha on elements.

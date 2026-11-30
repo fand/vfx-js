@@ -3,6 +3,7 @@ import type {
     Backend,
     BackendRenderTarget,
     BackendTexture,
+    RenderTargetFormat,
     ShaderLanguage,
     TextureSource,
     TextureWrap,
@@ -775,14 +776,21 @@ export class VFXPlayer {
     /** Whether every pipeline of a shader-path element is built. */
     #passesReady(e: VFXElement): boolean {
         const last = e.passes.length - 1;
+        // Ask for every pass, so they all start building now.
         let ready = true;
         e.passes.forEach((p, i) => {
-            const float = i < last ? (p.float ?? false) : false;
-            // Ask for every pass, so they all start building now.
-            ready = this.#prepare(p.pass, float) && ready;
+            const targets =
+                i < last
+                    ? [targetFormat(this.#backend, p.float)]
+                    : e.backbuffer
+                      ? ["rgba8" as const]
+                      : this.#screenTargets();
+            ready = this.#prepare(p.pass, targets) && ready;
         });
         if (e.backbuffer) {
-            ready = this.#prepare(this.#copyPass.pass, false) && ready;
+            ready =
+                this.#prepare(this.#copyPass.pass, this.#screenTargets()) &&
+                ready;
         }
         return ready;
     }
@@ -792,18 +800,35 @@ export class VFXPlayer {
         const last = this.#postEffectEntries.length - 1;
         let ready = true;
         this.#postEffectEntries.forEach(({ pass }, i) => {
-            const float = i < last || pass.persistent ? pass.float : false;
-            ready = this.#prepare(pass.pass, float) && ready;
+            const targets =
+                i < last || pass.persistent
+                    ? [targetFormat(this.#backend, pass.float)]
+                    : [null];
+            ready = this.#prepare(pass.pass, targets) && ready;
             if (i === last && pass.persistent) {
-                ready = this.#prepare(this.#copyPass.pass, false) && ready;
+                ready = this.#prepare(this.#copyPass.pass, [null]) && ready;
             }
         });
         return ready;
     }
 
-    #prepare(pass: Pass, float: boolean): boolean {
-        const format = targetFormat(this.#backend, float);
-        return this.#backend.prepare(pass.program, pass.blend, [format]);
+    /** Where an element's last draw can go: the canvas or the post-effect target. */
+    #screenTargets(): (RenderTargetFormat | null)[] {
+        const hasPostEffect =
+            this.#postEffectEntries.length > 0 ||
+            this.#postEffectChain !== null;
+        return hasPostEffect ? [null, "rgba8"] : [null];
+    }
+
+    /** Start the pipelines for each target. True once all are built. */
+    #prepare(pass: Pass, targets: (RenderTargetFormat | null)[]): boolean {
+        let ready = true;
+        for (const format of targets) {
+            ready =
+                this.#backend.prepare(pass.program, pass.blend, [format]) &&
+                ready;
+        }
+        return ready;
     }
 
     async #addEffectElement(

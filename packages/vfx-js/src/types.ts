@@ -56,8 +56,9 @@ export type VFXPass = {
      * Give both `frag` and `wgsl` to run on either backend.
      *
      * Write one `@fragment` entry point. VFX-JS supplies the vertex stage.
-     * Its inputs are `@builtin(position)` (same as `gl_FragCoord`) and
-     * `@location(0) uv: vec2f`.
+     * Its inputs are `@builtin(position)` and `@location(0) uv: vec2f`.
+     * Unlike GLSL, y = 0 is the top in WGSL: for `position`, `uv`, and the
+     * `offset`, `mouse` and `viewport` uniforms. Textures read top row first.
      * Put the uniforms in one struct bound as `var<uniform>` at group 0;
      * fields are filled by name. Read a texture `<name>` as
      * `var <name>: texture_2d<f32>` with `var <name>Sampler: sampler`.

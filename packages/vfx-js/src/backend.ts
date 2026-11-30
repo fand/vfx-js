@@ -315,13 +315,13 @@ export interface Backend {
     /**
      * Start building what a draw with this state needs.
      * `formats` lists the target formats, one per member of a target group.
-     * The canvas is `"rgba8"`.
+     * `null` is the canvas.
      * Returns true once such a draw renders. Draws skip until then.
      */
     prepare(
         program: BackendProgram,
         blend: BlendMode,
-        formats: readonly RenderTargetFormat[],
+        formats: readonly (RenderTargetFormat | null)[],
     ): boolean;
     createGeometry(
         geometry: EffectGeometry,

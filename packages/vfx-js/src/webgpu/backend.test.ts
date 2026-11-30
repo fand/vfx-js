@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { Vec2 } from "../vec.js";
 import { WebGPUBackend } from "./backend.js";
 
 const WGSL = "@fragment fn main() -> @location(0) vec4f { return vec4f(1.0); }";
@@ -29,7 +30,7 @@ function makeBackend(features: string[] = []) {
             adapter: {},
             device,
             vertexModule: {},
-            present: {},
+            canvasFormat: "bgra8unorm",
         } as never,
     );
     return { backend, device };
@@ -97,5 +98,115 @@ describe("WebGPUBackend formats", () => {
             ["rgba16float"],
             ["r16float", "rg32float"],
         ]);
+    });
+});
+
+describe("WebGPUBackend top-left origin", () => {
+    const UNIFORM_WGSL = `
+struct Uniforms { offset: vec2f, resolution: vec2f, mouse: vec2f };
+@group(0) @binding(0) var<uniform> u: Uniforms;
+@group(0) @binding(1) var src: texture_2d<f32>;
+@group(0) @binding(2) var srcSampler: sampler;
+@fragment fn main() -> @location(0) vec4f { return vec4f(1.0); }
+`;
+
+    function makeFrameBackend() {
+        const pass = {
+            setPipeline: vi.fn(),
+            setBindGroup: vi.fn(),
+            setViewport: vi.fn(),
+            draw: vi.fn(),
+            end: vi.fn(),
+        };
+        const encoder = {
+            beginRenderPass: vi.fn(() => pass),
+            finish: vi.fn(() => ({})),
+        };
+        const canvasTexture = {
+            width: 16,
+            height: 16,
+            createView: () => ({ canvas: true }),
+        };
+        const writes: ArrayBuffer[] = [];
+        const device = Object.assign(makeDevice([]), {
+            createRenderPipelineAsync: vi.fn(() => Promise.resolve({})),
+            createCommandEncoder: vi.fn(() => encoder),
+            createBindGroup: vi.fn(() => ({})),
+            createSampler: vi.fn(() => ({})),
+            createBuffer: vi.fn(() => ({})),
+            queue: {
+                submit: vi.fn(),
+                writeBuffer: vi.fn((_b: unknown, _o: number, d: ArrayBuffer) =>
+                    writes.push(d),
+                ),
+                copyExternalImageToTexture: vi.fn(),
+            },
+        });
+        const context = { getCurrentTexture: vi.fn(() => canvasTexture) };
+        // Swap in a context that hands out the canvas texture.
+        const b = new WebGPUBackend(
+            { width: 16, height: 16 } as HTMLCanvasElement,
+            context as unknown as GPUCanvasContext,
+            {
+                adapter: {},
+                device,
+                vertexModule: {},
+                canvasFormat: "bgra8unorm",
+            } as never,
+        );
+        return { backend: b, device, encoder, pass, context, writes };
+    }
+
+    it("draws straight to the canvas with a top-left viewport and uniforms", async () => {
+        const { backend, device, encoder, pass, context, writes } =
+            makeFrameBackend();
+        const program = backend.createProgram({
+            language: "wgsl",
+            frag: UNIFORM_WGSL,
+        });
+        expect(backend.prepare(program, "normal", [null])).toBe(false);
+        await Promise.resolve();
+        expect(backend.prepare(program, "normal", [null])).toBe(true);
+        expect(
+            (
+                device.createRenderPipelineAsync.mock.calls[0] as unknown as [
+                    GPURenderPipelineDescriptor,
+                ]
+            )[0].fragment?.targets[0]?.format,
+        ).toBe("bgra8unorm");
+
+        const src = backend.createTexture({
+            width: 4,
+            height: 2,
+        } as unknown as HTMLCanvasElement);
+        backend.beginFrame();
+        backend.clear({ target: null, color: true, depth: false });
+        backend.draw({
+            program,
+            uniforms: {
+                src: { value: src },
+                offset: { value: new Vec2(2, 3) },
+                resolution: { value: new Vec2(8, 4) },
+                mouse: { value: new Vec2(5, 15) },
+            },
+            target: null,
+            viewport: { x: 2, y: 3, w: 8, h: 4 },
+            blend: "normal",
+        });
+        backend.endFrame();
+
+        // One pass for the clear, one for the draw, and no present pass.
+        expect(encoder.beginRenderPass).toHaveBeenCalledTimes(2);
+        expect(context.getCurrentTexture).toHaveBeenCalledTimes(1);
+        expect(pass.setViewport).toHaveBeenCalledWith(2, 9, 8, 4, 0, 1);
+        expect(Array.from(new Float32Array(writes[0]))).toEqual([
+            2, 9, 8, 4, 5, 1, 0, 0,
+        ]);
+        expect(device.queue.copyExternalImageToTexture).toHaveBeenCalledWith(
+            { source: expect.anything() },
+            expect.anything(),
+            [4, 2],
+        );
+        expect(device.queue.submit).toHaveBeenCalledTimes(1);
     });
 });

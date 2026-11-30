@@ -16,7 +16,8 @@ import type {
     TextureSource,
     TextureWrap,
 } from "../backend.js";
-import { WGSL_PRESENT, WGSL_VERTEX } from "./shaders.js";
+import { WGSL_VERTEX } from "./shaders.js";
+import { flipRect, toTopLeft } from "./top-left.js";
 import {
     packUniforms,
     reflectWgsl,
@@ -34,7 +35,8 @@ const TextureUsage = {
 const BufferUsage = { COPY_DST: 0x08, UNIFORM: 0x40 } as const;
 const FRAGMENT_STAGE = 0x2;
 
-const SCREEN_FORMAT: GPUTextureFormat = "rgba8unorm";
+// Format of textures uploaded from images, videos and canvases.
+const TEXTURE_FORMAT: GPUTextureFormat = "rgba8unorm";
 
 const GPU_FORMATS: Record<RenderTargetFormat, GPUTextureFormat> = {
     rgba8: "rgba8unorm",
@@ -236,7 +238,15 @@ type Device = {
     adapter: GPUAdapter;
     device: GPUDevice;
     vertexModule: GPUShaderModule;
-    present: GPURenderPipeline;
+    canvasFormat: GPUTextureFormat;
+};
+
+/** Where a draw or clear goes: a render target or the canvas. */
+type Attachment = {
+    view: GPUTextureView;
+    width: number;
+    height: number;
+    format: GPUTextureFormat;
 };
 
 async function requestDevice(context: GPUCanvasContext): Promise<Device> {
@@ -249,23 +259,15 @@ async function requestDevice(context: GPUCanvasContext): Promise<Device> {
             adapter.features.has(f),
         ),
     });
+    // The preferred format lets the browser show the canvas without a copy.
+    const canvasFormat = navigator.gpu.getPreferredCanvasFormat();
     context.configure({
         device,
-        format: navigator.gpu.getPreferredCanvasFormat(),
+        format: canvasFormat,
         alphaMode: "premultiplied",
     });
-    const presentModule = device.createShaderModule({ code: WGSL_PRESENT });
-    const present = await device.createRenderPipelineAsync({
-        layout: "auto",
-        vertex: { module: presentModule, entryPoint: "vs" },
-        fragment: {
-            module: presentModule,
-            entryPoint: "fs",
-            targets: [{ format: navigator.gpu.getPreferredCanvasFormat() }],
-        },
-    });
     const vertexModule = device.createShaderModule({ code: WGSL_VERTEX });
-    return { adapter, device, vertexModule, present };
+    return { adapter, device, vertexModule, canvasFormat };
 }
 
 /**
@@ -289,9 +291,9 @@ export async function createWebGPUBackend(
 /**
  * {@link Backend} over WebGPU. Experimental.
  *
- * Every target, the screen included, stores rows bottom-up like WebGL,
- * so viewports and `@builtin(position)` use WebGL's numbers.
- * `endFrame` flips the screen target onto the canvas.
+ * WGSL sees WebGPU's top-left origin: textures store the top row first,
+ * and draws go straight to the canvas.
+ * The player speaks WebGL's bottom-left origin; `top-left.ts` converts.
  * @internal
  */
 export class WebGPUBackend implements Backend {
@@ -313,8 +315,10 @@ export class WebGPUBackend implements Backend {
     #samplers = new Map<string, GPUSampler>();
     #uniformBuffers = new Map<number, { buffers: GPUBuffer[]; used: number }>();
     #emptyTexture: GPUTextureHandle;
-    #screen: GPURenderTargetHandle;
     #encoder: GPUCommandEncoder | null = null;
+
+    /** The canvas texture of the current frame. */
+    #canvasTexture: GPUTexture | null = null;
 
     // Freed after the frame that may still use them is submitted.
     #garbage: GPUTexture[] = [];
@@ -329,14 +333,6 @@ export class WebGPUBackend implements Backend {
         this.#gpu = gpu;
         this.#float32 = hasFloat32(gpu.device);
         this.#emptyTexture = this.createTexture() as GPUTextureHandle;
-        this.#screen = new GPURenderTargetHandle(
-            this,
-            canvas.width,
-            canvas.height,
-            "rgba8",
-        );
-        this.#targets.add(this.#screen);
-        this.allocateTarget(this.#screen);
         this.#watchLoss();
     }
 
@@ -449,10 +445,13 @@ export class WebGPUBackend implements Backend {
     prepare(
         program: BackendProgram,
         blend: BlendMode,
-        formats: readonly RenderTargetFormat[],
+        formats: readonly (RenderTargetFormat | null)[],
     ): boolean {
         const { entry } = program as GPUProgramHandle;
-        return this.#pipeline(entry, blend, formats).pipeline !== null;
+        const gpuFormats = formats.map((f) =>
+            f === null ? this.#gpu.canvasFormat : GPU_FORMATS[f],
+        );
+        return this.#pipeline(entry, blend, gpuFormats).pipeline !== null;
     }
 
     createGeometry(): BackendGeometry {
@@ -463,41 +462,17 @@ export class WebGPUBackend implements Backend {
         for (const pool of this.#uniformBuffers.values()) {
             pool.used = 0;
         }
-        this.#screen.setSize(this.#canvas.width, this.#canvas.height);
+        this.#canvasTexture = null;
     }
 
     endFrame(): void {
         const encoder = this.#encoder;
+        this.#encoder = null;
+        this.#canvasTexture = null;
         if (!encoder || this.#isLost) {
-            this.#encoder = null;
             return;
         }
-        const { device, present } = this.#gpu;
-        const screenView = this.#screen.texture.view;
-        if (screenView) {
-            const pass = encoder.beginRenderPass({
-                colorAttachments: [
-                    {
-                        view: this.#context.getCurrentTexture().createView(),
-                        loadOp: "clear",
-                        clearValue: { r: 0, g: 0, b: 0, a: 0 },
-                        storeOp: "store",
-                    },
-                ],
-            });
-            pass.setPipeline(present);
-            pass.setBindGroup(
-                0,
-                device.createBindGroup({
-                    layout: present.getBindGroupLayout(0),
-                    entries: [{ binding: 0, resource: screenView }],
-                }),
-            );
-            pass.draw(3);
-            pass.end();
-        }
-        device.queue.submit([encoder.finish()]);
-        this.#encoder = null;
+        this.#gpu.device.queue.submit([encoder.finish()]);
         for (const texture of this.#garbage) {
             texture.destroy();
         }
@@ -515,29 +490,30 @@ export class WebGPUBackend implements Backend {
         if (target !== null && !(target instanceof GPURenderTargetHandle)) {
             throw unsupported("Drawing to several targets");
         }
-        const rt = target ?? this.#screen;
+        const attachment = this.#attachment(target);
         const entry = (command.program as GPUProgramHandle).entry;
-        const pipeline = this.#pipeline(entry, command.blend, [
-            rt.format,
-        ]).pipeline;
-        const view = rt.texture.view;
-        if (!pipeline || !view) {
+        const pipeline = attachment
+            ? this.#pipeline(entry, command.blend, [attachment.format]).pipeline
+            : null;
+        if (!attachment || !pipeline) {
             return;
         }
 
         // A WebGPU viewport must stay inside the target.
-        const vp = command.viewport;
+        const vp = flipRect(command.viewport, attachment.height);
         const x0 = Math.max(0, vp.x);
         const y0 = Math.max(0, vp.y);
-        const x1 = Math.min(rt.width, vp.x + vp.w);
-        const y1 = Math.min(rt.height, vp.y + vp.h);
+        const x1 = Math.min(attachment.width, vp.x + vp.w);
+        const y1 = Math.min(attachment.height, vp.y + vp.h);
         if (x1 <= x0 || y1 <= y0) {
             return;
         }
 
-        const bindGroup = this.#bindGroup(entry, command, rt);
+        const bindGroup = this.#bindGroup(entry, command, target, attachment);
         const pass = this.#getEncoder().beginRenderPass({
-            colorAttachments: [{ view, loadOp: "load", storeOp: "store" }],
+            colorAttachments: [
+                { view: attachment.view, loadOp: "load", storeOp: "store" },
+            ],
         });
         pass.setPipeline(pipeline);
         pass.setBindGroup(0, bindGroup);
@@ -553,17 +529,17 @@ export class WebGPUBackend implements Backend {
         if (command.scissor) {
             throw unsupported("Clearing part of a target");
         }
-        const rt =
-            (command.target as GPURenderTargetHandle | null) ?? this.#screen;
-        const view = rt.texture.view;
-        if (!view) {
+        const attachment = this.#attachment(
+            command.target as GPURenderTargetHandle | null,
+        );
+        if (!attachment) {
             return;
         }
         this.#getEncoder()
             .beginRenderPass({
                 colorAttachments: [
                     {
-                        view,
+                        view: attachment.view,
                         loadOp: "clear",
                         clearValue: { r: 0, g: 0, b: 0, a: 0 },
                         storeOp: "store",
@@ -630,6 +606,31 @@ export class WebGPUBackend implements Backend {
         }
     }
 
+    #attachment(target: GPURenderTargetHandle | null): Attachment | null {
+        if (target) {
+            const view = target.texture.view;
+            return view
+                ? {
+                      view,
+                      width: target.width,
+                      height: target.height,
+                      format: GPU_FORMATS[target.format],
+                  }
+                : null;
+        }
+        if (this.#canvas.width === 0 || this.#canvas.height === 0) {
+            return null;
+        }
+        this.#canvasTexture ??= this.#context.getCurrentTexture();
+        const texture = this.#canvasTexture;
+        return {
+            view: texture.createView(),
+            width: texture.width,
+            height: texture.height,
+            format: this.#gpu.canvasFormat,
+        };
+    }
+
     #getEncoder(): GPUCommandEncoder {
         this.#encoder ??= this.#gpu.device.createCommandEncoder();
         return this.#encoder;
@@ -643,7 +644,7 @@ export class WebGPUBackend implements Backend {
         this.#retire(texture.gpu);
         const gpu = this.#gpu.device.createTexture({
             size: [width, height],
-            format: SCREEN_FORMAT,
+            format: TEXTURE_FORMAT,
             usage:
                 TextureUsage.TEXTURE_BINDING |
                 TextureUsage.COPY_DST |
@@ -655,7 +656,7 @@ export class WebGPUBackend implements Backend {
         texture.height = height;
     }
 
-    /** Copy the source into the texture. Rows go bottom-up, like WebGL. */
+    /** Copy the source into the texture, top row first. */
     #upload(texture: GPUTextureHandle, strict: boolean): void {
         texture.needsUpdate = false;
         const src = texture.source;
@@ -671,7 +672,7 @@ export class WebGPUBackend implements Backend {
         }
         try {
             this.#gpu.device.queue.copyExternalImageToTexture(
-                { source: src, flipY: true },
+                { source: src },
                 {
                     texture: texture.gpu as GPUTexture,
                     premultipliedAlpha: texture.premultiplyAlpha,
@@ -730,7 +731,7 @@ export class WebGPUBackend implements Backend {
     #pipeline(
         entry: ShaderEntry,
         blend: BlendMode,
-        formats: readonly RenderTargetFormat[],
+        formats: readonly GPUTextureFormat[],
     ): PipelineState {
         const key = `${blend}|${formats.join(",")}`;
         let state = entry.pipelines.get(key);
@@ -749,7 +750,7 @@ export class WebGPUBackend implements Backend {
                 fragment: {
                     module: entry.module,
                     targets: formats.map((format) => ({
-                        format: GPU_FORMATS[format],
+                        format,
                         blend: blendState(blend),
                     })),
                 },
@@ -781,7 +782,8 @@ export class WebGPUBackend implements Backend {
     #bindGroup(
         entry: ShaderEntry,
         command: DrawCommand,
-        target: GPURenderTargetHandle,
+        target: GPURenderTargetHandle | null,
+        attachment: Attachment,
     ): GPUBindGroup {
         const { device } = this.#gpu;
         const { bindings } = entry;
@@ -793,7 +795,10 @@ export class WebGPUBackend implements Backend {
             for (const [name, u] of Object.entries(uniforms)) {
                 values[name] = u.value;
             }
-            const data = packUniforms(bindings.uniform.layout, values);
+            const data = packUniforms(
+                bindings.uniform.layout,
+                toTopLeft(values, attachment.height),
+            );
             const buffer = this.#uniformBuffer(data.byteLength);
             device.queue.writeBuffer(buffer, 0, data);
             entries.push({
@@ -812,7 +817,7 @@ export class WebGPUBackend implements Backend {
         };
         for (const t of bindings.textures) {
             const texture = textureOf(t.name);
-            if (texture === target.texture) {
+            if (texture === target?.texture) {
                 throw new Error(
                     `[VFX-JS] "${t.name}" is the texture this pass draws to.`,
                 );
