@@ -95,7 +95,7 @@ Still to do in this PR, to follow the coordinate decision:
 - Update every built-in effect's JS to the new origin. The GLSL stays as it is.
 - No image may change. The visual regression tests are the check.
 
-### PR 3: Effect API on WebGPU, Bubble and Glass
+### PR 3: Effect API on WebGPU, port of all effects and presets
 
 Effect API:
 
@@ -122,7 +122,7 @@ Two origins inside the WebGL backend:
 - Generated GLSL is top-left inside, hand-written GLSL is bottom-left.
 - The backend tracks which way up each texture and target is, and flips where the two meet in one chain.
 
-Bubble and Glass:
+Bubble and Glass first:
 
 - These two are why we migrate, so they prove the Effect API.
 - Write the WGSL by hand, built from template strings per mode and backdrop kind, as the GLSL is today.
@@ -134,15 +134,15 @@ To measure with them:
   The current GLSL is tuned by hand to compile fast, and naga's output may lose that.
 - Image and frame time of the generated GLSL.
 
-### PR 4: Port the other effects and presets
+Then the rest:
 
-- Shader presets and the other effects. Split into more pull requests if it gets large.
+- Shader presets and the other effects.
 - Effects that call `ctx.gl` directly need a rewrite: particle, swirl-particle, jpeg-glitch, `_scene3d`, `_holo`.
 - Move simulations to compute shaders.
   Each compute effect needs a WebGL2 answer: keep the old code, do nothing, or throw.
 - Transitions and capture on WebGPU.
 
-### PR 5: Switch the default
+### PR 4: Switch the default
 
 - `@vfx-js/core` picks WebGPU when it is there, else WebGL2.
 - Add the `/webgl` and `/webgpu` subpaths.
