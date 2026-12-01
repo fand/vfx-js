@@ -950,12 +950,6 @@ export type EffectClearOpts = {
     depth?: boolean;
 };
 
-/** Options for {@link EffectContext.readPixels}. */
-export type EffectReadPixelsOpts = {
-    /** Return rows top-down (canvas / `ImageData` order) instead of bottom-up. Default: `false`. */
-    flipY?: boolean;
-};
-
 export type EffectDrawOpts = {
     frag: string;
     vert?: string;
@@ -1056,10 +1050,14 @@ export type EffectContext = {
     /** Canvas resolution, physical px. */
     readonly resolution: readonly [number, number];
 
-    /** Mouse position on the element (element-local, bottom-left origin). */
+    /**
+     * Mouse position on the element, element-local physical px, top-left
+     * origin (y down). GLSL's `uv` runs bottom-up: pass
+     * `elementPixel[1] - mouse[1]` to a shader that wants GL space.
+     */
     readonly mouse: readonly [number, number];
 
-    /** Mouse position on the canvas (canvas-local, bottom-left origin). */
+    /** Mouse position in the viewport, physical px, top-left origin (y down). */
     readonly mouseViewport: readonly [number, number];
 
     readonly intersection: number;
@@ -1185,7 +1183,7 @@ export type EffectContext = {
      * - `samples: 4` targets are resolved first.
      * - `persistent: true` targets give the side last written.
      *
-     * Rows are bottom-up (GL order) unless `opts.flipY` is set.
+     * Rows are top-down, like `ImageData`.
      * The promise rejects when the effect is disposed or the WebGL context is
      * lost before it resolves.
      *
@@ -1198,7 +1196,7 @@ export type EffectContext = {
      *     ctx.blit(ctx.src, this.small);
      *     if (this.wantPixels) {
      *         this.wantPixels = false;
-     *         ctx.readPixels(this.small, { flipY: true }).then(
+     *         ctx.readPixels(this.small).then(
      *             (px) => this.analyze(px),
      *             () => {}, // disposed or context lost
      *         );
@@ -1207,10 +1205,7 @@ export type EffectContext = {
      * }
      * ```
      */
-    readPixels(
-        target: EffectRenderTarget,
-        opts?: EffectReadPixelsOpts,
-    ): Promise<Uint8Array | Float32Array>;
+    readPixels(target: EffectRenderTarget): Promise<Uint8Array | Float32Array>;
 
     /**
      * Raw WebGL2 context, for low-level operations
@@ -1384,7 +1379,8 @@ export interface Effect {
      * The rect this stage draws into, as `[x, y, w, h]`.
      *
      * Coordinates are in physical pixels, relative to the element, with
-     * the origin at the bottom-left.
+     * the origin at the top-left (y down), like `dims.srcRect` and
+     * `dims.canvasRect`.
      *
      * Omit this method (or return `undefined`) when the effect does not
      * change the size of the content, such as a grayscale or invert

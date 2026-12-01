@@ -3,6 +3,7 @@ import type {
     Backend,
     BackendRenderTarget,
     BackendTexture,
+    GlFlip,
     ShaderLanguage,
     TargetFormat,
     TextureSource,
@@ -10,6 +11,11 @@ import type {
     Uniform,
     Uniforms,
 } from "./backend.js";
+import {
+    type CanvasRect,
+    getCanvasRect,
+    rectToCanvasRect,
+} from "./canvas-rect.js";
 import { type CaptureEntry, createCapture } from "./capture.js";
 import { shaders } from "./constants.js";
 import { CopyPass } from "./copy-pass.js";
@@ -22,7 +28,6 @@ import {
 } from "./effect-host.js";
 import { FreezeTracker } from "./freeze.js";
 import GIFData from "./gif.js";
-import { type GLRect, getGLRect, rectToGLRect } from "./gl-rect.js";
 import { isHicCanvas } from "./hic-canvas.js";
 import { getImageSourceUrl, loadImage } from "./image-source.js";
 import {
@@ -194,8 +199,16 @@ export class VFXPlayer {
     #paddingX = 0;
     #paddingY = 0;
 
+    /** Pointer in viewport CSS px, top-left origin. */
     #mouseX = 0;
-    #mouseY = 0;
+    #mouseY = typeof window !== "undefined" ? window.innerHeight : 0;
+
+    /**
+     * `innerHeight` at the last pointer move. GLSL's bottom-left mouse was
+     * always measured from it, so the GL flip keeps it.
+     */
+    #mouseViewportHeight =
+        typeof window !== "undefined" ? window.innerHeight : 0;
 
     #isRenderingToCanvas = new WeakMap<HTMLElement, boolean>();
 
@@ -441,7 +454,8 @@ export class VFXPlayer {
     #pointermove = (e: PointerEvent): void => {
         if (typeof window !== "undefined") {
             this.#mouseX = e.clientX;
-            this.#mouseY = window.innerHeight - e.clientY;
+            this.#mouseY = e.clientY;
+            this.#mouseViewportHeight = window.innerHeight;
         }
     };
 
@@ -1396,7 +1410,10 @@ export class VFXPlayer {
 
         const canvasW = this.#canvasRect.right - this.#canvasRect.left;
         const canvasH = this.#canvasRect.bottom - this.#canvasRect.top;
-        const viewportGlRect = getGLRect(0, 0, canvasW, canvasH);
+        const viewportRect = getCanvasRect(0, 0, canvasW, canvasH);
+        const pr = this.#pixelRatio;
+        // Canvas-space mouse, and the height GLSL's bottom-left value used.
+        const mouseGl = { height: (canvasH + this.#mouseExtraHeight()) * pr };
 
         // Setup post effect render target if needed. Chain-based
         // post-effect is only enabled once its async `init` resolves;
@@ -1454,12 +1471,12 @@ export class VFXPlayer {
                 (rect.right - rect.left) * this.#pixelRatio,
                 (rect.bottom - rect.top) * this.#pixelRatio,
             );
-            // #mouseX/Y are in viewport-Y-up coords, but gl_FragCoord in
-            // the canvas is in canvas-Y-up coords (canvas extends paddingX/Y
-            // outside the viewport). Add padding to convert.
-            (u["mouse"].value as Vec2).set(
-                (this.#mouseX + this.#paddingX) * this.#pixelRatio,
-                (this.#mouseY + this.#paddingY) * this.#pixelRatio,
+            // The canvas extends padding past the viewport.
+            setTopLeft(
+                u["mouse"],
+                (this.#mouseX + this.#paddingX) * pr,
+                (this.#mouseY + this.#paddingY) * pr,
+                mouseGl,
             );
 
             // Update uniform generators
@@ -1477,15 +1494,13 @@ export class VFXPlayer {
                 (u["src"].value as BackendTexture).needsUpdate = true;
             }
 
-            const glRect = rectToGLRect(
+            const glRect = rectToCanvasRect(
                 rect,
-                canvasH,
                 this.#paddingX,
                 this.#paddingY,
             );
-            const glRectWithOverflow = rectToGLRect(
+            const glRectWithOverflow = rectToCanvasRect(
                 hit.rectWithOverflow,
-                canvasH,
                 this.#paddingX,
                 this.#paddingY,
             );
@@ -1498,7 +1513,7 @@ export class VFXPlayer {
             // Resize buffer targets if needed (skip passes with custom size)
             {
                 const targetRect = e.isFullScreen
-                    ? viewportGlRect
+                    ? viewportRect
                     : glRectWithOverflow;
                 const tw = Math.max(1, targetRect.w * this.#pixelRatio);
                 const th = Math.max(1, targetRect.h * this.#pixelRatio);
@@ -1538,7 +1553,7 @@ export class VFXPlayer {
             for (let i = 0; i < e.passes.length - 1; i++) {
                 const pass = e.passes[i];
                 const defaultRect = e.isFullScreen
-                    ? viewportGlRect
+                    ? viewportRect
                     : glRectWithOverflow;
 
                 // Set src from chain (not shared uniform mutation)
@@ -1563,8 +1578,8 @@ export class VFXPlayer {
                 // Element-space uniforms, like the final pass.
                 // offset and mouse are relative to this pass's buffer.
                 const bufferRect = pass.size
-                    ? getGLRect(0, 0, pass.size[0], pass.size[1])
-                    : getGLRect(0, 0, defaultRect.w, defaultRect.h);
+                    ? getCanvasRect(0, 0, pass.size[0], pass.size[1])
+                    : getCanvasRect(0, 0, defaultRect.w, defaultRect.h);
                 const passUniforms = getIntermediatePassUniforms(
                     domRect,
                     glRect,
@@ -1573,15 +1588,20 @@ export class VFXPlayer {
                     [this.#mouseX, this.#mouseY],
                     [this.#paddingX, this.#paddingY],
                     this.#pixelRatio,
+                    this.#mouseExtraHeight(),
                 );
                 (pass.uniforms["resolution"].value as Vec2).set(
                     ...passUniforms.resolution,
                 );
-                (pass.uniforms["offset"].value as Vec2).set(
+                setTopLeft(
+                    pass.uniforms["offset"],
                     ...passUniforms.offset,
+                    passUniforms.offsetGl,
                 );
-                (pass.uniforms["mouse"].value as Vec2).set(
+                setTopLeft(
+                    pass.uniforms["mouse"],
                     ...passUniforms.mouse,
+                    passUniforms.mouseGl,
                 );
 
                 if (pass.backbuffer) {
@@ -1623,13 +1643,12 @@ export class VFXPlayer {
                 domRect.width * this.#pixelRatio,
                 domRect.height * this.#pixelRatio,
             );
-            (finalPass.uniforms["offset"].value as Vec2).set(
-                glRect.x * this.#pixelRatio,
-                glRect.y * this.#pixelRatio,
-            );
-            (finalPass.uniforms["mouse"].value as Vec2).set(
-                (this.#mouseX + this.#paddingX) * this.#pixelRatio,
-                (this.#mouseY + this.#paddingY) * this.#pixelRatio,
+            this.#setOffset(e, glRect.x, glRect.y, canvasH, glRect.h);
+            setTopLeft(
+                finalPass.uniforms["mouse"],
+                (this.#mouseX + this.#paddingX) * pr,
+                (this.#mouseY + this.#paddingY) * pr,
+                mouseGl,
             );
 
             // Update resolved buffer uniforms for final pass
@@ -1654,11 +1673,11 @@ export class VFXPlayer {
                 if (e.isFullScreen) {
                     e.backbuffer.resize(canvasW, canvasH);
 
-                    this.#setOffset(e, glRect.x, glRect.y);
+                    this.#setOffset(e, glRect.x, glRect.y, canvasH, glRect.h);
                     this.#render(
                         finalPass.pass,
                         e.backbuffer.target,
-                        viewportGlRect,
+                        viewportRect,
                         finalPass.uniforms,
                         true,
                     );
@@ -1667,14 +1686,15 @@ export class VFXPlayer {
                     this.#copyPass.setUniforms(
                         e.backbuffer.texture,
                         this.#pixelRatio,
-                        viewportGlRect,
+                        viewportRect,
+                        canvasH,
                     );
                     this.#render(
                         this.#copyPass.pass,
                         shouldUsePostEffect
                             ? this.#postEffectTarget || null
                             : null,
-                        viewportGlRect,
+                        viewportRect,
                         this.#copyPass.uniforms,
                         false,
                     );
@@ -1684,7 +1704,13 @@ export class VFXPlayer {
                         glRectWithOverflow.h,
                     );
 
-                    this.#setOffset(e, e.overflow.left, e.overflow.bottom);
+                    this.#setOffset(
+                        e,
+                        e.overflow.left,
+                        e.overflow.top,
+                        glRectWithOverflow.h,
+                        glRect.h,
+                    );
                     this.#render(
                         finalPass.pass,
                         e.backbuffer.target,
@@ -1698,6 +1724,7 @@ export class VFXPlayer {
                         e.backbuffer.texture,
                         this.#pixelRatio,
                         glRectWithOverflow,
+                        canvasH,
                     );
                     this.#render(
                         this.#copyPass.pass,
@@ -1710,11 +1737,11 @@ export class VFXPlayer {
                     );
                 }
             } else {
-                this.#setOffset(e, glRect.x, glRect.y);
+                this.#setOffset(e, glRect.x, glRect.y, canvasH, glRect.h);
                 this.#render(
                     finalPass.pass,
                     shouldUsePostEffect ? this.#postEffectTarget || null : null,
-                    e.isFullScreen ? viewportGlRect : glRectWithOverflow,
+                    e.isFullScreen ? viewportRect : glRectWithOverflow,
                     finalPass.uniforms,
                     false,
                 );
@@ -1724,9 +1751,9 @@ export class VFXPlayer {
         // Apply post effects
         if (shouldUsePostEffect && this.#postEffectTarget) {
             if (this.#postEffectChain && this.#postEffectChainReady) {
-                this.#runPostEffectChain(viewportGlRect, now);
+                this.#runPostEffectChain(viewportRect, now);
             } else {
-                this.#renderPostEffects(viewportGlRect, now);
+                this.#renderPostEffects(viewportRect, now);
             }
         }
         this.#backend.endFrame();
@@ -1784,13 +1811,8 @@ export class VFXPlayer {
         const canvasW = this.#canvasRect.right - this.#canvasRect.left;
         const canvasH = this.#canvasRect.bottom - this.#canvasRect.top;
 
-        const glRect = rectToGLRect(
-            rect,
-            canvasH,
-            this.#paddingX,
-            this.#paddingY,
-        );
-        // Mouse coordinates (bottom-left origin, physical px).
+        const glRect = rectToCanvasRect(rect, this.#paddingX, this.#paddingY);
+        // Mouse coordinates (top-left origin, physical px).
         //   mouse: element-local
         //   mouseViewport: viewport-local
         // `#mouseX/Y` are viewport-local logical px; adding padding maps
@@ -1954,7 +1976,7 @@ export class VFXPlayer {
     #render(
         pass: Pass,
         target: BackendRenderTarget | null,
-        rect: GLRect,
+        rect: CanvasRect,
         uniforms: Uniforms,
         clearTarget: boolean,
     ) {
@@ -1968,19 +1990,21 @@ export class VFXPlayer {
             this.#backend.clear({ target, color: true, depth: false });
         }
 
+        const pr = this.#pixelRatio;
+
         // Viewport uniform uses un-clipped rect for shader uv calculation.
         const vp = uniforms["viewport"];
         if (vp && vp.value instanceof Vec4) {
-            vp.value.set(
-                rect.x * this.#pixelRatio,
-                rect.y * this.#pixelRatio,
-                rect.w * this.#pixelRatio,
-                rect.h * this.#pixelRatio,
-            );
+            vp.value.set(rect.x * pr, rect.y * pr, rect.w * pr, rect.h * pr);
+            // Other targets are drawn whole, from y = 0.
+            const space =
+                target === null || target === this.#postEffectTarget
+                    ? this.#canvasSize[1]
+                    : rect.h;
+            vp.glFlip = { height: space * pr };
         }
 
         // Clip the draw to the target.
-        const pr = this.#pixelRatio;
         const targetCssW = target ? target.width / pr : this.#canvasSize[0];
         const targetCssH = target ? target.height / pr : this.#canvasSize[1];
         const cx1 = Math.max(0, rect.x);
@@ -1992,6 +2016,12 @@ export class VFXPlayer {
         if (cw <= 0 || ch <= 0) {
             return;
         }
+        // Round from the bottom edge, as WebGL always has, so a WebGL draw
+        // covers the same pixel rows after the backend flips it.
+        const targetPxH = target ? target.height : this.#canvas.height;
+        anchorToTarget(pass.uniforms, targetPxH);
+        const h = Math.round(ch * pr);
+        const bottom = Math.round((targetCssH - cy2) * pr);
 
         try {
             this.#backend.draw({
@@ -2000,9 +2030,9 @@ export class VFXPlayer {
                 target,
                 viewport: {
                     x: Math.round(cx1 * pr),
-                    y: Math.round(cy1 * pr),
+                    y: targetPxH - bottom - h,
                     w: Math.round(cw * pr),
-                    h: Math.round(ch * pr),
+                    h,
                 },
                 blend: pass.blend,
             });
@@ -2012,13 +2042,31 @@ export class VFXPlayer {
     }
 
     /**
-     * Set uniforms["offset"] of the given element.
-     * XY must be the values from the bottom-left of the render target.
+     * Set uniforms["offset"] of the given element: the top-left corner of
+     * its `size`-tall rect, in CSS px from the top-left of a target
+     * `height` tall.
      */
-    #setOffset(e: VFXElement, x: number, y: number) {
-        const offset = e.passes[0].uniforms["offset"].value as Vec2;
-        offset.x = x * this.#pixelRatio;
-        offset.y = y * this.#pixelRatio;
+    #setOffset(
+        e: VFXElement,
+        x: number,
+        y: number,
+        height: number,
+        size: number,
+    ) {
+        const pr = this.#pixelRatio;
+        setTopLeft(e.passes[0].uniforms["offset"], x * pr, y * pr, {
+            height: height * pr,
+            size: size * pr,
+        });
+    }
+
+    /**
+     * How much taller GLSL's mouse space was than the canvas: GLSL's
+     * bottom-left mouse came from `innerHeight`, the canvas from
+     * `clientHeight`. They differ by a horizontal scrollbar.
+     */
+    #mouseExtraHeight(): number {
+        return this.#mouseViewportHeight - this.#viewport.bottom;
     }
 
     #initPostEffects(postEffects: (VFXPostEffect | VFXPass)[]) {
@@ -2220,7 +2268,7 @@ export class VFXPlayer {
             });
     }
 
-    #runPostEffectChain(viewportGlRect: GLRect, now: number): void {
+    #runPostEffectChain(viewportRect: CanvasRect, now: number): void {
         const chain = this.#postEffectChain;
         if (!chain) {
             return;
@@ -2247,10 +2295,10 @@ export class VFXPlayer {
         const canvasBufferSize: [number, number] = [canvasW * pr, canvasH * pr];
 
         const canvasOnCanvas = {
-            x: viewportGlRect.x * pr,
-            y: viewportGlRect.y * pr,
-            w: viewportGlRect.w * pr,
-            h: viewportGlRect.h * pr,
+            x: viewportRect.x * pr,
+            y: viewportRect.y * pr,
+            w: viewportRect.w * pr,
+            h: viewportRect.h * pr,
         };
 
         chain.run({
@@ -2274,7 +2322,7 @@ export class VFXPlayer {
         });
     }
 
-    #renderPostEffects(viewportGlRect: GLRect, now: number) {
+    #renderPostEffects(viewportRect: CanvasRect, now: number) {
         if (!this.#postEffectTarget) {
             return;
         }
@@ -2301,26 +2349,34 @@ export class VFXPlayer {
 
             const mouseX = this.#mouseX + this.#paddingX;
             const mouseY = this.#mouseY + this.#paddingY;
+            // The height GLSL's bottom-left mouse is measured from.
+            const mouseSpace = viewportRect.h + this.#mouseExtraHeight();
 
             const targetDims = pass.size;
             if (targetDims) {
                 const [tw, th] = targetDims;
                 pass.uniforms.src.value = inputTexture;
                 (pass.uniforms.resolution.value as Vec2).set(tw, th);
-                (pass.uniforms.offset.value as Vec2).set(0, 0);
+                setTopLeft(pass.uniforms.offset, 0, 0, {
+                    height: th,
+                    size: th,
+                });
                 pass.uniforms.time.value = now;
-                (pass.uniforms.mouse.value as Vec2).set(
-                    (mouseX / viewportGlRect.w) * tw,
-                    (mouseY / viewportGlRect.h) * th,
+                setTopLeft(
+                    pass.uniforms.mouse,
+                    (mouseX / viewportRect.w) * tw,
+                    (mouseY / viewportRect.h) * th,
+                    { height: (mouseSpace / viewportRect.h) * th },
                 );
             } else {
                 pass.setUniforms(
                     inputTexture,
                     this.#pixelRatio,
-                    viewportGlRect,
+                    viewportRect,
                     now,
                     mouseX,
                     mouseY,
+                    mouseSpace,
                 );
             }
             pass.uniforms.passIndex.value = i;
@@ -2344,7 +2400,7 @@ export class VFXPlayer {
                     this.#render(
                         pass.pass,
                         pass.backbuffer.target,
-                        viewportGlRect,
+                        viewportRect,
                         pass.uniforms,
                         true,
                     );
@@ -2353,12 +2409,13 @@ export class VFXPlayer {
                     this.#copyPass.setUniforms(
                         pass.backbuffer.texture,
                         this.#pixelRatio,
-                        viewportGlRect,
+                        viewportRect,
+                        viewportRect.h,
                     );
                     this.#render(
                         this.#copyPass.pass,
                         null,
-                        viewportGlRect,
+                        viewportRect,
                         this.#copyPass.uniforms,
                         false,
                     );
@@ -2366,7 +2423,7 @@ export class VFXPlayer {
                     this.#render(
                         pass.pass,
                         null,
-                        viewportGlRect,
+                        viewportRect,
                         pass.uniforms,
                         false,
                     );
@@ -2377,13 +2434,13 @@ export class VFXPlayer {
                 }
 
                 const bbRect = targetDims
-                    ? getGLRect(
+                    ? getCanvasRect(
                           0,
                           0,
                           targetDims[0] / this.#pixelRatio,
                           targetDims[1] / this.#pixelRatio,
                       )
-                    : viewportGlRect;
+                    : viewportRect;
 
                 this.#render(
                     pass.pass,
@@ -2405,10 +2462,10 @@ export class VFXPlayer {
 
                 const rtW = targetDims
                     ? targetDims[0]
-                    : viewportGlRect.w * this.#pixelRatio;
+                    : viewportRect.w * this.#pixelRatio;
                 const rtH = targetDims
                     ? targetDims[1]
-                    : viewportGlRect.h * this.#pixelRatio;
+                    : viewportRect.h * this.#pixelRatio;
 
                 if (!rt || rt.width !== rtW || rt.height !== rtH) {
                     rt?.dispose();
@@ -2419,13 +2476,13 @@ export class VFXPlayer {
                 }
 
                 const renderRect = targetDims
-                    ? getGLRect(
+                    ? getCanvasRect(
                           0,
                           0,
                           targetDims[0] / this.#pixelRatio,
                           targetDims[1] / this.#pixelRatio,
                       )
-                    : viewportGlRect;
+                    : viewportRect;
 
                 this.#render(pass.pass, rt, renderRect, pass.uniforms, true);
 
@@ -2504,29 +2561,35 @@ export function parseOverflowOpts(
  */
 export function getIntermediatePassUniforms(
     elementSize: { width: number; height: number },
-    glRect: GLRect,
-    bufferGlRect: GLRect,
+    rect: CanvasRect,
+    bufferRect: CanvasRect,
     passSize: readonly [number, number] | undefined,
     mouse: readonly [number, number],
     padding: readonly [number, number],
     pixelRatio: number,
+    mouseExtraHeight = 0,
 ): {
     resolution: [number, number];
     offset: [number, number];
     mouse: [number, number];
+    offsetGl: GlFlip;
+    mouseGl: GlFlip;
 } {
     // Mouse in canvas coords, relative to the buffer origin
-    const mouseX = mouse[0] + padding[0] - bufferGlRect.x;
-    const mouseY = mouse[1] + padding[1] - bufferGlRect.y;
+    const mouseX = mouse[0] + padding[0] - bufferRect.x;
+    const mouseY = mouse[1] + padding[1] - bufferRect.y;
+    const mouseSpace = bufferRect.h + mouseExtraHeight;
 
     if (passSize) {
         return {
             resolution: [passSize[0], passSize[1]],
             offset: [0, 0],
             mouse: [
-                (mouseX / bufferGlRect.w) * passSize[0],
-                (mouseY / bufferGlRect.h) * passSize[1],
+                (mouseX / bufferRect.w) * passSize[0],
+                (mouseY / bufferRect.h) * passSize[1],
             ],
+            offsetGl: { height: passSize[1], size: passSize[1] },
+            mouseGl: { height: (mouseSpace / bufferRect.h) * passSize[1] },
         };
     }
 
@@ -2536,11 +2599,46 @@ export function getIntermediatePassUniforms(
             elementSize.height * pixelRatio,
         ],
         offset: [
-            (glRect.x - bufferGlRect.x) * pixelRatio,
-            (glRect.y - bufferGlRect.y) * pixelRatio,
+            (rect.x - bufferRect.x) * pixelRatio,
+            (rect.y - bufferRect.y) * pixelRatio,
         ],
         mouse: [mouseX * pixelRatio, mouseY * pixelRatio],
+        offsetGl: {
+            height: bufferRect.h * pixelRatio,
+            size: rect.h * pixelRatio,
+        },
+        mouseGl: { height: mouseSpace * pixelRatio },
     };
+}
+
+/**
+ * Measure top-left uniforms from the target's top pixel row.
+ * Values are set in layout px (CSS x pixelRatio), but a target's pixel
+ * height is floored, and GL anchors the layout at the bottom row. The
+ * shift keeps GLSL's bottom-left value and gives WGSL its mirror image.
+ */
+function anchorToTarget(uniforms: Uniforms, targetHeight: number): void {
+    for (const u of Object.values(uniforms)) {
+        const flip = u.glFlip;
+        if (!flip || flip.height === targetHeight) {
+            continue;
+        }
+        const shift = targetHeight - flip.height;
+        if (u.value instanceof Vec2) {
+            u.value.y += shift;
+        } else if (u.value instanceof Vec4) {
+            u.value.y += shift;
+        } else {
+            continue;
+        }
+        u.glFlip = { ...flip, height: targetHeight };
+    }
+}
+
+/** Set a top-left Vec2 uniform, and how GLSL gets it bottom-left. */
+function setTopLeft(u: Uniform, x: number, y: number, gl: GlFlip): void {
+    (u.value as Vec2).set(x, y);
+    u.glFlip = gl;
 }
 
 /**

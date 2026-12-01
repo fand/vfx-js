@@ -196,7 +196,7 @@ Always declare `#version 300 es` in `ctx.draw` shaders.
 | --- | --- |
 | `time`, `deltaTime` | Seconds since start / since last frame. |
 | `resolution` | Canvas size, physical px. |
-| `mouse`, `mouseViewport` | Element-local / canvas-local px, bottom-left origin. |
+| `mouse`, `mouseViewport` | Element-local / viewport px, top-left origin (y down). For a GLSL uniform in uv space use `1 - mouse[1] / dims.elementPixel[1]`. |
 | `intersection` | 0..1 viewport overlap. |
 | `enterProgress`, `leaveProgress` | 0..1 enter / leave transition. Timing comes from the `intersection` option ([shader.md](shader.md#built-in-uniforms)). |
 | `src`, `target` | Input texture / output for this stage. `target: null` is the canvas. Both are premultiplied alpha. |
@@ -207,7 +207,7 @@ Always declare `#version 300 es` in `ctx.draw` shaders.
 | `draw(opts)` | `{ frag, vert?, geometry?, uniforms?, target?, blend?, swap?, depthTest?, depthFunc?, depthWrite?, cull? }`. `target` can be an array to write several targets in one draw. |
 | `blit(source, target?)` | Copy a texture into a target. |
 | `clear(target?, opts?)` | Clear a render target. `opts: EffectClearOpts` is `{ color?, depth? }`, both default `true`. |
-| `readPixels(target, opts?)` | Read a render target back to the CPU, async (no GPU stall). Resolves with a `Uint8Array` (8-bit) or `Float32Array` (float formats), RGBA (also for R/RG formats), premultiplied, rows bottom-up. `opts: EffectReadPixelsOpts` is `{ flipY? }`. Resolves MSAA targets and reads the side last written of a `persistent` one. |
+| `readPixels(target)` | Read a render target back to the CPU, async (no GPU stall). Resolves with a `Uint8Array` (8-bit) or `Float32Array` (float formats), RGBA (also for R/RG formats), premultiplied, rows top-down (like `ImageData`). Resolves MSAA targets and reads the side last written of a `persistent` one. |
 | `gl` | Raw `WebGL2RenderingContext`. |
 | `resetState()` | Restore the GL state VFX-JS assumes after raw `ctx.gl` calls. Write-only, no queries. |
 
@@ -326,6 +326,7 @@ outputRect(dims: EffectDims) {
 ```
 
 Return `dims.canvasRect` to cover the whole canvas.
+Rects and `ctx.mouse` are top-left origin (y down). GLSL still sees GL conventions (`gl_FragCoord`, `uv`, `uvContent`, `uvSrc` are bottom-up), so flip y next to the uniform when you pass a JS value to a shader.
 
 ### Sharing a texture between elements
 

@@ -1,6 +1,6 @@
 import { Backbuffer } from "./backbuffer.js";
 import type { Backend, BackendTexture, Uniforms } from "./backend.js";
-import type { GLRect } from "./gl-rect.js";
+import type { CanvasRect } from "./canvas-rect.js";
 import type { GlslVersion } from "./glsl-version.js";
 import {
     createPassMaterial,
@@ -75,25 +75,33 @@ export class PostEffectPass {
     setUniforms(
         tex: BackendTexture,
         pixelRatio: number,
-        xywh: GLRect,
+        xywh: CanvasRect,
         time: number,
         mouseX: number,
         mouseY: number,
+        mouseSpace: number,
     ): void {
         this.#uniforms.src.value = tex;
         (this.#uniforms.resolution.value as Vec2).set(
             xywh.w * pixelRatio,
             xywh.h * pixelRatio,
         );
+        // `xywh` covers the whole canvas.
         (this.#uniforms.offset.value as Vec2).set(
             xywh.x * pixelRatio,
             xywh.y * pixelRatio,
         );
+        this.#uniforms.offset.glFlip = {
+            height: (xywh.y + xywh.h) * pixelRatio,
+            size: xywh.h * pixelRatio,
+        };
         this.#uniforms.time.value = time;
+        // Top-left; `mouseSpace` is the height GLSL's value is measured from.
         (this.#uniforms.mouse.value as Vec2).set(
             mouseX * pixelRatio,
             mouseY * pixelRatio,
         );
+        this.#uniforms.mouse.glFlip = { height: mouseSpace * pixelRatio };
     }
 
     updateCustomUniforms(uniformGenerators?: {

@@ -1,11 +1,11 @@
 import { describe, expect, test } from "vitest";
-import { buildShape } from "./_silhouette.js";
+import { buildShape, buildShapeJob, type ShapeData } from "./_silhouette.js";
 
 const W = 32;
 const H = 16;
 
 /**
- * Premultiplied RGBA, bottom-up: the left half opaque and dark, the right
+ * Premultiplied RGBA, top-down: the left half opaque and dark, the right
  * half transparent, and a bright square inside the left half.
  */
 function image(): Uint8Array {
@@ -102,5 +102,87 @@ describe("buildShape channels", () => {
             "luma" as unknown as Parameters<typeof buildShape>[3],
         );
         expect(insideCount(shape)).toBe((W / 2) * H);
+    });
+});
+
+// A 40 x 30 mask, top-down rows: one white block in the top-left,
+// touching the top edge. In world units (long side 2, y up) it spans
+// x -0.8..-0.2 and y 0.25..0.75.
+const MW = 40;
+const MH = 30;
+function topLeftBlock(): Uint8Array {
+    const px = new Uint8Array(MW * MH * 4);
+    for (let y = 0; y < 10; y++) {
+        for (let x = 4; x < 16; x++) {
+            px.set([255, 255, 255, 255], (y * MW + x) * 4);
+        }
+    }
+    return px;
+}
+
+/** Channel `c` of an RGBA grid on the SDF's grid, at world point (wx, wy). */
+function at(
+    grid: Float32Array,
+    shape: Pick<ShapeData, "sdfRect" | "sdfW" | "sdfH">,
+    wx: number,
+    wy: number,
+    c = 0,
+    stride = 4,
+): number {
+    const [minX, minY, sizeX, sizeY] = shape.sdfRect;
+    const i = Math.floor(((wx - minX) / sizeX) * shape.sdfW);
+    const j = Math.floor(((wy - minY) / sizeY) * shape.sdfH);
+    return grid[(j * shape.sdfW + i) * stride + c];
+}
+
+describe("orientation: top-down pixels in, y-up world out", () => {
+    const shape = buildShapeJob({
+        pixels: topLeftBlock(),
+        mw: MW,
+        mh: MH,
+        channel: "alpha",
+        aspect: MW / MH,
+        smoothRadius: 0,
+        smoothPasses: 0,
+        spawn: true,
+        relief: { blur: 0, passes: 0, maxRadius: 0 },
+    });
+    if (!shape?.relief) {
+        throw new Error("no shape");
+    }
+    const relief = shape.relief;
+
+    test("the SDF is inside at the top-left only (world y up, rows bottom-up)", () => {
+        expect(at(shape.sdf, shape, -0.5, 0.5)).toBeLessThan(0);
+        expect(at(shape.sdf, shape, -0.5, -0.5)).toBeGreaterThan(0);
+        expect(at(shape.sdf, shape, 0.5, 0.5)).toBeGreaterThan(0);
+        // Row 0 of the grid is the bottom: the block's top row is near the last rows.
+        const pad = (shape.sdfW - MW) / 2;
+        const topRow = shape.sdfH - 1 - pad;
+        expect(shape.sdf[(topRow * shape.sdfW + pad + 10) * 4]).toBeLessThan(0);
+        expect(shape.sdf[(pad * shape.sdfW + pad + 10) * 4]).toBeGreaterThan(0);
+    });
+
+    test("the gradient points away from the block (down below it, world y up)", () => {
+        expect(at(shape.sdf, shape, -0.5, 0.1, 2)).toBeLessThan(-0.9);
+        expect(at(shape.sdf, shape, -0.5, 0.74, 2)).toBeGreaterThan(0.9);
+    });
+
+    test("spawn points lie on the block, in world units (y up)", () => {
+        let minY = Number.POSITIVE_INFINITY;
+        let maxX = Number.NEGATIVE_INFINITY;
+        for (let k = 0; k < shape.spawn.length; k += 4) {
+            maxX = Math.max(maxX, shape.spawn[k]);
+            minY = Math.min(minY, shape.spawn[k + 1]);
+        }
+        expect(minY).toBeGreaterThan(0.2);
+        expect(maxX).toBeLessThan(-0.15);
+    });
+
+    test("the relief is bright at the block, on the SDF's grid (world y up)", () => {
+        expect(at(relief.lum, shape, -0.5, 0.5, 0, 1)).toBe(1);
+        expect(at(relief.lum, shape, -0.5, -0.5, 0, 1)).toBe(0);
+        expect(at(relief.map, shape, -0.5, 0.5)).toBe(1);
+        expect(at(relief.map, shape, -0.5, -0.5)).toBe(0);
     });
 });

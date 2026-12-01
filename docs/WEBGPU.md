@@ -86,7 +86,7 @@ How user WGSL gets its inputs:
   - `@builtin(position)` and the library varyings `uv`, `uvContent`, `uvSrc` have y = 0 at the top.
   - Textures are uploaded without a flip, and render targets store the top row first.
   - Draws go straight to the canvas texture, in the preferred canvas format. There is no copy.
-  - The player still works in bottom-left origin. The WebGPU backend converts in one place (`webgpu/top-left.ts`): viewports, and the `offset`, `mouse` and `viewport` uniforms, against the height of the target being drawn.
+  - The renderer works in top-left origin (PR 2), so WGSL gets its rects and uniforms as they are.
   - `resolution`, `time` and the other built-ins have no y and pass as they are.
 - Targets that stand in for the canvas (the post-effect target and the backbuffers copied to the canvas) use the canvas format, so one pipeline draws to both.
   Post effects can't change after `new VFX()`, so no pipeline needs a rebuild when they turn on.
@@ -95,12 +95,16 @@ How user WGSL gets its inputs:
 
 ### PR 2: Top-left origin on the JS side
 
+Done:
+
 - `outputRect()`, the `dims` rects, `ctx.mouse` and `ctx.mouseViewport` use top-left origin.
-- `ctx.readPixels()` returns rows top-down. Remove `flipY`.
+- `ctx.readPixels()` returns rows top-down. `flipY` and `EffectReadPixelsOpts` are gone.
 - The player and the effect chain keep rects in top-left origin inside too, so DOM rects pass through without a flip.
-- The WebGL backend flips at its edge: viewports, and the values GLSL shaders read.
-- Update every built-in effect's JS to the new origin. The GLSL stays as it is.
-- No image may change. The visual regression tests are the check.
+- The `Backend` interface takes top-left viewports and scissors and reads rows top-down.
+- The WebGL backend flips at its edge, in one place (`gl/flip.ts`): viewports, scissors, readback rows, and the uniforms GLSL reads with a y in them (`offset`, `mouse`, `viewport`, `contentRectUv`, `srcRectUv`). GLSL gets the same values as before, so a `shader:` written in GLSL needs no change.
+- Top-left uniforms are measured from the target's top pixel row. A target's pixel height is floored, so this is what makes WGSL the exact mirror of GL's picture.
+- Every built-in effect's JS uses the new origin. The GLSL stays as it is; where a shader needs a GL-space value, the effect flips y next to the uniform.
+- No image changed: every Storybook story was compared with the commit before, by screenshot, with the pointer off-centre and after a drag.
 
 ### PR 3: Effect API on WebGPU, port of all effects and presets
 

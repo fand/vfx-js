@@ -46,7 +46,7 @@ export type ChainFrameInput = {
     elementBufferSize: readonly [number, number];
 
     /**
-     * Element's content rect on canvas, bottom-left origin, device px.
+     * Element's content rect on canvas, top-left origin, device px.
      * Used to position the final-stage draw viewport (canvas-space) and
      * to derive `dims.canvasRect` in element-local coords (the canvas
      * itself is `(0, 0, canvasBufferSize)` in canvas coords).
@@ -65,7 +65,7 @@ export type ChainFrameInput = {
 
 /** @internal */
 type StageLayout = {
-    /** Stage's rect in element-local device px (bottom-left). */
+    /** Stage's rect in element-local device px (top-left). */
     dstRect: ElementRect;
 
     /** Dst buffer size (device px): cached for FBO sizing. */
@@ -99,14 +99,14 @@ type IntermediateEntry = {
  *
  * Rect model:
  * - Each rendering stage declares its own `dstRect` in element-local
- *   device px (bottom-left). Stage 0's `srcRect` is `contentRect`
+ *   device px (top-left). Stage 0's `srcRect` is `contentRect`
  *   (= `[0, 0, elementBufferSize[0], elementBufferSize[1]]`); stage k's `srcRect`
  *   = stage k-1's `dstRect`.
  * - Each effect's `outputRect(dims)` returns the dst rect, or `undefined`
  *   to inherit `srcRect` (no growth). Stages are independent — no
  *   accumulation, no monotonic clamp.
  * - `dims.canvasRect` is the canvas rect in element-local px (= viewport
- *   + scrollPadding from element bottom-left). Use it directly for
+ *   + scrollPadding from element top-left). Use it directly for
  *   "reach canvas edges" effects.
  * - The last rendering effect's `outputRect` is honored too, but no
  *   intermediate buffer is allocated — the dst remains the fixed final
@@ -598,9 +598,9 @@ export class EffectChain {
         }
         const [lx, ly, lw, lh] = this.#stages[stageCount - 1].dstRect;
         this.#lastHitTestPad = createMargin({
-            top: Math.max(0, ly + lh - elementPixel[1]),
+            top: Math.max(0, -ly),
             right: Math.max(0, lx + lw - elementPixel[0]),
-            bottom: Math.max(0, -ly),
+            bottom: Math.max(0, ly + lh - elementPixel[1]),
             left: Math.max(0, -lx),
         });
     }
@@ -700,10 +700,10 @@ export class EffectChain {
     }
 
     /**
-     * Canvas rect in element-local device px (bottom-left). Post-effect
+     * Canvas rect in element-local device px (top-left). Post-effect
      * chains: canvas == element, so `[0, 0, canvasBufferSize[0], canvasBufferSize[1]]`.
      * Element chains: shifted by the element's canvas offset so the
-     * element's bottom-left lies at (0, 0).
+     * element's top-left lies at (0, 0).
      */
     #canvasRectInElementLocal(input: ChainFrameInput): ElementRect {
         const [cw, ch] = input.canvasBufferSize;

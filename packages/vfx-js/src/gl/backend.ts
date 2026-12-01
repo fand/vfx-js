@@ -8,7 +8,6 @@ import type {
     ClearCommand,
     DrawCommand,
     PendingRead,
-    PixelReadOpts,
     RenderTargetFormat,
     RenderTargetOpts,
     ShaderSource,
@@ -17,6 +16,7 @@ import type {
 } from "../backend.js";
 import type { EffectGeometry } from "../types.js";
 import { GLContext } from "./context.js";
+import { flipRect, toBottomLeft } from "./flip.js";
 import { Framebuffer, floatFormat } from "./framebuffer.js";
 import { CompiledGeometry } from "./geometry.js";
 import { MultiFramebuffer } from "./multi-framebuffer.js";
@@ -184,14 +184,14 @@ export class WebGLBackend implements Backend {
             const fb = target as Framebuffer | null;
             gl.bindFramebuffer(gl.FRAMEBUFFER, fb ? fb.fbo : null);
         }
-        const vp = command.viewport;
+        const vp = flipRect(command.viewport, this.#targetHeight(target));
         gl.viewport(vp.x, vp.y, vp.w, vp.h);
         gl.disable(gl.SCISSOR_TEST);
         applyBlend(gl, command.blend);
 
         const program = command.program as Program;
         program.use();
-        program.uploadUniforms(command.uniforms);
+        program.uploadUniforms(toBottomLeft(command.uniforms));
 
         const drawState = command.drawState;
         if (drawState) {
@@ -230,7 +230,9 @@ export class WebGLBackend implements Backend {
         }
         const fb = command.target as Framebuffer | null;
         gl.bindFramebuffer(gl.FRAMEBUFFER, fb ? fb.fbo : null);
-        const scissor = command.scissor;
+        const scissor =
+            command.scissor &&
+            flipRect(command.scissor, this.#targetHeight(fb));
         if (scissor) {
             gl.enable(gl.SCISSOR_TEST);
             gl.scissor(scissor.x, scissor.y, scissor.w, scissor.h);
@@ -247,10 +249,22 @@ export class WebGLBackend implements Backend {
 
     readPixels(
         target: BackendRenderTarget,
-        opts: PixelReadOpts | undefined,
         onSettle: (read: PendingRead) => void,
     ): PendingRead {
-        return new PixelRead(this.#gl, target as Framebuffer, opts, onSettle);
+        // GL reads rows bottom-up.
+        return new PixelRead(
+            this.#gl,
+            target as Framebuffer,
+            { flipY: true },
+            onSettle,
+        );
+    }
+
+    /** Height in px of a draw target; null is the canvas. */
+    #targetHeight(
+        target: BackendRenderTarget | BackendTargetGroup | null,
+    ): number {
+        return target ? target.height : this.#gl.drawingBufferHeight;
     }
 
     dispose(): void {

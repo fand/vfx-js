@@ -1,5 +1,6 @@
 import type { EffectContext } from "@vfx-js/core";
 import { describe, expect, test, vi } from "vitest";
+import { buildShapeJob } from "./_silhouette.js";
 import {
     ASPECT_TOLERANCE,
     CAPTURE_DELAY,
@@ -20,7 +21,6 @@ function makeCtx(w = 200, h = 100) {
     const targets: Target[] = [];
     const reads: {
         target: Target;
-        opts: unknown;
         resolve: (px: Uint8Array) => void;
         reject: (e: Error) => void;
     }[] = [];
@@ -41,9 +41,9 @@ function makeCtx(w = 200, h = 100) {
             targets.push(t);
             return t;
         },
-        readPixels: vi.fn((target: Target, opts?: unknown) => {
+        readPixels: vi.fn((target: Target) => {
             return new Promise<Uint8Array>((resolve, reject) => {
-                reads.push({ target, opts, resolve, reject });
+                reads.push({ target, resolve, reject });
             });
         }),
     };
@@ -104,7 +104,6 @@ describe("SourceCapture", () => {
         expect(targets[0]).toMatchObject({ width: 64, height: 32 });
         // The read copies the pixels when called, so the mask goes at once.
         expect(targets[0].disposed).toBe(true);
-        expect(reads[0].opts).toBeUndefined();
 
         const px = pixels(64, 32);
         reads[0].resolve(px);
@@ -115,16 +114,12 @@ describe("SourceCapture", () => {
         expect(framesToRead(cap, ctx, reads, 50)).toBe(-1);
     });
 
-    test("portrait elements get the long side as height; read options are passed", () => {
+    test("portrait elements get the long side as height", () => {
         const { ctx, reads, targets } = makeCtx(50, 200);
-        const cap = new SourceCapture({
-            longSide: 100,
-            read: { flipY: true },
-            onRead: () => true,
-        });
+        const cap = new SourceCapture({ longSide: 100, onRead: () => true });
         framesToRead(cap, ctx, reads);
         expect(targets[0]).toMatchObject({ width: 25, height: 100 });
-        expect(reads[0].opts).toEqual({ flipY: true });
+        expect(reads[0].target).toBe(targets[0]);
     });
 
     test("does not count frames while the source or the element is empty", () => {
@@ -354,5 +349,52 @@ describe("sourceChannelOf", () => {
         expect(sourceChannelOf("none")).toBe("none");
         expect(sourceChannelOf(undefined)).toBe("alpha");
         expect(sourceChannelOf("luma")).toBe("alpha");
+    });
+});
+
+describe("readback orientation", () => {
+    test("onRead gets the rows as read: top-down, and the silhouette puts the top row up", async () => {
+        const { ctx, reads } = makeCtx(40, 20);
+        const got: SourceReadback[] = [];
+        const cap = new SourceCapture({
+            longSide: 40,
+            onRead: (r) => {
+                got.push(r);
+                return true;
+            },
+        });
+        framesToRead(cap, ctx, reads);
+        // Top-down: only the top 5 rows are opaque.
+        const px = pixels(40, 20);
+        for (let i = 0; i < 40 * 5; i++) {
+            px.set([255, 255, 255, 255], i * 4);
+        }
+        reads[0].resolve(px.slice());
+        await tick();
+        expect(got).toHaveLength(1);
+        expect(got[0].pixels).toEqual(px);
+
+        const shape = buildShapeJob({
+            pixels: got[0].pixels,
+            mw: got[0].width,
+            mh: got[0].height,
+            channel: "alpha",
+            aspect: got[0].aspect,
+            smoothRadius: 0,
+            smoothPasses: 0,
+            spawn: false,
+        });
+        if (!shape) {
+            throw new Error("no shape");
+        }
+        // World y runs up: the opaque rows are inside above y = 0 only.
+        const sd = (wy: number) => {
+            const [minX, minY, sizeX, sizeY] = shape.sdfRect;
+            const i = Math.floor(((0 - minX) / sizeX) * shape.sdfW);
+            const j = Math.floor(((wy - minY) / sizeY) * shape.sdfH);
+            return shape.sdf[(j * shape.sdfW + i) * 4];
+        };
+        expect(sd(0.4)).toBeLessThan(0);
+        expect(sd(-0.4)).toBeGreaterThan(0);
     });
 });

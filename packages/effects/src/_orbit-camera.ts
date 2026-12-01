@@ -179,9 +179,9 @@ export type OrbitCameraInput = {
      * `outputRect`). Positions in the returned view are relative to it.
      */
     outputRect: readonly [number, number, number, number];
-    /** `ctx.mouse`: the pointer, element-local px, bottom-left origin. */
+    /** `ctx.mouse`: the pointer, element-local px, top-left origin. */
     mouse: readonly [number, number];
-    /** `ctx.mouseViewport`: the pointer, viewport px, bottom-left origin. */
+    /** `ctx.mouseViewport`: the pointer, viewport px, top-left origin. */
     mouseViewport: readonly [number, number];
     pixelRatio: number;
     /**
@@ -211,13 +211,13 @@ export type OrbitCameraView = {
     unitPx: number;
     /** `camDist * unitPx`: the focal length, output px. */
     focalPx: number;
-    /** Where the shape's centre (the element's centre) is drawn. */
+    /** Where the shape's centre (the element's centre) is drawn, output px from the bottom-left, as GLSL reads it. */
     centerPx: [number, number];
-    /** The eye in view space: x, y (0 with `"element"`) and `camDist`. */
+    /** The eye in view space (y up): x, y (0 with `"element"`) and `camDist`. */
     eye: [number, number, number];
-    /** The vanishing point: where the eye's axis meets the output. */
+    /** The vanishing point: where the eye's axis meets the output, output px from the bottom-left. */
     principalPx: [number, number];
-    /** The output rect's origin, element-local px. */
+    /** The output rect's bottom-left corner, element-local px with y up. */
     origin: [number, number];
 };
 
@@ -242,15 +242,15 @@ export function viewMatrix(yaw: number, pitch: number): number[] {
 }
 
 /**
- * The centre of the viewport, element-local px. The canvas is the
- * viewport plus the same scroll padding on each side, so the canvas's
+ * The centre of the viewport, element-local px with y up. The canvas is
+ * the viewport plus the same scroll padding on each side, so the canvas's
  * centre is the viewport's.
  */
 function viewportCenter(
-    dims: Pick<EffectDims, "canvasRect">,
+    dims: Pick<EffectDims, "canvasRect" | "elementPixel">,
 ): [number, number] {
     const [x, y, w, h] = dims.canvasRect;
-    return [x + w / 2, y + h / 2];
+    return [x + w / 2, dims.elementPixel[1] - (y + h / 2)];
 }
 
 /**
@@ -270,8 +270,7 @@ export class OrbitCamera {
     #lastPointer: [number, number] = [0, 0];
     #unlistenDrag: (() => void) | null = null;
     // As of the last update: the map from viewport to element-local px
-    // (add to (clientX, innerHeight - clientY) × pr), for where drags
-    // start.
+    // (add to (clientX, clientY) × pr), for where drags start.
     #toElement: [number, number] = [0, 0];
     #pixelRatio = 1;
     #elementPx: [number, number] = [0, 0];
@@ -357,10 +356,11 @@ export class OrbitCamera {
             const vw = window.innerWidth * pr || dims.canvasPixel[0];
             const vh = window.innerHeight * pr || dims.canvasPixel[1];
             const nx = clamp((mx - ew / 2) / Math.max(vw / 2, 1), -1, 1);
+            // Down is positive: below the centre pitches down.
             const ny = clamp((my - eh / 2) / Math.max(vh / 2, 1), -1, 1);
             const max = tilt * DEG;
             yawT = max * nx;
-            pitchT = -max * ny;
+            pitchT = max * ny;
         }
         const dt = Number.isFinite(input.dt) ? Math.max(input.dt, 0) : 0;
         const k = 1 - Math.exp(-dt / TILT_TAU);
@@ -396,7 +396,9 @@ export class OrbitCamera {
         // Distance so that the long side (2 world units) spans `fov`.
         const camDist = 1 / Math.tan((p.fov * Math.PI) / 360);
         const unitPx = (Math.max(ew, eh) / 2) * p.zoom;
-        const [ox, oy] = input.outputRect;
+        // The shader works with y up, from the output's bottom-left.
+        const [ox, oyTop, , oh] = input.outputRect;
+        const oy = eh - oyTop - oh;
         const cx = ew / 2;
         const cy = eh / 2;
         let ex = 0;
@@ -506,7 +508,7 @@ export class OrbitCamera {
     #onElement(clientX: number, clientY: number): boolean {
         const pr = this.#pixelRatio;
         const x = clientX * pr + this.#toElement[0];
-        const y = (window.innerHeight - clientY) * pr + this.#toElement[1];
+        const y = clientY * pr + this.#toElement[1];
         const [ew, eh] = this.#elementPx;
         return x >= 0 && y >= 0 && x <= ew && y <= eh;
     }

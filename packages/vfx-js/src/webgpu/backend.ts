@@ -18,7 +18,6 @@ import type {
     TextureWrap,
 } from "../backend.js";
 import { WGSL_VERTEX } from "./shaders.js";
-import { flipRect, toTopLeft } from "./top-left.js";
 import {
     packUniforms,
     reflectWgsl,
@@ -297,7 +296,7 @@ export async function createWebGPUBackend(
  *
  * WGSL sees WebGPU's top-left origin: textures store the top row first,
  * and draws go straight to the canvas.
- * The player speaks WebGL's bottom-left origin; `top-left.ts` converts.
+ * The renderer's rects and uniforms are top-left too, so they pass as they are.
  * @internal
  */
 export class WebGPUBackend implements Backend {
@@ -505,7 +504,7 @@ export class WebGPUBackend implements Backend {
         }
 
         // A WebGPU viewport must stay inside the target.
-        const vp = flipRect(command.viewport, attachment.height);
+        const vp = command.viewport;
         const x0 = Math.max(0, vp.x);
         const y0 = Math.max(0, vp.y);
         const x1 = Math.min(attachment.width, vp.x + vp.w);
@@ -514,7 +513,7 @@ export class WebGPUBackend implements Backend {
             return;
         }
 
-        const bindGroup = this.#bindGroup(entry, command, target, attachment);
+        const bindGroup = this.#bindGroup(entry, command, target);
         const pass = this.#getEncoder().beginRenderPass({
             colorAttachments: [
                 { view: attachment.view, loadOp: "load", storeOp: "store" },
@@ -794,7 +793,6 @@ export class WebGPUBackend implements Backend {
         entry: ShaderEntry,
         command: DrawCommand,
         target: GPURenderTargetHandle | null,
-        attachment: Attachment,
     ): GPUBindGroup {
         const { device } = this.#gpu;
         const { bindings } = entry;
@@ -806,10 +804,7 @@ export class WebGPUBackend implements Backend {
             for (const [name, u] of Object.entries(uniforms)) {
                 values[name] = u.value;
             }
-            const data = packUniforms(
-                bindings.uniform.layout,
-                toTopLeft(values, attachment.height),
-            );
+            const data = packUniforms(bindings.uniform.layout, values);
             const buffer = this.#uniformBuffer(data.byteLength);
             device.queue.writeBuffer(buffer, 0, data);
             entries.push({

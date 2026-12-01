@@ -2229,7 +2229,9 @@ export class SwirlParticleEffect implements Effect {
         const repel =
             !this.#still && r.pointer === "repel" && this.#camera.pointerIn;
         if (repel) {
-            const [mx, my] = ctx.mouse;
+            // y up, like the camera's origin and the sim.
+            const mx = ctx.mouse[0];
+            const my = ctx.dims.elementPixel[1] - ctx.mouse[1];
             if (this.#repelAmount <= 0) {
                 // Appear under the pointer, not sweep in from where it left.
                 this.#repelPos = [mx, my];

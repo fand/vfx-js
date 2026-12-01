@@ -157,7 +157,7 @@ struct Uniforms { offset: vec2f, resolution: vec2f, mouse: vec2f };
         return { backend: b, device, encoder, pass, context, writes };
     }
 
-    it("draws straight to the canvas with a top-left viewport and uniforms", async () => {
+    it("draws straight to the canvas, taking top-left rects and uniforms as they are", async () => {
         const { backend, device, encoder, pass, context, writes } =
             makeFrameBackend();
         const program = backend.createProgram({
@@ -198,9 +198,9 @@ struct Uniforms { offset: vec2f, resolution: vec2f, mouse: vec2f };
         // One pass for the clear, one for the draw, and no present pass.
         expect(encoder.beginRenderPass).toHaveBeenCalledTimes(2);
         expect(context.getCurrentTexture).toHaveBeenCalledTimes(1);
-        expect(pass.setViewport).toHaveBeenCalledWith(2, 9, 8, 4, 0, 1);
+        expect(pass.setViewport).toHaveBeenCalledWith(2, 3, 8, 4, 0, 1);
         expect(Array.from(new Float32Array(writes[0]))).toEqual([
-            2, 9, 8, 4, 5, 1, 0, 0,
+            2, 3, 8, 4, 5, 15, 0, 0,
         ]);
         expect(device.queue.copyExternalImageToTexture).toHaveBeenCalledWith(
             { source: expect.anything() },

@@ -1,4 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/html-vite";
+import type { Effect, EffectContext } from "@vfx-js/core";
 
 import Logo from "./assets/logo-640w-20p.svg";
 import { initVFX } from "./utils";
@@ -34,6 +35,18 @@ function addReferenceDot(container: HTMLElement, pos: [number, number]) {
         pointer-events: none;
     `;
     container.appendChild(dot);
+}
+
+function movePointer(pos: [number, number]) {
+    window.dispatchEvent(
+        new PointerEvent("pointermove", {
+            clientX: pos[0],
+            clientY: pos[1],
+            pointerId: 1,
+            pointerType: "mouse",
+            bubbles: true,
+        }),
+    );
 }
 
 const render = (scrollable: boolean, pos: [number, number]): StoryObj => ({
@@ -81,15 +94,7 @@ const render = (scrollable: boolean, pos: [number, number]): StoryObj => ({
                 img.onload = r;
             });
         }
-        window.dispatchEvent(
-            new PointerEvent("pointermove", {
-                clientX: pos[0],
-                clientY: pos[1],
-                pointerId: 1,
-                pointerType: "mouse",
-                bubbles: true,
-            }),
-        );
+        movePointer(pos);
         // The shader has no `time` uniform, so once the auto-render picks
         // up the new `mouse` uniform the output is stable. Two rAFs is
         // enough for the uniform update to land on the canvas before
@@ -107,3 +112,86 @@ const render = (scrollable: boolean, pos: [number, number]): StoryObj => ({
 
 export const MousePosition = render(false, [200, 250]);
 export const MousePositionInScrollablePage = render(true, [200, 250]);
+
+const CROSS_FRAG = `#version 300 es
+precision highp float;
+in vec2 uv;
+in vec2 uvSrc;
+out vec4 outColor;
+uniform sampler2D src;
+uniform vec2 size;
+uniform vec2 mouse;
+void main() {
+    vec2 dm = uv * size - mouse;
+    float cross = max(step(abs(dm.x), 1.), step(abs(dm.y), 1.));
+    outColor = mix(texture(src, uvSrc), vec4(0, 1, 0, 1), cross);
+}
+`;
+
+// Green cross at `ctx.mouse`.
+class CrossEffect implements Effect {
+    render(ctx: EffectContext) {
+        const [w, h] = ctx.dims.elementPixel;
+        ctx.draw({
+            frag: CROSS_FRAG,
+            uniforms: {
+                src: ctx.src,
+                size: [w, h],
+                // GLSL uv runs bottom-up; ctx.mouse is top-left.
+                mouse: [ctx.mouse[0], h - ctx.mouse[1]],
+            },
+        });
+    }
+}
+
+// A classic horizontal scrollbar makes `innerHeight` taller than the canvas.
+// The cross must stay on the red dot.
+export const EffectMouseWithScrollbar: StoryObj = {
+    render: () => {
+        const root = document.getElementById("storybook-root") as HTMLElement;
+        root.style.height = "auto";
+        root.style.display = "block";
+
+        const container = document.createElement("div");
+        const style = document.createElement("style");
+        style.textContent = `
+            html::-webkit-scrollbar { width: 24px; height: 24px; background: #444; }
+            html::-webkit-scrollbar-thumb { background: #888; }
+        `;
+        container.appendChild(style);
+
+        const wide = document.createElement("div");
+        wide.style.cssText = "width: 2000px; height: 10px;";
+        container.appendChild(wide);
+
+        const img = document.createElement("img");
+        img.src = Logo;
+        img.style.cssText =
+            "position: absolute; left: 100px; top: 100px; width: 300px; height: 300px;";
+        container.appendChild(img);
+
+        addReferenceDot(container, [250, 320]);
+
+        const vfx = initVFX({ pixelRatio: 1 });
+        vfx.add(img, { effect: new CrossEffect() });
+
+        return container;
+    },
+    play: async ({ canvasElement }) => {
+        const img = canvasElement.querySelector("img") as HTMLImageElement;
+        if (img && !img.complete) {
+            await new Promise((r) => {
+                img.onload = r;
+            });
+        }
+        movePointer([250, 320]);
+        await new Promise((r) => requestAnimationFrame(r));
+        await new Promise((r) => requestAnimationFrame(r));
+    },
+    parameters: {
+        layout: "fullscreen",
+        viewport: {
+            defaultViewport: "small",
+        },
+    },
+};

@@ -212,7 +212,8 @@ export class VoronoiEffect implements Effect {
             frag: FRAG_VORONOI,
             uniforms: {
                 src: ctx.src,
-                mouseUv: [ctx.mouse[0] / ew, ctx.mouse[1] / eh],
+                // GLSL uv runs bottom-up; ctx.mouse is top-left.
+                mouseUv: [ctx.mouse[0] / ew, 1 - ctx.mouse[1] / eh],
                 elementPx: [ew, eh],
                 cellSize: p.cellSize,
                 pressRadius: p.pressRadius,

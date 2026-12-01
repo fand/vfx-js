@@ -6,6 +6,7 @@ import {
     buildRelief,
     buildShapeJob,
     type ShapeJob,
+    type ShapeJobResult,
     shapeKernel,
 } from "./_silhouette.js";
 
@@ -89,4 +90,62 @@ test("buildReliefAsync rebuilds the relief as buildRelief does", async () => {
     expect(got.map).toEqual(buildRelief(lum, shape, 3, 2).map);
     // The luminance is kept for later rebuilds.
     expect(lum.length).toBe(shape.sdfW * shape.sdfH);
+});
+
+// Top-down rows: a block in the top-left, touching the top edge.
+function topLeftBlockJob(): ShapeJob {
+    const W = 40;
+    const H = 30;
+    const pixels = new Uint8Array(W * H * 4);
+    for (let y = 0; y < 10; y++) {
+        for (let x = 4; x < 16; x++) {
+            pixels.set([255, 255, 255, 255], (y * W + x) * 4);
+        }
+    }
+    return {
+        pixels,
+        mw: W,
+        mh: H,
+        channel: "alpha",
+        aspect: W / H,
+        smoothRadius: 0,
+        smoothPasses: 0,
+        spawn: true,
+        relief: { blur: 0, passes: 0, maxRadius: 0 },
+    };
+}
+
+/** Whether the SDF is inside at world point (wx, wy); world y runs up. */
+function insideAt(s: NonNullable<ShapeJobResult>, wx: number, wy: number) {
+    const [minX, minY, sizeX, sizeY] = s.sdfRect;
+    const i = Math.floor(((wx - minX) / sizeX) * s.sdfW);
+    const j = Math.floor(((wy - minY) / sizeY) * s.sdfH);
+    return s.sdf[(j * s.sdfW + i) * 4] < 0;
+}
+
+function expectTopLeft(s: ShapeJobResult) {
+    if (!s?.relief) {
+        throw new Error("no shape");
+    }
+    expect(insideAt(s, -0.5, 0.5)).toBe(true);
+    expect(insideAt(s, -0.5, -0.5)).toBe(false);
+    expect(insideAt(s, 0.5, 0.5)).toBe(false);
+    for (let k = 0; k < s.spawn.length; k += 4) {
+        expect(s.spawn[k + 1]).toBeGreaterThan(0.2);
+    }
+    // The relief's row 0 is the bottom too.
+    const pad = (s.sdfW - 40) / 2;
+    expect(s.relief.lum[(s.sdfH - 1 - pad) * s.sdfW + pad + 10]).toBe(1);
+    expect(s.relief.lum[pad * s.sdfW + pad + 10]).toBe(0);
+}
+
+test("the worker's kernel reads top-down rows into a y-up world", () => {
+    const k = new Function(
+        `"use strict"; return (${SHAPE_KERNEL_SOURCE})();`,
+    )();
+    expectTopLeft(k.buildShapeJob(topLeftBlockJob()));
+});
+
+test("buildShapeAsync reads top-down rows into a y-up world", async () => {
+    expectTopLeft(await buildShapeAsync(topLeftBlockJob()));
 });

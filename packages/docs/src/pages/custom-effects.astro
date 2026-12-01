@@ -60,7 +60,7 @@ const contextFields = [
     { name: "src", text: "The input texture: the element, or the effect before." },
     { name: "target", text: "This effect's output. null means the canvas." },
     { name: "dims", text: "Sizes in px. See below." },
-    { name: "mouse, mouseViewport", text: "Mouse in element px and canvas px, bottom-left origin." },
+    { name: "mouse, mouseViewport", text: "Mouse in element px and viewport px, top-left origin (y down)." },
     { name: "intersection, enterProgress, leaveProgress, enterTime, leaveTime", text: "Scroll position and timing, like in shaders." },
     { name: "uniforms", text: "The uniforms option of vfx.add, evaluated every frame." },
     { name: "resolution, pixelRatio", text: "Canvas size in physical px, and the pixel ratio." },
@@ -434,8 +434,10 @@ for (const img of document.querySelectorAll("img")) {
             The <code>overflow</code> option does not apply to effects. Return a
             bigger rect from <code>outputRect</code> instead. It is
             <code>[x, y, w, h]</code> in physical px, relative to the element's
-            bottom-left corner. Return <code>dims.canvasRect</code> to cover the
-            whole canvas.
+            top-left corner (y down). Return <code>dims.canvasRect</code> to
+            cover the whole canvas. GLSL keeps GL conventions:
+            <code>gl_FragCoord</code> and the <code>uv</code> varyings run
+            bottom-up, so flip y when you pass a JS value to a shader.
         </p>
         <div class="TableScroll">
             <table class="DocTable">

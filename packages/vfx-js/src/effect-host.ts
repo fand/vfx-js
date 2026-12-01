@@ -30,7 +30,6 @@ import type {
     EffectDims,
     EffectDrawOpts,
     EffectGeometry,
-    EffectReadPixelsOpts,
     EffectRenderTarget,
     EffectRenderTargetOpts,
     EffectTexture,
@@ -114,6 +113,8 @@ function isTargetList(
 ): target is readonly EffectRenderTarget[] {
     return Array.isArray(target);
 }
+
+const UV_FLIP = { height: 1 };
 
 const framebufferIds = new WeakMap<BackendRenderTarget, number>();
 let nextFramebufferId = 0;
@@ -238,7 +239,7 @@ export type HostFrameDims = {
      * Device-px viewport used when the draw's target is the stage's
      * assigned `ctx.target` (or `null` / omitted). For intermediate
      * stages this is `(0, 0, bufferW, bufferH)`; for the last stage it
-     * is the canvas-space element rect (bottom-left origin). User-
+     * is the canvas-space element rect (top-left origin). User-
      * allocated RTs keep their full-dim viewport regardless.
      */
     outputViewport: { x: number; y: number; w: number; h: number };
@@ -377,7 +378,7 @@ export class EffectHost {
             draw: (opts) => this.#draw(opts),
             blit: (source, target, opts) => this.#blit(source, target, opts),
             clear: (target, opts) => this.#clear(target, opts),
-            readPixels: (target, opts) => this.#readPixels(target, opts),
+            readPixels: (target) => this.#readPixels(target),
             resetState: () => this.#resetState(),
             onContextRestored: (cb) => {
                 const unsub = this.#backend.onRestored(cb);
@@ -648,7 +649,6 @@ export class EffectHost {
 
     #readPixels(
         target: EffectRenderTarget,
-        opts: EffectReadPixelsOpts | undefined,
     ): Promise<Uint8Array | Float32Array> {
         if (this.#phase === "disposed") {
             return Promise.reject(
@@ -671,7 +671,7 @@ export class EffectHost {
             ),
         );
         const fb = resolveRt(target).getReadFbo();
-        const read = this.#backend.readPixels(fb, opts, (r) =>
+        const read = this.#backend.readPixels(fb, (r) =>
             this.#pendingReads.delete(r),
         );
         if (!read.settled) {
@@ -1242,8 +1242,12 @@ export class EffectHost {
     #buildUniforms(userUniforms: EffectUniforms | undefined): Uniforms {
         const out: Uniforms = {};
         // Auto uniforms: contentRectUv (dst) + srcRectUv (src).
-        out["contentRectUv"] = { value: this.#dims.contentRectUv };
-        out["srcRectUv"] = { value: this.#dims.srcRectUv };
+        // Top-left UV rects; GLSL reads them bottom-left.
+        out["contentRectUv"] = {
+            value: this.#dims.contentRectUv,
+            glFlip: UV_FLIP,
+        };
+        out["srcRectUv"] = { value: this.#dims.srcRectUv, glFlip: UV_FLIP };
         if (!userUniforms) {
             return out;
         }
