@@ -1,5 +1,6 @@
 import type { EffectContext } from "@vfx-js/core";
 import { describe, expect, test, vi } from "vitest";
+import { buildShapeJob } from "./_silhouette.js";
 import {
     ASPECT_TOLERANCE,
     CAPTURE_DELAY,
@@ -348,5 +349,52 @@ describe("sourceChannelOf", () => {
         expect(sourceChannelOf("none")).toBe("none");
         expect(sourceChannelOf(undefined)).toBe("alpha");
         expect(sourceChannelOf("luma")).toBe("alpha");
+    });
+});
+
+describe("readback orientation", () => {
+    test("onRead gets the rows as read: top-down, and the silhouette puts the top row up", async () => {
+        const { ctx, reads } = makeCtx(40, 20);
+        const got: SourceReadback[] = [];
+        const cap = new SourceCapture({
+            longSide: 40,
+            onRead: (r) => {
+                got.push(r);
+                return true;
+            },
+        });
+        framesToRead(cap, ctx, reads);
+        // Top-down: only the top 5 rows are opaque.
+        const px = pixels(40, 20);
+        for (let i = 0; i < 40 * 5; i++) {
+            px.set([255, 255, 255, 255], i * 4);
+        }
+        reads[0].resolve(px.slice());
+        await tick();
+        expect(got).toHaveLength(1);
+        expect(got[0].pixels).toEqual(px);
+
+        const shape = buildShapeJob({
+            pixels: got[0].pixels,
+            mw: got[0].width,
+            mh: got[0].height,
+            channel: "alpha",
+            aspect: got[0].aspect,
+            smoothRadius: 0,
+            smoothPasses: 0,
+            spawn: false,
+        });
+        if (!shape) {
+            throw new Error("no shape");
+        }
+        // World y runs up: the opaque rows are inside above y = 0 only.
+        const sd = (wy: number) => {
+            const [minX, minY, sizeX, sizeY] = shape.sdfRect;
+            const i = Math.floor(((0 - minX) / sizeX) * shape.sdfW);
+            const j = Math.floor(((wy - minY) / sizeY) * shape.sdfH);
+            return shape.sdf[(j * shape.sdfW + i) * 4];
+        };
+        expect(sd(0.4)).toBeLessThan(0);
+        expect(sd(-0.4)).toBeGreaterThan(0);
     });
 });
