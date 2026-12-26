@@ -1701,6 +1701,14 @@ export class VFXPlayer {
                         glRectWithOverflow.h,
                         glRect.h,
                     );
+                    // Mouse in buffer space, like offset.
+                    const bufferRect = glRectWithOverflow;
+                    setTopLeft(
+                        finalPass.uniforms["mouse"],
+                        (this.#mouseX + this.#paddingX - bufferRect.x) * pr,
+                        (this.#mouseY + this.#paddingY - bufferRect.y) * pr,
+                        { height: bufferRect.h * pr },
+                    );
                     this.#render(
                         finalPass.pass,
                         e.backbuffer.target,

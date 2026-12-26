@@ -7,7 +7,8 @@ import { Vec2, Vec4 } from "./vec";
 // Guard: GLSL on the shader path reads the same uniform values and draws
 // into the same GL viewport as before the renderer went top-left.
 // The expected numbers are the old bottom-left formulas, worked by hand.
-// One exception: the old mouse was off by a horizontal scrollbar's height.
+// Exceptions: the old mouse was off by a horizontal scrollbar's height,
+// and was in canvas space in the backbuffer pass.
 
 type Draw = {
     target: "canvas" | number;
@@ -220,14 +221,34 @@ describe.each([
                 overflow: [10, 20, 30, 40],
             });
             // Into the backbuffer: element + overflow, offset by overflow.bottom.
+            // The buffer's top-left is at (60, 140) CSS px.
             expect(pass.target).toBe((100 + 10 + 30) * PR);
             expect(pass.viewport).toEqual({ x: 0, y: 0, w: 520, h: 280 });
             expect(pass.uniforms).toEqual({
                 resolution: [400, 200],
                 offset: [40 * PR, 30 * PR],
-                mouse: [POINTER[0] * PR, MOUSE_Y],
+                mouse: [
+                    (POINTER[0] - 60) * PR,
+                    (140 - (POINTER[1] - 140)) * PR,
+                ],
                 viewport: [0, 0, 520, 280],
             });
+            // Mouse and offset share the buffer space: mouse - offset is the
+            // pointer inside the element, y up for GLSL and down for WGSL.
+            const sub = (a: number[], b: number[]) => [
+                a[0] - b[0],
+                a[1] - b[1],
+            ];
+            const local = [POINTER[0] - 100, POINTER[1] - 150];
+            expect(
+                sub(
+                    pass.uniforms.mouse as number[],
+                    pass.uniforms.offset as number[],
+                ),
+            ).toEqual([local[0] * PR, (100 - local[1]) * PR]);
+            expect(
+                sub(pass.raw.mouse as number[], pass.raw.offset as number[]),
+            ).toEqual([local[0] * PR, local[1] * PR]);
             // The copy to the canvas: the overflow rect, bottom at 250 + 30.
             const bottom = (VIEW_H - 280) * PR;
             expect(copy.target).toBe("canvas");
