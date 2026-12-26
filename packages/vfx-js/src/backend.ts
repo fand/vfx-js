@@ -73,12 +73,33 @@ export type UniformValue =
     | EffectTexture;
 
 /** @internal */
-export type Uniform = { value: UniformValue | null };
+export type Uniform = {
+    value: UniformValue | null;
+
+    /**
+     * Set when `value` holds a y in top-left origin.
+     * The WebGL backend uses it to give GLSL the bottom-left value.
+     */
+    glFlip?: GlFlip;
+};
+
+/**
+ * How a top-left y becomes GL's bottom-left: `y' = height - y - size`.
+ * A point has `size` 0. A `[x, y, w, h]` value uses its own `h`.
+ * @internal
+ */
+export type GlFlip = {
+    /** Height of the space the y is measured in. */
+    height: number;
+
+    /** Height of the rect whose top edge the y is. Default 0. */
+    size?: number;
+};
 
 /** @internal */
 export type Uniforms = { [name: string]: Uniform };
 
-/** Device-px rect, bottom-left origin. @internal */
+/** Device-px rect, top-left origin. @internal */
 export type PixelRect = { x: number; y: number; w: number; h: number };
 
 /** @internal */
@@ -230,11 +251,6 @@ export type ClearCommand = {
     scissor?: PixelRect;
 };
 
-/** @internal */
-export type PixelReadOpts = {
-    flipY?: boolean;
-};
-
 /** An async readback in flight. @internal */
 export interface PendingRead {
     readonly promise: Promise<Uint8Array | Float32Array>;
@@ -343,10 +359,12 @@ export interface Backend {
     draw(command: DrawCommand): void;
     clear(command: ClearCommand): void;
 
-    /** Read a target's color. `onSettle` runs when the read settles. */
+    /**
+     * Read a target's color, rows top-down.
+     * `onSettle` runs when the read settles.
+     */
     readPixels(
         target: BackendRenderTarget,
-        opts: PixelReadOpts | undefined,
         onSettle: (read: PendingRead) => void,
     ): PendingRead;
     dispose(): void;

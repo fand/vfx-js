@@ -375,7 +375,7 @@ type MockPixelRead = {
     opts: unknown;
     settled: boolean;
     promise: Promise<Uint8Array | Float32Array>;
-    resolve: () => void;
+    resolve: (px?: Uint8Array) => void;
     cancel: (err: Error) => void;
 };
 const pixelReads: MockPixelRead[] = [];
@@ -404,10 +404,10 @@ vi.mock("./gl/read-pixels.js", () => {
             });
             pixelReads.push(this as unknown as MockPixelRead);
         }
-        resolve() {
+        resolve(px = new Uint8Array(4)) {
             this.settled = true;
             this.#onSettle(this);
-            this.#resolve(new Uint8Array(4));
+            this.#resolve(px);
         }
         cancel(err: Error) {
             this.settled = true;
@@ -477,6 +477,7 @@ function makeGlStub() {
         DEPTH_BUFFER_BIT: 0x100,
         DEPTH_TEST: 0xb71,
         CULL_FACE: 0xb44,
+        drawingBufferHeight: 200,
         FRONT: 0x404,
         BACK: 0x405,
         LESS: 0x201,
@@ -1131,6 +1132,32 @@ describe("EffectHost.draw", () => {
     const FRAG = "void main(){}";
     const FRAG2 = "void main(){/*v2*/}";
 
+    it("flips the top-left stage viewport to GL's bottom-left", () => {
+        const { host, gl } = makeHost();
+        host.setFrameDims({
+            outputBufferW: 30,
+            outputBufferH: 40,
+            canvasBufferSize: [200, 200],
+            outputViewport: { x: 10, y: 20, w: 30, h: 40 },
+            elementBufferW: 30,
+            elementBufferH: 40,
+            contentRectUv: [0, 0, 1, 1],
+            srcRectUv: [0, 0, 1, 1],
+        });
+        host.setPhase("render");
+        host.ctx.draw({ frag: FRAG });
+        // The canvas is 200 px tall: 200 - 20 - 40.
+        expect(gl.viewport).toHaveBeenLastCalledWith(10, 140, 30, 40);
+    });
+
+    it("keeps a full-size render target viewport at y = 0", () => {
+        const { host, gl } = makeHost();
+        const rt = host.ctx.createRenderTarget({ size: [64, 32] });
+        host.setPhase("render");
+        host.ctx.draw({ frag: FRAG, target: rt });
+        expect(gl.viewport).toHaveBeenLastCalledWith(0, 0, 64, 32);
+    });
+
     it("collapses two draws with identical (frag, vert) to one Program", () => {
         const { host } = makeHost();
         host.setPhase("render");
@@ -1187,7 +1214,7 @@ describe("EffectHost.draw", () => {
         warn.mockRestore();
     });
 
-    it("auto-uploads contentRectUv and srcRectUv as vec4 uniforms", () => {
+    it("auto-uploads contentRectUv and srcRectUv, bottom-left for GLSL", () => {
         const { host } = makeHost();
         host.setFrameDims({
             outputBufferW: 100,
@@ -1203,8 +1230,15 @@ describe("EffectHost.draw", () => {
         host.ctx.draw({ frag: FRAG });
         expect(programs).toHaveLength(1);
         const uploads = programs[0].uploads[0];
-        expect(uploads["contentRectUv"].value).toEqual([0.1, 0.2, 0.3, 0.4]);
-        expect(uploads["srcRectUv"].value).toEqual([0.5, 0.6, 0.7, 0.8]);
+        // Top-left UV rects, flipped: y' = 1 - y - h.
+        const content = uploads["contentRectUv"].value as number[];
+        const src = uploads["srcRectUv"].value as number[];
+        [0.1, 0.4, 0.3, 0.4].forEach((v, i) => {
+            expect(content[i]).toBeCloseTo(v);
+        });
+        [0.5, -0.4, 0.7, 0.8].forEach((v, i) => {
+            expect(src[i]).toBeCloseTo(v);
+        });
     });
 
     it("default vertex shader emits uv / uvContent / uvSrc varyings", () => {
@@ -1310,7 +1344,8 @@ describe("EffectHost.clear", () => {
         host.setPhase("render");
         host.ctx.clear();
         expect(gl.enable).toHaveBeenCalledWith(gl.SCISSOR_TEST);
-        expect(gl.scissor).toHaveBeenCalledWith(10, 20, 30, 40);
+        // Top-left y 20 in a 200 px canvas is bottom-left y 140.
+        expect(gl.scissor).toHaveBeenCalledWith(10, 140, 30, 40);
         expect(gl.bindFramebuffer).toHaveBeenCalledWith(gl.FRAMEBUFFER, null);
     });
 
@@ -2381,14 +2416,17 @@ describe("EffectHost.draw with several targets", () => {
 });
 
 describe("EffectHost.readPixels", () => {
-    it("reads the framebuffer of a plain render target", () => {
+    it("reads the framebuffer of a plain render target, rows top-down", async () => {
         const { host } = makeHost();
-        const rt = host.ctx.createRenderTarget({ size: [8, 4] });
-        const opts = { flipY: true };
-        void host.ctx.readPixels(rt, opts);
+        const rt = host.ctx.createRenderTarget({ size: [1, 2] });
+        const read = host.ctx.readPixels(rt);
         expect(pixelReads).toHaveLength(1);
         expect(pixelReads[0].fb).toBe(framebuffers[0]);
-        expect(pixelReads[0].opts).toBe(opts);
+        // GL reads bottom-up; the backend asks for the flip.
+        expect(pixelReads[0].opts).toEqual({ flipY: true });
+        const topDown = new Uint8Array([1, 1, 1, 1, 2, 2, 2, 2]);
+        pixelReads[0].resolve(topDown);
+        expect(await read).toBe(topDown);
     });
 
     it("reads the side last written of a persistent target", () => {

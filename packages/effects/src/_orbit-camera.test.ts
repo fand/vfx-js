@@ -52,11 +52,12 @@ function input(
         dims: {
             elementPixel: [400, 200],
             canvasPixel: [1000, 800],
-            canvasRect: [-x, -y, 1000, 800],
+            // Top-left: the element's top is 800 - y - 200 px down.
+            canvasRect: [-x, -(600 - y), 1000, 800],
         },
         outputRect: [-pad, -pad, 400 + 2 * pad, 200 + 2 * pad],
         mouse: [0, 0],
-        mouseViewport: [x, y],
+        mouseViewport: [x, 600 - y],
         pixelRatio: 1,
         live: false,
         tilt: false,
@@ -330,7 +331,8 @@ describe("OrbitCamera, viewport origin", () => {
             dims: {
                 elementPixel: [400, 200],
                 canvasPixel: [1000, 800],
-                canvasRect: [-120, -130, 1000, 800],
+                // The element's top is 800 - 130 - 200 px down.
+                canvasRect: [-120, -470, 1000, 800],
             },
         });
         const cam = new OrbitCamera(PARAMS).update(
@@ -497,27 +499,27 @@ describe("OrbitCamera, pointer", () => {
         expect(c.pointerIn).toBe(false);
         c.update(PARAMS, at(TILT_TAU));
         expect(c.offsets.tiltYaw).toBeCloseTo(20 * DEG * k * (1 - k), 12);
-        // Above the element's centre (y is up): pitch goes negative, which
-        // turns the front cap up, towards the pointer.
+        // Above the element's centre: pitch goes negative, which turns
+        // the front cap up, towards the pointer.
         w.fire("pointermove", { clientX: 10, clientY: 10 });
-        c.update(PARAMS, at(100, { mouse: [200, 100 + 400] }));
+        c.update(PARAMS, at(100, { mouse: [200, 100 - 400] }));
         expect(c.offsets.tiltPitch).toBeCloseTo(-20 * DEG, 12);
         expect(c.offsets.tiltYaw).toBeCloseTo(0, 12);
         // 20° × pointerStrength is the largest angle, capped at 90°.
         expect(TILT_DEG).toBe(20);
         c.update(
             { ...PARAMS, pointerStrength: 0.4 },
-            at(100, { mouse: [200, 100 + 400] }),
+            at(100, { mouse: [200, 100 - 400] }),
         );
         expect(c.offsets.tiltPitch).toBeCloseTo(-8 * DEG, 12);
         c.update(
             { ...PARAMS, pointerStrength: 2 },
-            at(100, { mouse: [200, 100 + 400] }),
+            at(100, { mouse: [200, 100 - 400] }),
         );
         expect(c.offsets.tiltPitch).toBeCloseTo(-40 * DEG, 12);
         c.update(
             { ...PARAMS, pointerStrength: 10 },
-            at(100, { mouse: [200, 100 + 400] }),
+            at(100, { mouse: [200, 100 - 400] }),
         );
         expect(c.offsets.tiltPitch).toBeCloseTo(-TILT_MAX_DEG * DEG, 12);
         // Not live (a still frame): eases to 0.

@@ -553,7 +553,7 @@ export class JPEGGlitchEffect implements Effect {
         // Read the capture back to the CPU without stalling the GPU. Rows
         // come top-down, ready for ImageData.
         const generation = this.#generation;
-        ctx.readPixels(readRT, { flipY: true }).then(
+        ctx.readPixels(readRT).then(
             (raw) => {
                 if (generation === this.#generation) {
                     this.#glitchPixels(raw, variant, generation);

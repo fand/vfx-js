@@ -332,9 +332,10 @@ export class FluidEffect implements Effect {
 
         const [elementW, elementH] = ctx.dims.elementPixel;
         const aspect = elementW / elementH;
+        // GLSL uv runs bottom-up; ctx.mouse is top-left.
         const mouseUv: [number, number] = [
             ctx.mouse[0] / elementW,
-            ctx.mouse[1] / elementH,
+            1 - ctx.mouse[1] / elementH,
         ];
         const mouseDeltaUv: [number, number] = this.#prevMouseValid
             ? [

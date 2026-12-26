@@ -761,9 +761,10 @@ export class ParticleEffect implements Effect {
         dt: number,
         elementPixel: readonly [number, number],
     ): number {
+        // GLSL uv runs bottom-up; ctx.mouse is top-left.
         const mouseUv: [number, number] = [
             ctx.mouse[0] / Math.max(1, elementPixel[0]),
-            ctx.mouse[1] / Math.max(1, elementPixel[1]),
+            1 - ctx.mouse[1] / Math.max(1, elementPixel[1]),
         ];
         const moved =
             !this.#lastMouseUv ||

@@ -80,7 +80,7 @@ export type ShapeData = {
 
 /** A shape to build, for {@link buildShapeJob}. */
 export type ShapeJob = {
-    /** RGBA, premultiplied, bottom-up rows. */
+    /** RGBA, premultiplied, top-down rows. */
     pixels: Uint8Array | Float32Array;
     mw: number;
     mh: number;
@@ -261,7 +261,7 @@ export function shapeKernel() {
 
     /**
      * Build the SDF and spawn points from premultiplied RGBA pixels
-     * (bottom-up rows). `channel` picks what is inside the silhouette (see
+     * (top-down rows). `channel` picks what is inside the silhouette (see
      * {@link SourceChannel}; anything else reads as `"alpha"`).
      * The pixel staircase of the field is softened by `smoothPasses` box
      * blurs of radius `smoothRadius` px: more gives smoother normals and
@@ -287,7 +287,8 @@ export function shapeKernel() {
         let insideCount = 0;
         for (let y = 0; y < mh; y++) {
             for (let x = 0; x < mw; x++) {
-                if (isInside((y * mw + x) * 4)) {
+                // Rows come top-down; the world's y runs up.
+                if (isInside(((mh - 1 - y) * mw + x) * 4)) {
                     inside[(y + pad) * W + x + pad] = 1;
                     insideCount++;
                 }
@@ -444,7 +445,7 @@ export function shapeKernel() {
     }
 
     /**
-     * Luminance of the captured RGBA pixels (bottom-up rows, premultiplied),
+     * Luminance of the captured RGBA pixels (top-down rows, premultiplied),
      * so 0 where alpha is 0, on the grid of `shape`'s SDF.
      */
     function reliefLuminance(
@@ -459,7 +460,7 @@ export function shapeKernel() {
         const h = new Float32Array(W * shape.sdfH);
         for (let y = 0; y < mh; y++) {
             for (let x = 0; x < mw; x++) {
-                const i = (y * mw + x) * 4;
+                const i = ((mh - 1 - y) * mw + x) * 4;
                 const l =
                     0.2126 * pixels[i] +
                     0.7152 * pixels[i + 1] +

@@ -1438,7 +1438,8 @@ export class HoloEffect implements Effect {
             this.#pointerSeen = true;
         }
         const nx = (ctx.mouse[0] / Math.max(pw, 1)) * 2 - 1;
-        const ny = (ctx.mouse[1] / Math.max(ph, 1)) * 2 - 1;
+        // Up is positive; ctx.mouse is top-left.
+        const ny = 1 - (ctx.mouse[1] / Math.max(ph, 1)) * 2;
         const over =
             this.#pointerSeen && Math.abs(nx) <= 1 && Math.abs(ny) <= 1;
 
@@ -1826,7 +1827,7 @@ export class HoloEffect implements Effect {
         // read back without stalling the GPU: 8 bit, premultiplied, rows top-down; it resolves a frame or so later
         this.#capInFlight = true;
         const token = this.#capToken;
-        ctx.readPixels(this.#capRt, { flipY: true }).then(
+        ctx.readPixels(this.#capRt).then(
             (raw) => {
                 if (token === this.#capToken) {
                     this.#capInFlight = false;

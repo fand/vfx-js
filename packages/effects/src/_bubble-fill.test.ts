@@ -16,7 +16,7 @@ import {
 import { buildShape, type ShapeData } from "./_silhouette.js";
 
 // A silhouette like a logo: thick and thin strokes, a ring and a dot,
-// mw x mh px, RGBA bottom-up.
+// mw x mh px, RGBA top-down.
 function mask(mw: number, mh: number): Uint8Array {
     const px = new Uint8Array(mw * mh * 4);
     // Distance from (x, y) to the segment a-b, in px.
@@ -481,6 +481,29 @@ describe("placeBubbles in a part thinner than minSize", () => {
             expect(sphere(logo, i)[3]).toBeGreaterThan(
                 0.5 * 0.5 * OPTS.minSize * OPTS.cellSize,
             );
+        }
+    });
+});
+
+describe("orientation", () => {
+    test("bubbles fill a block in the top-left rows of a top-down mask at world x < 0, y > 0 (y up)", () => {
+        const mw = 64;
+        const mh = 48;
+        const px = new Uint8Array(mw * mh * 4);
+        for (let y = 0; y < 20; y++) {
+            for (let x = 4; x < 28; x++) {
+                px[(y * mw + x) * 4 + 3] = 255;
+            }
+        }
+        const s = buildShape(px, mw, mh, "alpha", mw / mh, 2, 2);
+        if (!s) {
+            throw new Error("empty shape");
+        }
+        const fill = placeBubbles(s, OPTS);
+        expect(fill.count).toBeGreaterThan(0);
+        for (let i = 0; i < fill.count; i++) {
+            expect(fill.spheres[i * 4]).toBeLessThan(0);
+            expect(fill.spheres[i * 4 + 1]).toBeGreaterThan(0);
         }
     });
 });

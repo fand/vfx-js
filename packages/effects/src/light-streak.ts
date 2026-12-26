@@ -347,6 +347,7 @@ export class LightStreakEffect implements Effect {
         const dst = this.outputRect(ctx.dims);
         const src = ctx.dims.srcRect;
         const pr = ctx.dims.pixelRatio;
+        const eh = ctx.dims.elementPixel[1];
 
         // Float accumulation buffer, scaled by `resolution` (streaks
         // accumulate past 1.0, tone-mapped at composite).
@@ -414,8 +415,8 @@ export class LightStreakEffect implements Effect {
                 uniforms: {
                     highlight,
                     dim,
-                    srcRect: [src[0], src[1], src[2], src[3]],
-                    dstRect: [dst[0], dst[1], dst[2], dst[3]],
+                    srcRect: glRect(src, eh),
+                    dstRect: glRect(dst, eh),
                     angle,
                     lengthPx,
                     widthPx,
@@ -481,4 +482,12 @@ function buildGeometry(dim: number): EffectGeometry {
         indices: new Uint16Array([0, 1, 2, 0, 2, 3]),
         instanceCount: dim * dim,
     };
+}
+
+/** An element-local rect with y up, as the GLSL reads it. */
+function glRect(
+    r: readonly [number, number, number, number],
+    elementHeight: number,
+): [number, number, number, number] {
+    return [r[0], elementHeight - r[1] - r[3], r[2], r[3]];
 }

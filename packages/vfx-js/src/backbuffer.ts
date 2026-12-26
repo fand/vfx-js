@@ -6,7 +6,7 @@ import type {
     TextureFilter,
     TextureWrap,
 } from "./backend.js";
-import { type GLRect, getGLRect } from "./gl-rect.js";
+import { type CanvasRect, getCanvasRect } from "./canvas-rect.js";
 
 /**
  * Double-buffered render target. Pass 0 is read, pass 1 is written;
@@ -91,8 +91,8 @@ export class Backbuffer {
         this.#buffers = [this.#buffers[1], this.#buffers[0]];
     }
 
-    getViewport(): GLRect {
-        return getGLRect(0, 0, this.#width, this.#height);
+    getViewport(): CanvasRect {
+        return getCanvasRect(0, 0, this.#width, this.#height);
     }
 
     dispose(): void {
