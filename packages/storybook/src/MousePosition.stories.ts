@@ -146,7 +146,7 @@ class CrossEffect implements Effect {
 
 // A classic horizontal scrollbar makes `innerHeight` taller than the canvas.
 // The cross must stay on the red dot.
-export const EffectMouseWithScrollbar: StoryObj = {
+const withScrollbar = (add: (img: HTMLImageElement) => void): StoryObj => ({
     render: () => {
         const root = document.getElementById("storybook-root") as HTMLElement;
         root.style.height = "auto";
@@ -171,9 +171,7 @@ export const EffectMouseWithScrollbar: StoryObj = {
         container.appendChild(img);
 
         addReferenceDot(container, [250, 320]);
-
-        const vfx = initVFX({ pixelRatio: 1 });
-        vfx.add(img, { effect: new CrossEffect() });
+        add(img);
 
         return container;
     },
@@ -194,4 +192,53 @@ export const EffectMouseWithScrollbar: StoryObj = {
             defaultViewport: "small",
         },
     },
+});
+
+export const EffectMouseWithScrollbar = withScrollbar((img) => {
+    initVFX({ pixelRatio: 1 }).add(img, { effect: new CrossEffect() });
+});
+
+// Green cross at the `mouse` uniform.
+const crossPass = {
+    frag: `
+precision highp float;
+uniform vec2 resolution;
+uniform vec2 offset;
+uniform vec2 mouse;
+uniform sampler2D src;
+out vec4 outColor;
+void main() {
+    vec2 dm = gl_FragCoord.xy - mouse;
+    float cross = max(step(abs(dm.x), 1.), step(abs(dm.y), 1.));
+    vec4 img = texture(src, (gl_FragCoord.xy - offset) / resolution);
+    outColor = mix(img, vec4(0, 1, 0, 1), cross);
+}`,
+    wgsl: `
+struct Uniforms {
+    resolution: vec2f,
+    offset: vec2f,
+    mouse: vec2f,
 };
+@group(0) @binding(0) var<uniform> u: Uniforms;
+@group(0) @binding(1) var src: texture_2d<f32>;
+@group(0) @binding(2) var srcSampler: sampler;
+@fragment
+fn main(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+    let dm = pos.xy - u.mouse;
+    let cross = max(step(abs(dm.x), 1.0), step(abs(dm.y), 1.0));
+    let img = textureSample(src, srcSampler, (pos.xy - u.offset) / u.resolution);
+    return mix(img, vec4f(0.0, 1.0, 0.0, 1.0), cross);
+}`,
+};
+
+export const ShaderMouseWithScrollbar = withScrollbar((img) => {
+    initVFX({ backend: "webgl", pixelRatio: 1 }).add(img, {
+        shader: [crossPass],
+    });
+});
+
+export const ShaderMouseWithScrollbarWebGPU = withScrollbar((img) => {
+    initVFX({ backend: "webgpu", pixelRatio: 1 }).add(img, {
+        shader: [crossPass],
+    });
+});

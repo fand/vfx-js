@@ -13,5 +13,6 @@ For effect authors:
 - GLSL is unchanged: `gl_FragCoord` and the `uv`, `uvContent` and `uvSrc` varyings still run bottom-up. When you pass a JS value to a shader, flip y next to the uniform, e.g. `elementPixel[1] - ctx.mouse[1]`.
 
 Shaders passed as `shader:` in GLSL are unaffected: their `offset`, `mouse` and `viewport` uniforms keep the same values.
+One fix: when a horizontal scrollbar takes space, the `mouse` uniform was off by the scrollbar's height. It now sits on the pointer, in GLSL and WGSL.
 
 The built-in effects in `@vfx-js/effects` are updated and draw the same as before.

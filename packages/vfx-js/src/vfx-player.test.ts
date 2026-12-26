@@ -217,33 +217,23 @@ describe("getIntermediatePassUniforms", () => {
         f.height - v[1] - (f.size ?? 0),
     ];
 
-    // Each case: buffer rect, fixed size, pointer clientY, padding, and how
-    // much taller `innerHeight` is than the viewport (a scrollbar).
+    // Each case: buffer rect and fixed size.
     const cases = [
-        { name: "no overflow", buffer: rect, size: undefined, extra: 0 },
+        { name: "no overflow", buffer: rect, size: undefined },
         {
             name: "overflow",
             buffer: { x: 0, y: 10, w: 120, h: 70 },
             size: undefined,
-            extra: 0,
         },
         {
             name: "fullscreen",
             buffer: { x: 0, y: 0, w: 400, h: canvasH },
             size: undefined,
-            extra: 0,
         },
         {
             name: "fixed size",
             buffer: { x: 0, y: 10, w: 120, h: 70 },
             size: [60, 35] as const,
-            extra: 0,
-        },
-        {
-            name: "horizontal scrollbar",
-            buffer: { x: 0, y: 10, w: 120, h: 70 },
-            size: undefined,
-            extra: 15,
         },
     ];
 
@@ -251,7 +241,7 @@ describe("getIntermediatePassUniforms", () => {
         test(`${c.name}: GLSL gets the same values as before`, () => {
             const padding = [5, 5] as const;
             const clientY = 40;
-            const innerHeight = canvasH - 2 * padding[1] + c.extra;
+            const innerHeight = canvasH - 2 * padding[1];
             const u = getIntermediatePassUniforms(
                 elementSize,
                 rect,
@@ -260,7 +250,6 @@ describe("getIntermediatePassUniforms", () => {
                 [30, clientY],
                 padding,
                 pixelRatio,
-                c.extra,
             );
             const old = bottomLeftReference(
                 flipRect(rect),

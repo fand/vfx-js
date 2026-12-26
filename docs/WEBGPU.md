@@ -101,7 +101,7 @@ Done:
 - `ctx.readPixels()` returns rows top-down. `flipY` and `EffectReadPixelsOpts` are gone.
 - The player and the effect chain keep rects in top-left origin inside too, so DOM rects pass through without a flip.
 - The `Backend` interface takes top-left viewports and scissors and reads rows top-down.
-- The WebGL backend flips at its edge, in one place (`gl/flip.ts`): viewports, scissors, readback rows, and the uniforms GLSL reads with a y in them (`offset`, `mouse`, `viewport`, `contentRectUv`, `srcRectUv`). GLSL gets the same values as before, so a `shader:` written in GLSL needs no change.
+- The WebGL backend flips at its edge, in one place (`gl/flip.ts`): viewports, scissors, readback rows, and the uniforms GLSL reads with a y in them (`offset`, `mouse`, `viewport`, `contentRectUv`, `srcRectUv`). GLSL gets the same values as before, so a `shader:` written in GLSL needs no change. The one change: `mouse` is now measured from the canvas height, not `innerHeight`, so a horizontal scrollbar that takes space no longer moves it off the pointer.
 - Top-left uniforms are measured from the target's top pixel row. A target's pixel height is floored, so this is what makes WGSL the exact mirror of GL's picture.
 - Every built-in effect's JS uses the new origin. The GLSL stays as it is; where a shader needs a GL-space value, the effect flips y next to the uniform.
 - No image changed: every Storybook story was compared with the commit before, by screenshot, with the pointer off-centre and after a drag.

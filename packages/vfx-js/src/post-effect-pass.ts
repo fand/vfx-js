@@ -79,7 +79,6 @@ export class PostEffectPass {
         time: number,
         mouseX: number,
         mouseY: number,
-        mouseSpace: number,
     ): void {
         this.#uniforms.src.value = tex;
         (this.#uniforms.resolution.value as Vec2).set(
@@ -96,12 +95,13 @@ export class PostEffectPass {
             size: xywh.h * pixelRatio,
         };
         this.#uniforms.time.value = time;
-        // Top-left; `mouseSpace` is the height GLSL's value is measured from.
         (this.#uniforms.mouse.value as Vec2).set(
             mouseX * pixelRatio,
             mouseY * pixelRatio,
         );
-        this.#uniforms.mouse.glFlip = { height: mouseSpace * pixelRatio };
+        this.#uniforms.mouse.glFlip = {
+            height: (xywh.y + xywh.h) * pixelRatio,
+        };
     }
 
     updateCustomUniforms(uniformGenerators?: {

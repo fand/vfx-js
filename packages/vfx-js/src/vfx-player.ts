@@ -203,13 +203,6 @@ export class VFXPlayer {
     #mouseX = 0;
     #mouseY = typeof window !== "undefined" ? window.innerHeight : 0;
 
-    /**
-     * `innerHeight` at the last pointer move. GLSL's bottom-left mouse was
-     * always measured from it, so the GL flip keeps it.
-     */
-    #mouseViewportHeight =
-        typeof window !== "undefined" ? window.innerHeight : 0;
-
     #isRenderingToCanvas = new WeakMap<HTMLElement, boolean>();
 
     #captures = new Set<CaptureEntry>();
@@ -455,7 +448,6 @@ export class VFXPlayer {
         if (typeof window !== "undefined") {
             this.#mouseX = e.clientX;
             this.#mouseY = e.clientY;
-            this.#mouseViewportHeight = window.innerHeight;
         }
     };
 
@@ -1412,8 +1404,7 @@ export class VFXPlayer {
         const canvasH = this.#canvasRect.bottom - this.#canvasRect.top;
         const viewportRect = getCanvasRect(0, 0, canvasW, canvasH);
         const pr = this.#pixelRatio;
-        // Canvas-space mouse, and the height GLSL's bottom-left value used.
-        const mouseGl = { height: (canvasH + this.#mouseExtraHeight()) * pr };
+        const mouseGl = { height: canvasH * pr };
 
         // Setup post effect render target if needed. Chain-based
         // post-effect is only enabled once its async `init` resolves;
@@ -1588,7 +1579,6 @@ export class VFXPlayer {
                     [this.#mouseX, this.#mouseY],
                     [this.#paddingX, this.#paddingY],
                     this.#pixelRatio,
-                    this.#mouseExtraHeight(),
                 );
                 (pass.uniforms["resolution"].value as Vec2).set(
                     ...passUniforms.resolution,
@@ -2060,15 +2050,6 @@ export class VFXPlayer {
         });
     }
 
-    /**
-     * How much taller GLSL's mouse space was than the canvas: GLSL's
-     * bottom-left mouse came from `innerHeight`, the canvas from
-     * `clientHeight`. They differ by a horizontal scrollbar.
-     */
-    #mouseExtraHeight(): number {
-        return this.#mouseViewportHeight - this.#viewport.bottom;
-    }
-
     #initPostEffects(postEffects: (VFXPostEffect | VFXPass)[]) {
         // Effect-path post-effect: a single-slot VFXPostEffect whose
         // `effect` field is set. See plan.md task 4-4.
@@ -2349,8 +2330,6 @@ export class VFXPlayer {
 
             const mouseX = this.#mouseX + this.#paddingX;
             const mouseY = this.#mouseY + this.#paddingY;
-            // The height GLSL's bottom-left mouse is measured from.
-            const mouseSpace = viewportRect.h + this.#mouseExtraHeight();
 
             const targetDims = pass.size;
             if (targetDims) {
@@ -2366,7 +2345,7 @@ export class VFXPlayer {
                     pass.uniforms.mouse,
                     (mouseX / viewportRect.w) * tw,
                     (mouseY / viewportRect.h) * th,
-                    { height: (mouseSpace / viewportRect.h) * th },
+                    { height: th },
                 );
             } else {
                 pass.setUniforms(
@@ -2376,7 +2355,6 @@ export class VFXPlayer {
                     now,
                     mouseX,
                     mouseY,
-                    mouseSpace,
                 );
             }
             pass.uniforms.passIndex.value = i;
@@ -2567,7 +2545,6 @@ export function getIntermediatePassUniforms(
     mouse: readonly [number, number],
     padding: readonly [number, number],
     pixelRatio: number,
-    mouseExtraHeight = 0,
 ): {
     resolution: [number, number];
     offset: [number, number];
@@ -2578,7 +2555,6 @@ export function getIntermediatePassUniforms(
     // Mouse in canvas coords, relative to the buffer origin
     const mouseX = mouse[0] + padding[0] - bufferRect.x;
     const mouseY = mouse[1] + padding[1] - bufferRect.y;
-    const mouseSpace = bufferRect.h + mouseExtraHeight;
 
     if (passSize) {
         return {
@@ -2589,7 +2565,7 @@ export function getIntermediatePassUniforms(
                 (mouseY / bufferRect.h) * passSize[1],
             ],
             offsetGl: { height: passSize[1], size: passSize[1] },
-            mouseGl: { height: (mouseSpace / bufferRect.h) * passSize[1] },
+            mouseGl: { height: passSize[1] },
         };
     }
 
@@ -2607,7 +2583,7 @@ export function getIntermediatePassUniforms(
             height: bufferRect.h * pixelRatio,
             size: rect.h * pixelRatio,
         },
-        mouseGl: { height: mouseSpace * pixelRatio },
+        mouseGl: { height: bufferRect.h * pixelRatio },
     };
 }
 
