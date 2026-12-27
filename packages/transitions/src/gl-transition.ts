@@ -33,9 +33,13 @@ const paramName = (name: string) =>
 /** A class made by `createGLTransition`. Its params override the shader's defaults. */
 export type GLTransitionClass = new (
     params?: TransitionUniforms,
-) => ShaderTransition<TransitionUniforms>;
+) => ShaderTransition<TransitionUniforms> & { readonly frag: string };
 
-/** Use a shader from gl-transitions as a transition class. */
+/**
+ * Use a shader from gl-transitions as a transition class.
+ * gl-transitions are GLSL, so the class runs on the WebGL backend only.
+ * On WebGPU the run cuts to the new content and logs an error.
+ */
 export function createGLTransition(def: GLTransitionDef): GLTransitionClass {
     const types = def.paramsTypes ?? {};
     const textures = [

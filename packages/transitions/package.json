@@ -35,6 +35,7 @@
     "lint": "biome check .",
     "format": "biome check --write .",
     "test": "vitest --dir src --run",
+    "gen:glsl": "node ../vfx-js/scripts/gen-glsl.mjs src/shaders",
     "lint-staged": "lint-staged"
   },
   "peerDependencies": {

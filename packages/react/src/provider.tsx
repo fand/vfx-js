@@ -31,6 +31,7 @@ export const VFXProvider: React.FC<VFXProviderProps> = (props) => {
                 postEffect: props.postEffect,
                 wrapper: props.wrapper?.current ?? undefined,
                 autoplay,
+                backend: props.backend,
             });
         } catch {
             // WebGL unavailable — render children without effects
@@ -49,6 +50,7 @@ export const VFXProvider: React.FC<VFXProviderProps> = (props) => {
         props.postEffect,
         props.wrapper,
         autoplay,
+        props.backend,
     ]);
 
     return (

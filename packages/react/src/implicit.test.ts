@@ -163,6 +163,18 @@ describe("implicit instance", () => {
         expect(b.add).toHaveBeenCalledTimes(1);
     });
 
+    it("passes the backend and replaces the instance when it changes", async () => {
+        function App({ backend }: { backend: "webgl" | "webgpu" }) {
+            lib.useVFXConfig({ backend });
+            return h(lib.VFXSpan, { shader: "rgbShift" });
+        }
+        await render(h(App, { backend: "webgl" }));
+        await render(h(App, { backend: "webgpu" }));
+        expect(mock.state.instances).toHaveLength(2);
+        expect(mock.state.instances[0].opts).toEqual({ backend: "webgl" });
+        expect(mock.state.instances[1].opts).toEqual({ backend: "webgpu" });
+    });
+
     it("restores defaults when useVFXConfig unmounts", async () => {
         function Config() {
             lib.useVFXConfig({ pixelRatio: 1 });

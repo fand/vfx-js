@@ -1,4 +1,4 @@
-import type { VFXPass, VFXPostEffect } from "@vfx-js/core";
+import type { VFXOpts, VFXPass, VFXPostEffect } from "@vfx-js/core";
 import { VFX } from "@vfx-js/core";
 
 export type VFXConfig = {
@@ -11,9 +11,17 @@ export type VFXConfig = {
      * exposed through `VFXContext`.
      */
     autoplay?: boolean;
+    /** Renderer, picked once per instance. See `VFXOpts.backend`. */
+    backend?: VFXOpts["backend"];
 };
 
-const CONFIG_KEYS = ["pixelRatio", "zIndex", "postEffect", "autoplay"] as const;
+const CONFIG_KEYS = [
+    "pixelRatio",
+    "zIndex",
+    "postEffect",
+    "autoplay",
+    "backend",
+] as const;
 
 function configEqual(a: VFXConfig, b: VFXConfig): boolean {
     return CONFIG_KEYS.every((k) => a[k] === b[k]);

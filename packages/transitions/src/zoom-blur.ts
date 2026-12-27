@@ -1,29 +1,20 @@
-import { ShaderTransition } from "@vfx-js/core";
-import { IGN, SPLIT_READ } from "./_shared.js";
+import { ShaderTransition, type TransitionEffectContext } from "@vfx-js/core";
+import { targetHeight } from "./_shared.js";
+import { wgslModules } from "./_wgsl-module.js";
+import { wgsl } from "./shaders/zoom-blur.wgsl.js";
+
+const SHADER = wgslModules(
+    wgsl,
+    () => import("./shaders/zoom-blur.glsl.js"),
+).zoomBlur;
 
 /** Radial blur with RGB split, peaking halfway, while crossfading. */
 export class ZoomBlur extends ShaderTransition {
     readonly name = "zoom_blur";
     overflow = true as const;
-    readonly frag = `
-${SPLIT_READ}
-${IGN}
-vec4 transition(vec2 uv, float t) {
-  float jitter = ign(gl_FragCoord.xy);
-  float blur = sin(t * 3.141593);
-  vec2 offset = vec2(t * 2.0 - 1.0, 0.0) * 0.01 * blur;
+    readonly wgsl = SHADER;
 
-  vec4 c1 = vec4(0.0);
-  vec4 c2 = vec4(0.0);
-  for (float n = 0.0; n < 16.0; n += 1.0) {
-    float i = n + jitter;
-    vec2 uvr = (uv - 0.5) * (1.0 - blur * i * 0.02) + offset * i + 0.5;
-    vec2 uvg = (uv - 0.5) * (1.0 - blur * i * 0.04) + offset * i + 0.5;
-    vec2 uvb = (uv - 0.5) * (1.0 - blur * i * 0.05) + offset * i + 0.5;
-    c1 += splitRead(uvr, uvg, uvb, false);
-    c2 += splitRead(uvr, uvg, uvb, true);
-  }
-  return mix(c1 / 16.0, c2 / 16.0, t);
-}
-`;
+    uniforms(ctx: TransitionEffectContext) {
+        return { targetHeight: targetHeight(ctx) };
+    }
 }

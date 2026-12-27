@@ -364,11 +364,42 @@ Effect API, step 4b: the last effects in WGSL (done). Every effect in `@vfx-js/e
   - Generated GLSL: Holo 148–245 KB per material and tier (hand-written: 42–50 KB), half of it the vertex stage, which naga fills with every function in the module.
 - Compute shaders would help the `ParticleEffect` advect and spawn scatter, the `ParticleExplodeEffect` position update, and the `SwirlParticleEffect` sim, attribute, history and shadow-blur passes.
 
+Step 5: transitions, capture and html-in-canvas on WebGPU (done).
+
+Inventory before this step (run on WebGPU against WebGL, headless Chrome 159 on Metal): every element source (img, video, 2D canvas, text through dom-to-canvas, `addHTML`, gif), presets, `shader: [{ wgsl }]`, effects, resize, `update`, `remove`, `stop`/`play`, `wrapper`, `overlay`, `overflow`, `intersection` and scroll, `autoCrop`, `wrap`, z order, `pixelRatio`, reduced motion, `postEffect`, `backbuffer`, two WebGPU instances, and a WebGL and a WebGPU instance on one page drew the same as WebGL. What threw: `addTransition`, `capture()`, `captureLive()`. What was wrong:
+
+- An html-in-canvas element whose pipelines were still building showed nothing: the wrapper canvas cleared its first capture a frame after `add`, and "show as HTML" only knew about `opacity`. Measured with a 0.6 s pipeline: 585 ms blank. WebGL had the same gap while generated GLSL loaded.
+- `maxTextureSize` was 8192 on WebGPU (the default limit) and 16384 on WebGL.
+- `destroy()` left added elements at `opacity: 0`, on both backends.
+- Each instance has its own device. Kept: a lost device then only affects one instance.
+
+Done:
+
+- Transitions:
+  - `ShaderTransition` takes `wgsl` (a module from the new `transitionWgsl(body, { uniforms })`, or an `EffectWgslModule` with generated GLSL) next to `frag`. WebGL runs `frag` if given, else the module's GLSL; WebGPU runs `wgsl`. A missing language throws in `init()`, so the run logs it and cuts to the new content.
+  - `transitionWgsl` gives the same helpers as the GLSL prelude, in top-left uv. "from" is reserved in WGSL, so the old side binds as `fromTexture`.
+  - `Crossfade` and every preset in `@vfx-js/transitions` are WGSL with GLSL made by naga (`pnpm --filter @vfx-js/core gen:glsl` for `src/transition/shaders`, `pnpm --filter @vfx-js/transitions gen:glsl`), each with a hash test. They work bottom-up inside, so the WebGL picture stays. `createGLTransition` stays GLSL only.
+  - Startup: the slot hides the transition's `ctx.prepare()` calls in `init()` from the chain, so the chain keeps drawing; on the frames that hold the snapshot it asks for those pipelines, and the run starts only once they are built (5 s timeout, then a cut). What shows meanwhile is the held snapshot of the old content, the same picture as before the run. The snapshot itself waits until the copy pipelines are built, since a dropped frame would drop it.
+  - `StagedTransition` points its inner stages' `prepare` at the buffers they draw into.
+- Capture: the WebGL guard is gone, `capture()` waits for the device, and `captureLive()` skips captures that come before it.
+- html-in-canvas: until the overlay draws an element (pipelines building, a dropped frame, a lost device), its wrapper canvas keeps every new capture drawn, so it shows as plain HTML. The first drawn frame clears it.
+  Chrome 159 has `GPUQueue.drawElementImageToTexture({ source }, { texture })`. It works with our own device when the wrapper has a 2D context, but it is not faster (2.0 ms to GPU done for a 1200×800 element, against 1.5–1.7 ms for drawElementImage, an OffscreenCanvas copy and `copyExternalImageToTexture`), and it would lose the nested canvas fix and the plain-HTML fallback, so the 2D path stays.
+- The bindings' shared config (`useVFXConfig`, `<VFXProvider>`, Vue `useVFXConfig`, Svelte `vfxConfig`) takes `backend`. Astro already passed all `VFXOpts`.
+- WebGPU asks for the adapter's `maxTextureDimension2D`. `destroy()` restores the elements' opacity.
+
+Measured (M4 Max, headless Chrome 159 on Metal, 600×600, pixel ratio 1):
+
+- Transition presets, frames at 0, 25, 50, 75 % and after the end, forward and reverse: WebGL after against before is the same up to float rounding (max 3/255; `Crosszoom` at 50 % has one pixel at 20/255, `ZoomBlur` two at 6/255). WebGPU against WebGL: max 3/255, apart from about 2 px in `PixelSortEffect`'s stage of the `Pixelsort` transition. Direction checked by eye (old to new, `swipeUp` moves up); at the end the new content shows and the wrapper canvas is gone. The bindings' transition stories (React Router, Vue, Svelte) run on both backends with no console error.
+- Capture: the texture of each source (html-in-canvas div, with and without `hide`, `<img>`, 2D canvas, `captureLive`, and the dom-to-canvas fallback) drawn into a target and read back: same size and bytes on both backends (max diff 0), top row first, premultiplied.
+- Cold start, a new browser per run: on WebGPU a preset transition's first run has one 40–50 ms frame, when the element is wrapped; WebGL has the same frame before and after this step. The pipelines then build with no gap. A transition with a deliberately heavy shader (0.55 s to build) holds the old content from the DOM change (50 ms) to its first frame (600 ms), with no frame over 45 ms. On WebGL its compile is one 127 ms frame, before and after. Preset transitions on WebGL: a 90–125 ms frame for the compile, before and after.
+- An html-in-canvas element with a 0.6 s pipeline: blank for 585 ms before, plain HTML until its first frame after.
+
+Still throws on WebGPU, by design: GLSL strings (`shader: "<glsl>"`, a `frag`-only pass, `vert` in `VFXPass`), GLSL-only effects and transitions (`createGLTransition` included), `ctx.gl`, `wrapTexture(WebGLTexture)`.
+
 Then the rest:
 
 - Move simulations to compute shaders.
   Each compute effect needs a WebGL2 answer: keep the old code, do nothing, or throw.
-- Transitions and capture on WebGPU.
 
 ### PR 4: Switch the default
 

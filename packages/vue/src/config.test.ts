@@ -167,6 +167,18 @@ describe("useVFXConfig", () => {
         });
     });
 
+    it("passes the backend and replaces the VFX when it changes", async () => {
+        config.value = { backend: "webgl" };
+        mount();
+        await flush();
+        expect(mock.init).toHaveBeenLastCalledWith({ backend: "webgl" });
+        config.value = { backend: "webgpu" };
+        await nextTick();
+        await flush();
+        expect(mock.instances[0].destroy).toHaveBeenCalledTimes(1);
+        expect(mock.init).toHaveBeenLastCalledWith({ backend: "webgpu" });
+    });
+
     it("re-adds the transition on the new VFX", async () => {
         const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
         mount("transition");

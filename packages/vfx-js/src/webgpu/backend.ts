@@ -450,6 +450,10 @@ async function requestDevice(context: GPUCanvasContext): Promise<Device> {
         requiredFeatures: FLOAT32_FEATURES.filter((f) =>
             adapter.features.has(f),
         ),
+        // The default limit is 8192, half of what WebGL gets on most GPUs.
+        requiredLimits: adapter.limits
+            ? { maxTextureDimension2D: adapter.limits.maxTextureDimension2D }
+            : undefined,
     });
     // The preferred format lets the browser show the canvas without a copy.
     const canvasFormat = navigator.gpu.getPreferredCanvasFormat();

@@ -18,5 +18,7 @@
         "esModuleInterop": true,
         "allowJs": true
     },
-    "include": ["src"]
+    "include": ["src"],
+    // Runs in Node under Vitest and reads scripts/ outside rootDir.
+    "exclude": ["src/shaders/glsl.test.ts"]
 }

@@ -10,6 +10,7 @@ import {
     useNavigate,
 } from "react-router";
 import { TRANSITION_PAGES } from "./stories/styles";
+import { getGlobalBackend } from "./utils";
 
 let root: Root | null = null;
 
@@ -100,7 +101,7 @@ pages.play = async ({ canvasElement }) => {
     );
     root = createRoot(canvasElement.firstElementChild as HTMLElement);
     root.render(
-        <VFXProvider>
+        <VFXProvider backend={getGlobalBackend()}>
             <RouterProvider router={router} />
         </VFXProvider>,
     );

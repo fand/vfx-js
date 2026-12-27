@@ -470,11 +470,6 @@ export class VFX {
         element: HTMLElement,
         opts: AddTransitionOpts<T> = {},
     ): TransitionHandle {
-        if (this.#webgpu) {
-            throw new Error(
-                "[VFX-JS] Transitions are not supported on the WebGPU backend yet.",
-            );
-        }
         const transition = new TransitionController(this, element, opts, () =>
             this.#transitions.delete(transition),
         );

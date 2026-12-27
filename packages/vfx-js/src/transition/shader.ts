@@ -1,5 +1,10 @@
 import type { ElementRect } from "../rect.js";
-import type { EffectDims } from "../types.js";
+import type {
+    EffectContext,
+    EffectDims,
+    EffectPrepareOpts,
+    EffectWgslModule,
+} from "../types.js";
 import { buildFrag, describeGlslError } from "./glsl.js";
 import type {
     Transition,
@@ -22,15 +27,37 @@ function fullFrag(body: string): string {
 }
 
 // Shaders that failed per GL context; later runs with them cut at once.
-const broken = new WeakMap<WebGL2RenderingContext, Set<string>>();
+const broken = new WeakMap<object, Set<string>>();
+// WebGPU reports pipeline errors without throwing; one set serves all devices.
+const webgpuKey = {};
 
-function brokenIn(gl: WebGL2RenderingContext): Set<string> {
-    let set = broken.get(gl);
+function brokenIn(ctx: EffectContext): Set<string> {
+    const key = ctx.backend === "webgl" ? ctx.gl : webgpuKey;
+    let set = broken.get(key);
     if (!set) {
         set = new Set();
-        broken.set(gl, set);
+        broken.set(key, set);
     }
     return set;
+}
+
+// Not class members, so a subclass may define them as fields or getters.
+type Sources = {
+    readonly frag?: string;
+    readonly wgsl?: string | EffectWgslModule;
+};
+
+function isModule(
+    wgsl: string | EffectWgslModule | undefined,
+): wgsl is EffectWgslModule {
+    return typeof wgsl === "object" && wgsl !== null;
+}
+
+function shaderKey(opts: EffectPrepareOpts): string {
+    if (opts.frag !== undefined) {
+        return opts.frag;
+    }
+    return isModule(opts.wgsl) ? opts.wgsl.code : (opts.wgsl ?? "");
 }
 
 function covers(outer: ElementRect, inner: ElementRect): boolean {
@@ -61,13 +88,23 @@ function reportBroken(name: string, err: unknown): void {
 
 /**
  * A transition made of one shader.
- * `frag` defines `vec4 transition(vec2 uv, float t)` and reads the two sides with `readFrom` / `readTo`.
+ *
+ * - `frag`: GLSL body for the WebGL backend. It defines
+ *   `vec4 transition(vec2 uv, float t)` and reads the two sides with
+ *   `readFrom` / `readTo`. uv has y = 0 at the bottom.
+ * - `wgsl`: WGSL module for the WebGPU backend, made with
+ *   {@link transitionWgsl}. uv has y = 0 at the top.
+ *
+ * Define them in the subclass, as fields or getters. Give both to run on
+ * both backends. `wgsl` may also be an `EffectWgslModule`: WebGL then runs
+ * its GLSL when there is no `frag`, as the built-in transitions do.
+ * Each backend throws when its language is missing, and the run cuts to
+ * the new content.
  */
 export abstract class ShaderTransition<P extends object = object>
     implements Transition
 {
     abstract readonly name: string;
-    abstract readonly frag: string;
     ease?: TransitionEase;
     overflow?: true | number;
     params: P;
@@ -82,8 +119,34 @@ export abstract class ShaderTransition<P extends object = object>
         return {};
     }
 
+    // Start building the pipeline before the run, so the old content holds until it is ready.
+    init(ctx: EffectContext): void {
+        ctx.prepare(this.#shader(ctx));
+    }
+
     start(run: TransitionRun): void {
         this.#run = run;
+    }
+
+    #shader(ctx: EffectContext): EffectPrepareOpts {
+        const { frag, wgsl } = this as Sources;
+        if (ctx.backend === "webgpu") {
+            if (wgsl === undefined) {
+                throw new Error(
+                    `[VFX-JS] transition "${this.name}" has only GLSL (\`frag\`). The WebGPU backend needs \`wgsl\`: build it with transitionWgsl().`,
+                );
+            }
+            return { wgsl };
+        }
+        if (frag !== undefined) {
+            return { frag: fullFrag(frag) };
+        }
+        if (isModule(wgsl)) {
+            return { wgsl };
+        }
+        throw new Error(
+            `[VFX-JS] transition "${this.name}" has no GLSL. The WebGL backend needs \`frag\`.`,
+        );
     }
 
     end(): void {
@@ -113,19 +176,22 @@ export abstract class ShaderTransition<P extends object = object>
             ctx.blit(ctx.src);
             return;
         }
-        const frag = fullFrag(this.frag);
-        const failed = brokenIn(ctx.gl);
-        if (failed.has(frag)) {
-            ctx.cut();
-            ctx.blit(ctx.src);
-            return;
-        }
+        const failed = brokenIn(ctx);
+        let shader: EffectPrepareOpts | undefined;
         try {
+            shader = this.#shader(ctx);
+            if (failed.has(shaderKey(shader))) {
+                ctx.cut();
+                ctx.blit(ctx.src);
+                return;
+            }
             ctx.draw({
-                frag,
+                ...shader,
                 uniforms: {
                     ...this.uniforms(ctx),
-                    from: ctx.from,
+                    // "from" is a reserved word in WGSL.
+                    [shader.frag !== undefined ? "from" : "fromTexture"]:
+                        ctx.from,
                     src: ctx.src,
                     t: ctx.progress.t,
                     reverse: ctx.reverse ? 1 : 0,
@@ -138,7 +204,9 @@ export abstract class ShaderTransition<P extends object = object>
                 target: ctx.target,
             });
         } catch (err) {
-            failed.add(frag);
+            if (shader) {
+                failed.add(shaderKey(shader));
+            }
             reportBroken(this.name, err);
             ctx.cut();
             ctx.blit(ctx.src);

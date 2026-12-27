@@ -29,6 +29,7 @@ import {
 import { FreezeTracker } from "./freeze.js";
 import GIFData from "./gif.js";
 import { isHicCanvas } from "./hic-canvas.js";
+import { hideCaptures, showCaptures } from "./html-in-canvas.js";
 import { getImageSourceUrl, loadImage } from "./image-source.js";
 import {
     createIntersectionState,
@@ -275,12 +276,20 @@ export class VFXPlayer {
 
     /** Show the element as HTML until its pipelines are ready again. */
     #showPlain(e: VFXElement): void {
-        if (
-            e.frozen ||
-            e.pendingOpacity !== undefined ||
-            e.hiddenOpacity === null ||
-            e.hiddenOpacity === undefined
-        ) {
+        if (e.frozen || e.pendingOpacity !== undefined) {
+            return;
+        }
+        // A wrapper canvas shows the element by drawing its capture.
+        if (e.type === "hic") {
+            const source = e.srcTexture.source;
+            e.pendingOpacity = null;
+            showCaptures(
+                e.element as HTMLCanvasElement,
+                source instanceof OffscreenCanvas ? source : undefined,
+            );
+            return;
+        }
+        if (e.hiddenOpacity === null || e.hiddenOpacity === undefined) {
             return;
         }
         e.pendingOpacity = e.hiddenOpacity;
@@ -323,20 +332,19 @@ export class VFXPlayer {
         return this.#opts.backend === "webgpu";
     }
 
-    #assertWebGL(feature: string): void {
-        if (this.#isWebGPU) {
-            throw new Error(
-                `[VFX-JS] ${feature} is not supported on the WebGPU backend yet.`,
-            );
-        }
-    }
-
     destroy(): void {
         this.#destroyed = true;
         this.stop();
         if (typeof window !== "undefined") {
             window.removeEventListener("resize", this.#resize);
             window.removeEventListener("pointermove", this.#pointermove);
+        }
+        // The overlay is gone, so show the elements again.
+        for (const e of this.#elements) {
+            e.element.style.setProperty(
+                "opacity",
+                e.originalOpacity.toString(),
+            );
         }
         // The WebGPU device is still pending, or failed.
         if (!this.#copyPass) {
@@ -841,6 +849,10 @@ export class VFXPlayer {
             this.#hide(elem, hiddenOpacity);
         } else {
             elem.pendingOpacity = hiddenOpacity;
+            if (elem.type === "hic" && !elem.frozen) {
+                // The first capture is still on the canvas; keep the next ones too.
+                showCaptures(elem.element as HTMLCanvasElement);
+            }
         }
         this.#elements.push(elem);
         const order = (e: VFXElement) =>
@@ -851,11 +863,13 @@ export class VFXPlayer {
     }
 
     #hide(elem: VFXElement, hiddenOpacity: string | null): void {
-        if (
-            !this.#freezes.adopt(elem, hiddenOpacity) &&
-            hiddenOpacity !== null
-        ) {
+        if (this.#freezes.adopt(elem, hiddenOpacity)) {
+            return;
+        }
+        if (hiddenOpacity !== null) {
             elem.element.style.setProperty("opacity", hiddenOpacity);
+        } else if (elem.type === "hic") {
+            hideCaptures(elem.element as HTMLCanvasElement);
         }
     }
 
@@ -1287,7 +1301,9 @@ export class VFXPlayer {
         onDispose?: () => void,
         signal?: AbortSignal,
     ): Promise<VFXCapture> {
-        this.#assertWebGL("`capture()`");
+        if (this.#ready) {
+            await this.#ready;
+        }
         const entry = await createCapture(
             {
                 createTexture: (src) => this.#premultipliedTexture(src),
@@ -1337,7 +1353,6 @@ export class VFXPlayer {
 
     /** A transparent texture handle, for captures that render nothing. */
     emptyTexture(): EffectTexture {
-        this.#assertWebGL("`capture()`");
         return makeEffectTexture(
             () => this.#emptyTexture,
             () => 0,
@@ -1350,13 +1365,39 @@ export class VFXPlayer {
      * `texture` is null until the first capture.
      */
     liveTexture(): LiveTexture {
-        this.#assertWebGL("`captureLive()`");
-        return createLiveTexture(
+        const live = createLiveTexture(
             (offscreen) => this.#premultipliedTexture(offscreen),
             (texture, offscreen) =>
                 this.#textureFromCapture(texture, offscreen),
             readTextureSourceDim,
         );
+        // A capture before the WebGPU device is ready goes in once it is.
+        let pending: OffscreenCanvas | null = null;
+        return {
+            get texture() {
+                return live.texture;
+            },
+            update: (offscreen) => {
+                if (this.#backend) {
+                    live.update(offscreen);
+                    return;
+                }
+                const first = pending === null;
+                pending = offscreen;
+                if (first) {
+                    this.#ready?.then(() => {
+                        if (pending && this.#backend) {
+                            live.update(pending);
+                        }
+                        pending = null;
+                    });
+                }
+            },
+            dispose: () => {
+                pending = null;
+                live.dispose();
+            },
+        };
     }
 
     /**

@@ -8,6 +8,7 @@ import type {
 } from "../types";
 import { Crossfade } from "./crossfade";
 import {
+    type TransitionFrame,
     type TransitionFrameSource,
     TransitionSlot,
     TransitionStage,
@@ -616,6 +617,8 @@ function setup(
         history?: HistorySpecs;
         uaTransitions?: UATransitions;
         reducedMotion?: boolean;
+        /** Run each new effect's `init` with this context, as the chain does. */
+        initCtx?: EffectContext;
     } = {},
 ) {
     const {
@@ -625,6 +628,7 @@ function setup(
         history = createHistorySpecs(() => undefined),
         uaTransitions = { current: () => undefined },
         reducedMotion = false,
+        initCtx,
         ...transitionOpts
     } = opts;
     const log: string[] = [];
@@ -636,7 +640,7 @@ function setup(
         f?.();
     };
     let liveSource: (() => unknown) | null = null;
-    const stage: TransitionStageLike = {
+    const stage: TransitionStageLike & { frame: TransitionFrame | null } = {
         frame: null,
         cut: () => {},
         render: () => {},
@@ -675,6 +679,11 @@ function setup(
         addHTMLWithStill: async (_element, props) => {
             log.push("wrap");
             chain = toList(props.effect);
+            if (initCtx) {
+                for (const e of chain) {
+                    await e.init?.(initCtx);
+                }
+            }
         },
         update: async () => {
             log.push("update");
@@ -687,6 +696,11 @@ function setup(
             log.push("updateEffects");
             const next = toList(effects);
             disposed.push(...chain.filter((e) => !next.includes(e)));
+            if (initCtx) {
+                for (const e of next.filter((e) => !chain.includes(e))) {
+                    await e.init?.(initCtx);
+                }
+            }
             chain = next;
         },
         remove: () => {
@@ -738,6 +752,7 @@ function setup(
         onDestroy,
         disposed,
         chain: () => chain,
+        stage,
         lives,
         liveSource: () => liveSource,
     };
@@ -792,6 +807,70 @@ describe("TransitionController", () => {
         ((await started(starts, i)) as { end: () => void }).end();
         await run;
     };
+
+    class Slow implements Transition {
+        readonly name = "slow";
+        init(ctx: EffectContext) {
+            ctx.prepare({ frag: "slow" });
+        }
+        render() {}
+    }
+    const initCtx = { prepare: () => false } as unknown as EffectContext;
+    const holdFrame: TransitionFrame = {
+        from: {} as EffectRenderTarget,
+        progress: { t: 0, x: 0 },
+        holding: true,
+    };
+
+    test("holds the old content until the transition's pipelines are built", async () => {
+        const { transition, starts, stage, chain } = setup({
+            initCtx,
+            transition: Slow,
+        });
+        const done = transition.run(() => {});
+        await settle();
+        await settle();
+        expect(starts).toHaveLength(0);
+        stage.frame = holdFrame;
+        const slot = chain()[1] as TransitionSlot;
+        let built = false;
+        const hold = {
+            ...frameCtx(0),
+            prepare: () => built,
+        } as unknown as EffectContext;
+        slot.render(hold);
+        await settle();
+        expect(starts).toHaveLength(0);
+        built = true;
+        slot.render(hold);
+        (await started(starts, 0)).end();
+        await done;
+    });
+
+    test("cuts when the pipelines are not built in time", async () => {
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+        let now = 0;
+        const clock = vi
+            .spyOn(performance, "now")
+            .mockImplementation(() => now);
+        try {
+            const { transition, starts, log } = setup({
+                initCtx,
+                transition: Slow,
+            });
+            const done = transition.run(() => {});
+            await settle();
+            now = 60_000;
+            await done;
+            expect(starts).toHaveLength(0);
+            expect(log).toContain("cancel");
+            expect(log).toContain("unwrap");
+            expect(warn).toHaveBeenCalledOnce();
+        } finally {
+            clock.mockRestore();
+            warn.mockRestore();
+        }
+    });
 
     test("runs the steps in order and unwraps at the end", async () => {
         const { transition, log, starts } = setup();

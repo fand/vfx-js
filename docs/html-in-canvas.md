@@ -191,6 +191,28 @@ The final `clearRect` empties the canvas so it appears invisible — no `opacity
 
 Re-capture is triggered by `canvas.requestPaint()`, called from a ResizeObserver on the canvas whenever its dimensions change.
 
+### On WebGPU
+
+The WebGPU backend uses the same capture: `drawElementImage` into the
+wrapper's 2D context, a copy to an `OffscreenCanvas`, then
+`copyExternalImageToTexture`. Textures come out the same as on WebGL (same
+size, orientation, premultiplied alpha and color).
+
+Chrome 159 also has `GPUQueue.drawElementImageToTexture({ source: child },
+{ texture })`, which copies a drawable child straight into a GPU texture.
+It works with any device as long as the wrapper canvas has a context (the
+2D one VFX-JS makes is enough). VFX-JS does not use it:
+
+- Measured on an M4 Max (1200×800 element, headless Chrome on Metal), it is
+  not faster: 2.0 ms from the call to the GPU being done, against 1.5–1.7 ms
+  for the 2D path.
+- It skips the 2D canvas, so it would lose the nested canvas fix below.
+- The 2D capture is also what the wrapper shows while the element is not
+  drawn by the overlay: while its pipelines build, after a lost device, and
+  while frozen by a transition. Until the overlay draws the element, every
+  new capture stays on the wrapper canvas, so the element shows as plain
+  HTML instead of a blank box.
+
 ### Nested canvases
 
 `drawElementImage` draws a `<canvas>` inside the wrapper wrongly. This hits 2D and WebGL canvases alike (p5.js, three.js, ...):

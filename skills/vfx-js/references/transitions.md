@@ -215,6 +215,39 @@ The prelude gives:
 
 A compile error logs the error with line numbers in your `frag`, then cuts to the new content.
 
+### WebGPU: `wgsl` with `transitionWgsl`
+
+`frag` runs only on WebGL. For `new VFX({ backend: "webgpu" })`, give `wgsl` too; build it with `transitionWgsl(body, { uniforms })`.
+A transition with only `frag` logs an error on WebGPU and cuts to the new content. One with only `wgsl` does the same on WebGL. The presets in `@vfx-js/transitions` and `Crossfade` run on both.
+
+```ts
+import { ShaderTransition, transitionWgsl } from "@vfx-js/core";
+
+export class Wipe extends ShaderTransition<{ softness?: number }> {
+    readonly name = "wipe";
+    readonly frag = `...`; // GLSL above, for WebGL
+    readonly wgsl = transitionWgsl(
+        `
+fn transition(uv: vec2f, t: f32) -> vec4f {
+    let m = smoothstep(t - u.softness, t + u.softness, uv.x);
+    return mix(readTo(uv), readFrom(uv), m);
+}
+`,
+        { uniforms: "softness: f32," },
+    );
+    uniforms() {
+        return { softness: this.params.softness ?? 0.05 };
+    }
+}
+```
+
+- The body defines `fn transition(uv: vec2f, t: f32) -> vec4f`. `transitionWgsl` adds the uniform struct, the textures and the entry point.
+- `uv` and `fragCoord` (pixel position in the target) have (0, 0) at the **top-left**, unlike GLSL.
+- Same helpers as GLSL: `readFrom(p)`, `readTo(p)`, `inRange(p)`. Read uniforms as `u.t`, `u.reverse`, `u.resolution`, `u.time` and `u.<yours>`.
+- Declare your uniforms in `uniforms` as struct members. WGSL reserves some names (`from`, `move`, `target`, `filter`, `mod`, ...).
+- Bindings 0 to 4 of group 0 belong to the module; your own textures take 5 and up.
+- On WebGPU the old content holds while the shader's pipeline builds (async, no frame drop), then the run starts.
+
 ## Custom transition with several passes
 
 Implement `Transition` directly. It is an `Effect` (see [effects.md](effects.md)) with run info on the context.
@@ -247,6 +280,7 @@ export class BlurFade implements Transition {
 - `start(run)` runs once per run, `end()` once when it ends or is cancelled.
 - `ctx.cut()` ends the run and shows the new content.
 - The element is unwrapped between runs, so `dispose()` then `init()` run again.
+- On WebGPU, pass `wgsl` to `ctx.draw` (see [effects.md](effects.md)), and call `ctx.prepare(...)` for each draw in `init()`: the run holds the old content until those pipelines are built.
 
 ## React
 

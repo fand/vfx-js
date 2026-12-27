@@ -106,6 +106,8 @@ A built-in effect has one shader source in WGSL. The build makes the GLSL for th
   The generator then writes each key's GLSL to `<name>.<key>.glsl.ts`, and the effect pairs them with `wgslChunkModules(wgsl, glsl)`, so an app loads only the GLSL of the variants it draws.
 - Uniforms are top-left on both backends; don't flip y for WebGL.
 - Core's shader presets work the same way: one source per preset in `packages/vfx-js/src/presets/<name>.wgsl.ts` (shared code in `_common.wgsl.ts`), made with `pnpm --filter @vfx-js/core gen:glsl`, and listed in `packages/vfx-js/src/preset-shaders.ts`, which loads each preset on first use.
+- Transition presets too: one source per shader in `packages/transitions/src/shaders/<name>.wgsl.ts`, built with `transitionWgsl()` and made with `pnpm --filter @vfx-js/transitions gen:glsl`. `Crossfade` lives in `packages/vfx-js/src/transition/shaders/` and is made by core's `gen:glsl`.
+  The presets work in y-up uv inside (`yUpWgsl` in `_common.wgsl.ts`), so the WebGL picture stays.
 - The generator lives in `packages/vfx-js/scripts/gen-glsl.mjs`; the patch it applies to naga's output is `packages/vfx-js/src/wgsl-to-glsl/patch.ts`.
   The patch fails on any texture or derivative builtin it does not know.
 

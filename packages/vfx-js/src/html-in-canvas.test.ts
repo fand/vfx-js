@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import {
+    hideCaptures,
     moveNode,
     setupCapture,
+    showCaptures,
     teardownCapture,
     unwrapElement,
     waitForFlush,
@@ -692,6 +694,35 @@ describe("setupCapture", () => {
         expect(afterFirst).toEqual(["clear", "draw"]);
         expect(afterLater).toEqual(["clear", "draw", "clear"]);
         expect(onCapture).toHaveBeenCalledOnce();
+    });
+
+    test("keeps later captures drawn while it shows them as HTML", async () => {
+        const { canvas, ops } = fakeHicCanvas();
+        Object.assign(canvas.getContext(), {
+            drawImage: () => ops.push("image"),
+        });
+        const el = canvas as unknown as HTMLCanvasElement;
+        const first = setupCapture(el, { onCapture: vi.fn() });
+        canvas.onpaint?.();
+        await first;
+        showCaptures(el);
+        ops.length = 0;
+        canvas.onpaint?.();
+        expect(ops).toEqual(["clear", "draw"]);
+
+        hideCaptures(el);
+        expect(ops).toEqual(["clear", "draw", "clear"]);
+        ops.length = 0;
+        canvas.onpaint?.();
+        expect(ops).toEqual(["clear", "draw", "clear"]);
+        // Hiding twice clears nothing more.
+        ops.length = 0;
+        hideCaptures(el);
+        expect(ops).toEqual([]);
+
+        showCaptures(el, new OffscreenCanvas(10, 10));
+        expect(ops).toEqual(["clear", "image"]);
+        teardownCapture(el);
     });
 
     test("keeps the drawing after a later capture with keepDrawn", async () => {

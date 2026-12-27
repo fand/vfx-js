@@ -81,6 +81,39 @@ void main() {
 }
 `;
 
+const MINIMAP_WGSL = /* wgsl */ `
+struct Uniforms {
+    size: vec2f,
+    pageRect: vec4f,
+    viewport: vec2f,
+};
+@group(0) @binding(0) var<uniform> u: Uniforms;
+@group(0) @binding(1) var page: texture_2d<f32>;
+@group(0) @binding(2) var pageSampler: sampler;
+
+@fragment
+fn main(@location(0) uv: vec2f) -> @location(0) vec4f {
+    let p = uv * u.size;
+    let s = min(u.size.x / u.pageRect.z, u.size.y / u.pageRect.w);
+    let off = (u.size - u.pageRect.zw * s) * 0.5;
+    let a = (p - off) / s;
+    let inside = all(a >= vec2f(0.0)) && all(a < u.pageRect.zw);
+    let texel = textureSampleLevel(page, pageSampler, a / u.pageRect.zw, 0.0);
+    var col = select(vec4f(0.0, 0.0, 0.0, 0.6), texel, inside);
+
+    let vmin = vec2f(off.x, off.y - u.pageRect.y * s);
+    let vmax = vec2f(off.x + u.pageRect.z * s, vmin.y + u.viewport.y * s);
+    let inView = all(p >= vmin) && all(p < vmax);
+    let inInner = all(p >= vmin + 2.0) && all(p < vmax - 2.0);
+    if (inView && !inInner) {
+        col = vec4f(1.0, 0.3, 0.2, 1.0);
+    } else if (!inView) {
+        col = vec4f(col.rgb * 0.5, col.a);
+    }
+    return col;
+}
+`;
+
 /** Draws a capture scaled down, with a frame for the visible part. */
 class MinimapEffect implements Effect {
     constructor(private page: VFXCapture) {}
@@ -93,6 +126,7 @@ class MinimapEffect implements Effect {
         }
         ctx.draw({
             frag: MINIMAP_FRAG,
+            wgsl: MINIMAP_WGSL,
             uniforms: {
                 page: this.page.texture,
                 size: [ctx.dims.element[0], ctx.dims.element[1]],
@@ -226,6 +260,47 @@ void main() {
 }
 `;
 
+const LENS_WGSL = /* wgsl */ `
+struct Uniforms {
+    canvas: vec2f,
+    viewport: vec2f,
+    pageRect: vec4f,
+    pointer: vec2f,
+    radius: f32,
+    time: f32,
+};
+@group(0) @binding(0) var<uniform> u: Uniforms;
+@group(0) @binding(1) var src: texture_2d<f32>;
+@group(0) @binding(2) var srcSampler: sampler;
+@group(0) @binding(3) var page: texture_2d<f32>;
+@group(0) @binding(4) var pageSampler: sampler;
+
+fn samplePage(q: vec2f) -> vec4f {
+    let l = q / u.pageRect.zw;
+    if (any(l < vec2f(0.0)) || any(l >= vec2f(1.0))) {
+        return vec4f(0.0);
+    }
+    return textureSampleLevel(page, pageSampler, l, 0.0);
+}
+
+@fragment
+fn main(@location(0) uv: vec2f, @location(2) uvSrc: vec2f) -> @location(0) vec4f {
+    let base = textureSample(src, srcSampler, uvSrc);
+    let pad = (u.canvas - u.viewport) * 0.5;
+    let p = uv * u.canvas - pad;
+    let q = p - u.pageRect.xy;
+
+    let w = q + 10.0 * vec2f(sin(q.y * 0.04 + u.time * 2.0), sin(q.x * 0.03 + u.time * 1.7));
+    let cell = (floor(w / 14.0) + 0.5) * 14.0;
+    var rough = samplePage(cell);
+    rough = vec4f(mix(rough.rgb, vec3f(dot(rough.rgb, vec3f(0.3, 0.59, 0.11))), 0.6), rough.a);
+
+    let inLens = 1.0 - smoothstep(u.radius - 16.0, u.radius, length(p - u.pointer));
+    let c = mix(rough, samplePage(q), inLens);
+    return c + base * (1.0 - c.a);
+}
+`;
+
 /**
  * Post effect that draws a capture where its element is: wobbly and pixelated,
  * and sharp inside a lens around the pointer while `reveal` is set.
@@ -257,6 +332,7 @@ class LensEffect implements Effect {
         const pointer = [mx / ctx.pixelRatio, my / ctx.pixelRatio];
         ctx.draw({
             frag: LENS_FRAG,
+            wgsl: LENS_WGSL,
             uniforms: {
                 src: ctx.src,
                 page: this.page.texture,
@@ -330,10 +406,33 @@ void main() {
 }
 `;
 
+const SOURCES_WGSL = /* wgsl */ `
+@group(0) @binding(0) var image: texture_2d<f32>;
+@group(0) @binding(1) var imageSampler: sampler;
+@group(0) @binding(2) var video: texture_2d<f32>;
+@group(0) @binding(3) var videoSampler: sampler;
+@group(0) @binding(4) var canvas: texture_2d<f32>;
+@group(0) @binding(5) var canvasSampler: sampler;
+
+@fragment
+fn main(@location(0) uv: vec2f) -> @location(0) vec4f {
+    let i = floor(uv.x * 3.0);
+    let st = vec2f(fract(uv.x * 3.0), uv.y);
+    let a = textureSampleLevel(image, imageSampler, st, 0.0);
+    let b = textureSampleLevel(video, videoSampler, st, 0.0);
+    let c = textureSampleLevel(canvas, canvasSampler, st, 0.0);
+    return select(select(c, b, i < 2.0), a, i < 1.0);
+}
+`;
+
 /** Draws `image`, `video` and `canvas` uniforms side by side. */
 class SideBySideEffect implements Effect {
     render(ctx: EffectContext) {
-        ctx.draw({ frag: SOURCES_FRAG, uniforms: ctx.uniforms });
+        ctx.draw({
+            frag: SOURCES_FRAG,
+            wgsl: SOURCES_WGSL,
+            uniforms: ctx.uniforms,
+        });
     }
 }
 

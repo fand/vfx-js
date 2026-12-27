@@ -1,4 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/html-vite";
+import type { VFXProps } from "@vfx-js/core";
 import { VFXCanvas, VFXProvider } from "@vfx-js/react";
 import React from "react";
 import { createRoot } from "react-dom/client";
@@ -11,7 +12,7 @@ const qs = <T extends Element>(el: Element, sel: string) =>
     el.querySelector(sel)! as T;
 
 /** Shared setup: Timer + VFX + addHTML with rainbow shader */
-function setupHIC(el: HTMLElement, shader = "rainbow") {
+function setupHIC(el: HTMLElement, shader: VFXProps["shader"] = "rainbow") {
     const timer = new Timer(0, [0, 10]);
     document.body.append(timer.element);
     const vfx = initVFX();
@@ -20,7 +21,7 @@ function setupHIC(el: HTMLElement, shader = "rainbow") {
 }
 
 /** Custom shader that ignores texture alpha — exposes actual canvas bounds */
-const solidShader = `
+const solidGlsl = `
 precision highp float;
 uniform vec2 resolution;
 uniform vec2 offset;
@@ -32,6 +33,23 @@ void main() {
     outColor = vec4(col, 0.85);
 }
 `;
+const solidWgsl = /* wgsl */ `
+struct Uniforms {
+    resolution: vec2f,
+    offset: vec2f,
+    time: f32,
+};
+@group(0) @binding(0) var<uniform> u: Uniforms;
+
+@fragment
+fn main(@builtin(position) position: vec4f) -> @location(0) vec4f {
+    let p = (position.xy - u.offset) / u.resolution;
+    let uv = vec2f(p.x, 1.0 - p.y);
+    let col = 0.5 + 0.5 * cos(u.time + uv.xyx * 3.0 + vec3f(0.0, 2.0, 4.0));
+    return vec4f(col, 0.85);
+}
+`;
+const solidShader = [{ frag: solidGlsl, wgsl: solidWgsl }];
 
 function fullscreenRoot() {
     // biome-ignore lint/style/noNonNullAssertion: storybook root always exists
@@ -184,7 +202,12 @@ export const CanvasSizeWithPadding: StoryObj = {
     },
     play: async ({ canvasElement }) => {
         await new Promise((r) => requestAnimationFrame(r));
-        const shader = solidShader.replace("uv.xyx", "uv.yxy");
+        const shader = [
+            {
+                frag: solidGlsl.replace("uv.xyx", "uv.yxy"),
+                wgsl: solidWgsl.replace("uv.xyx", "uv.yxy"),
+            },
+        ];
         setupHIC(qs(canvasElement, "#padding-target"), shader);
     },
 };

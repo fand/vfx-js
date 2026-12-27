@@ -1,5 +1,6 @@
 import type { Meta, StoryObj } from "@storybook/html-vite";
 import { Crossfade } from "@vfx-js/transitions";
+import { useVFXConfig } from "@vfx-js/vue";
 import { VFXTransition } from "@vfx-js/vue/router";
 import { type App, createApp, defineComponent, h } from "vue";
 import { createMemoryHistory, createRouter, RouterView } from "vue-router";
@@ -9,6 +10,7 @@ import {
     TRANSITION_PAGES,
     TRANSITION_ROOT_STYLE,
 } from "./stories/styles";
+import { getGlobalBackend } from "./utils";
 
 let app: App | null = null;
 
@@ -54,6 +56,9 @@ pages.play = async ({ canvasElement }) => {
     };
 
     app = createApp({
+        setup: () => {
+            useVFXConfig({ backend: getGlobalBackend() });
+        },
         render: () =>
             h("div", { style: TRANSITION_ROOT_STYLE }, [
                 // Outside the target, so the capture never covers it.

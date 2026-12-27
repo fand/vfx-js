@@ -73,6 +73,10 @@ export function setGlobalBackend(backend: VFXOpts["backend"]): void {
     globalBackend = backend;
 }
 
+export function getGlobalBackend(): VFXOpts["backend"] {
+    return globalBackend;
+}
+
 export function initVFX(opts?: VFXOpts): VFX {
     // biome-ignore lint/suspicious/noExplicitAny: window-bag access
     const w = window as any;

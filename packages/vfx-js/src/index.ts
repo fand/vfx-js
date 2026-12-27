@@ -29,6 +29,10 @@ export type {
     TransitionUniforms,
     TransitionWaitFor,
 } from "./transition/types.js";
+export {
+    type TransitionWgslOpts,
+    transitionWgsl,
+} from "./transition/wgsl.js";
 export type {
     Effect,
     EffectAttributeDescriptor,

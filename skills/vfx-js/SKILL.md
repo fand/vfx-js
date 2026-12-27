@@ -94,7 +94,7 @@ vfx.add(el, {
 - `addTransition(el, opts)` → `TransitionHandle`. See [references/transitions.md](references/transitions.md).
 - `play()`, `stop()`, `render()`, `destroy()`, `setTime(t)`, `timeScale`.
 
-`new VFX(opts)` options: `pixelRatio`, `zIndex`, `autoplay`, `scrollPadding`, `wrapper`, `postEffect`, `preserveDrawingBuffer`, `timeScale`, `backend` (`"webgl"` default, or experimental `"webgpu"` for WGSL shaders; see [references/shader.md](references/shader.md#webgpu-experimental)).
+`new VFX(opts)` options: `pixelRatio`, `zIndex`, `autoplay`, `scrollPadding`, `wrapper`, `postEffect`, `preserveDrawingBuffer`, `timeScale`, `backend` (`"webgl"` default, or experimental `"webgpu"`: shaders and effects in WGSL, transitions, capture; GLSL strings throw there; see [references/shader.md](references/shader.md#webgpu-experimental)).
 
 ## React
 
@@ -111,7 +111,7 @@ import { VFXImg, VFXSpan, VFXVideo } from "@vfx-js/react";
 ```
 
 - Every `vfx.add` option is a prop (`shader`, `effect`, `uniforms`, `overflow`, ...).
-- No provider is needed. Components share one canvas. Set its options with `useVFXConfig({ pixelRatio, zIndex, postEffect })`.
+- No provider is needed. Components share one canvas. Set its options with `useVFXConfig({ pixelRatio, zIndex, postEffect, backend })`.
 - Use `<VFXProvider>` only for a separate canvas (e.g. a `wrapper`), and `VFXContext` to get the `VFX` instance.
 - The package is `"use client"`. In Next.js App Router, use the components from a client component or directly in a Server Component (they cross as client references). Pass only serializable props from a Server Component: preset names, GLSL strings, plain uniforms.
 - `<VFXCanvas shader="rainbow">...</VFXCanvas>` renders any markup, form controls included. With SSR it renders a `<div>` first and switches to `<canvas>` after hydration, so its children mount again once.
@@ -135,7 +135,7 @@ import { vVfx } from "@vfx-js/vue";
 
 - The value is `VFXProps`. `null` / `undefined` means no effect. Register it globally with `app.directive("vfx", vVfx)`.
 - `VFXCanvas` renders any markup into a shader. `v-model:element` gives the element the effect is on.
-- `useVFXConfig({ pixelRatio, zIndex, postEffect, autoplay })` in `setup` sets the shared canvas options. `useVFXInstance()` gives the `VFX` as a ref.
+- `useVFXConfig({ pixelRatio, zIndex, postEffect, autoplay, backend })` in `setup` sets the shared canvas options. `useVFXInstance()` gives the `VFX` as a ref.
 - Call `updateElement(el)` after changes the directive can't see, like an input's value.
 - Works with SSR (Nuxt). No `<ClientOnly>` needed.
 
@@ -159,7 +159,7 @@ npm i @vfx-js/core @vfx-js/svelte
 
 - Pass a getter (`() => ({ ... })`) for props that change. A plain object that reads state removes and re-adds the element on every change.
 - `VFXCanvas` renders any markup into a shader. `bind:element` gives the element the effect is on.
-- `vfxConfig({ ... })` sets the shared canvas options. `vfxInstance().current` is the `VFX`.
+- `vfxConfig({ ... })` sets the shared canvas options (same keys as Vue, `backend` included). `vfxInstance().current` is the `VFX`.
 - Keep a `postEffect` object out of `$state`; every new proxy replaces the canvas.
 - Call `updateElement(el)` after changes the attachment can't see.
 

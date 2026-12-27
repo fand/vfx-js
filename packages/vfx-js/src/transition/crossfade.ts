@@ -1,10 +1,14 @@
+import type { EffectWgslModule } from "../types.js";
 import { ShaderTransition } from "./shader.js";
+import { wgsl } from "./shaders/crossfade.wgsl.js";
+
+const module: EffectWgslModule = {
+    code: wgsl.crossfade,
+    glsl: () =>
+        import("./shaders/crossfade.glsl.js").then((m) => m.glsl.crossfade),
+};
 
 export class Crossfade extends ShaderTransition {
     readonly name = "crossfade";
-    readonly frag = `
-vec4 transition(vec2 uv, float t) {
-  return mix(readFrom(uv), readTo(uv), t);
-}
-`;
+    readonly wgsl = module;
 }
