@@ -1,6 +1,6 @@
-// Shared by bloom.ts and swirl-particle.ts: the soft-knee threshold, the
-// tent upsample and the pyramid's targets and upsample chain. Internal,
-// not exported from index.ts.
+// Shared by bloom.ts and swirl-particle.ts: the tent upsample and the
+// pyramid's targets and upsample chain. Internal, not exported from
+// index.ts.
 //
 // The two effects build their pyramids differently (BloomEffect: sRGB
 // decode, edge fade and a 13-tap Karis downsample; SwirlParticleEffect: an HDR
@@ -14,17 +14,6 @@ export const BLOOM_SHADERS = wgslModules(
     wgsl,
     () => import("./shaders/bloom.glsl.js"),
 );
-
-// COD:AW (Jimenez 2014) / Unity HDRP soft-knee brightness response: the
-// share of a pixel of brightness `br` that blooms. A quadratic ramp of
-// half-width `knee` centred on `threshold`; knee 0 is a hard threshold.
-export const GLSL_BLOOM_KNEE = `
-float bloomKnee(float br, float threshold, float knee) {
-    float rq = clamp(br - threshold + knee, 0.0, 2.0 * knee);
-    rq = rq * rq / (4.0 * knee + 1e-4);
-    return max(rq, br - threshold) / max(br, 1e-4);
-}
-`;
 
 /**
  * Float targets of a bloom pyramid. `down[0]` is half the base size and

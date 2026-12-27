@@ -1,6 +1,8 @@
 // M1 Prism Rainbow (holospot engine/materials/prism.ts, MIT © 2026 Dmitry Kurash): one coherent linear (or
 // concentric / radial) grating over the whole card, clear lacquer on aluminium, champagne-silver mirror.
-import fragmentMain from "../glsl/holo-prism.js";
+import { wgslChunkModules } from "../../_wgsl-module.js";
+import { glsl } from "../../shaders/holo-prism.glsl.js";
+import { wgsl } from "../../shaders/holo-prism.wgsl.js";
 import type { GratingSummary, ParamValues, TintInputs } from "../types.js";
 import {
     DEG,
@@ -30,8 +32,7 @@ const lacquer = (v: ParamValues) =>
 
 export const prism: MaterialDef = {
     id: "prism",
-    fragmentMain,
-    extraChunks: [],
+    shaders: wgslChunkModules(wgsl, glsl),
 
     uniforms(values: ParamValues): Uniforms {
         // ĝ ⟂ grooves: grooves at angle a (CCW from card +x) → ĝ = (sin a, −cos a) (§3.1), e.g. 120° → ĝ at 30°
@@ -57,10 +58,6 @@ export const prism: MaterialDef = {
                 1,
             ),
         };
-    },
-
-    defines(): Record<string, string | number> {
-        return {};
     },
 
     // One family; the linear pattern reports its grating-vector azimuth (grooves at a ⇒ ĝ at a − 90°), the circular

@@ -30,42 +30,13 @@ import type {
     EffectTexture,
 } from "@vfx-js/core";
 import { captureContent, prepareCapture } from "./_capture.js";
+import { wgslModules } from "./_wgsl-module.js";
+import { wgsl } from "./shaders/jpeg-glitch.wgsl.js";
 
-// Passthrough of the live source to the canvas (used until the first
-// glitch result is ready). `src` is already premultiplied.
-const FRAG_PASSTHROUGH = `#version 300 es
-precision highp float;
-in vec2 uvSrc;
-in vec2 uvContent;
-out vec4 outColor;
-uniform sampler2D src;
-void main() {
-    if (any(lessThan(uvContent, vec2(0.0))) ||
-        any(greaterThan(uvContent, vec2(1.0)))) {
-        outColor = vec4(0.0);
-        return;
-    }
-    outColor = texture(src, uvSrc);
-}
-`;
-
-// Draw the decoded glitch canvas (element-sized, upright) to the canvas.
-// Sampled by uvContent; premultiplied for the canvas blend.
-const FRAG_OUTPUT = `#version 300 es
-precision highp float;
-in vec2 uvContent;
-out vec4 outColor;
-uniform sampler2D tex;
-void main() {
-    if (any(lessThan(uvContent, vec2(0.0))) ||
-        any(greaterThan(uvContent, vec2(1.0)))) {
-        outColor = vec4(0.0);
-        return;
-    }
-    vec4 c = texture(tex, uvContent);
-    outColor = vec4(c.rgb * c.a, c.a);
-}
-`;
+const SHADERS = wgslModules(
+    wgsl,
+    () => import("./shaders/jpeg-glitch.glsl.js"),
+);
 
 export type JPEGGlitchParams = {
     /**
@@ -316,15 +287,11 @@ export class JPEGGlitchEffect implements Effect {
 
     #supported = false;
     #readRT: EffectRenderTarget | null = null;
+    // Display texture of `outCanvas`, uploaded only when a new glitch
+    // lands instead of every frame.
     #outTex: EffectTexture | null = null;
-
-    // Raw GL handles for the on-demand display-texture upload.
-    #gl: WebGL2RenderingContext | null = null;
-    // Display texture we upload `outCanvas` into only when a new glitch
-    // lands, instead of re-uploading the canvas every frame.
-    #outGLTex: WebGLTexture | null = null;
+    #outFilter: "linear" | "nearest" = "nearest";
     #uploadPending = false;
-    #restoreUnsub: (() => void) | null = null;
 
     #srcCanvas: GlitchCanvas | null = null;
     #srcCtx: Ctx2D | null = null;
@@ -376,6 +343,7 @@ export class JPEGGlitchEffect implements Effect {
 
     init(ctx: EffectContext): void {
         prepareCapture(ctx);
+        ctx.prepare({ wgsl: SHADERS.passthrough });
         this.#supported =
             typeof createImageBitmap === "function" &&
             (typeof OffscreenCanvas !== "undefined" ||
@@ -394,48 +362,24 @@ export class JPEGGlitchEffect implements Effect {
         this.#outCtx = get2d(this.#outCanvas);
         // Sized to the processing resolution in #resize; start at 1×1.
         this.#readRT = ctx.createRenderTarget({ size: [1, 1] });
-        this.#gl = ctx.gl;
-        this.#createOutTexture(ctx);
-        // The display texture dies on context loss; rebuild it.
-        this.#restoreUnsub = ctx.onContextRestored(() => {
-            this.#createOutTexture(ctx);
-            // Re-push the last decoded frame, if any.
-            this.#uploadPending = this.#hasResult;
-        });
+        // Start building the capture into the readback target's format.
+        prepareCapture(ctx, this.#readRT);
+        this.#wrapOutCanvas(ctx, "nearest");
+        ctx.prepare({ wgsl: SHADERS.output });
     }
 
-    // Create (or recreate) the display texture and wrap it for sampling.
-    // We own the GL handle and upload into it manually, so context-loss
-    // rebuilds are our responsibility.
-    #createOutTexture(ctx: EffectContext): void {
-        const gl = ctx.gl;
-        const tex = gl.createTexture();
-        if (!tex) {
+    // Wrap the output canvas. After a lost context the host uploads it again.
+    #wrapOutCanvas(ctx: EffectContext, filter: "linear" | "nearest"): void {
+        if (!this.#outCanvas) {
             return;
         }
-        gl.bindTexture(gl.TEXTURE_2D, tex);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-        // Nearest mag so low resolutionScale upscales crisp, not blurry.
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
-        // 1×1 placeholder so the sampler is valid before the first upload.
-        gl.texImage2D(
-            gl.TEXTURE_2D,
-            0,
-            gl.RGBA,
-            1,
-            1,
-            0,
-            gl.RGBA,
-            gl.UNSIGNED_BYTE,
-            new Uint8Array([0, 0, 0, 0]),
-        );
-        gl.bindTexture(gl.TEXTURE_2D, null);
-        this.#outGLTex = tex;
-        this.#outTex = ctx.wrapTexture(tex, {
-            size: [this.#w || 1, this.#h || 1],
+        this.#outTex?.dispose();
+        this.#outTex = ctx.wrapTexture(this.#outCanvas, {
+            autoUpdate: false,
+            filter,
         });
+        this.#outFilter = filter;
+        this.#uploadPending = this.#hasResult;
     }
 
     // update() runs even while disabled (the chain only skips render); drop
@@ -474,18 +418,27 @@ export class JPEGGlitchEffect implements Effect {
             if (w !== this.#w || h !== this.#h) {
                 this.#resize(ctx, w, h);
             }
-            if (this.#shouldGlitch(ctx)) {
+            // Read back only once the capture can draw (WebGPU builds it
+            // in the background), or the glitch would latch a blank frame.
+            if (this.#shouldGlitch(ctx) && prepareCapture(ctx, this.#readRT)) {
                 this.#startGlitch(ctx);
             }
         }
 
+        // Linear when the output shrinks, nearest when it grows, so a low
+        // resolutionScale upscales crisp, not blurry.
+        const filter = w > ew || h > eh ? "linear" : "nearest";
+        if (filter !== this.#outFilter) {
+            this.#wrapOutCanvas(ctx, filter);
+        }
         if (this.#hasResult && this.#outTex) {
             // Upload the decoded canvas to the GPU only when it changed.
             if (this.#uploadPending) {
-                this.#uploadOutCanvas(ctx);
+                this.#outTex.update();
+                this.#uploadPending = false;
             }
             ctx.draw({
-                frag: FRAG_OUTPUT,
+                wgsl: SHADERS.output,
                 uniforms: { tex: this.#outTex },
                 target: ctx.target,
             });
@@ -496,7 +449,7 @@ export class JPEGGlitchEffect implements Effect {
 
     #passthrough(ctx: EffectContext): void {
         ctx.draw({
-            frag: FRAG_PASSTHROUGH,
+            wgsl: SHADERS.passthrough,
             uniforms: { src: ctx.src },
             target: ctx.target,
         });
@@ -624,30 +577,6 @@ export class JPEGGlitchEffect implements Effect {
         );
     }
 
-    // Upload the decoded glitch canvas into our display texture. FLIP_Y
-    // matches the framework's canvas-as-image convention so FRAG_OUTPUT
-    // (which samples by uvContent) shows it upright.
-    #uploadOutCanvas(ctx: EffectContext): void {
-        const gl = ctx.gl;
-        if (!this.#outGLTex || !this.#outCanvas) {
-            return;
-        }
-        gl.bindTexture(gl.TEXTURE_2D, this.#outGLTex);
-        gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
-        gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
-        gl.texImage2D(
-            gl.TEXTURE_2D,
-            0,
-            gl.RGBA,
-            gl.RGBA,
-            gl.UNSIGNED_BYTE,
-            this.#outCanvas,
-        );
-        gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
-        gl.bindTexture(gl.TEXTURE_2D, null);
-        this.#uploadPending = false;
-    }
-
     async #runGlitch(
         canvas: GlitchCanvas,
         w: number,
@@ -697,16 +626,10 @@ export class JPEGGlitchEffect implements Effect {
     }
 
     dispose(): void {
-        this.#restoreUnsub?.();
-        this.#restoreUnsub = null;
-        if (this.#gl && this.#outGLTex) {
-            this.#gl.deleteTexture(this.#outGLTex);
-        }
-        this.#outGLTex = null;
-        this.#gl = null;
         this.#uploadPending = false;
         this.#readRT?.dispose();
         this.#readRT = null;
+        this.#outTex?.dispose();
         this.#outTex = null;
         this.#srcCanvas = null;
         this.#srcCtx = null;

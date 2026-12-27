@@ -8,9 +8,7 @@ import type {
     EffectRenderTarget,
     EffectTexture,
 } from "@vfx-js/core";
-import glareDown from "./glsl/glare-down.js";
-import glareUp from "./glsl/glare-up.js";
-import { FRAG_PREFIX, GLSL_COMMON, PLAIN_VERT } from "./shader.js";
+import { PASSES } from "./passes.js";
 
 /** w_i ∝ exp(−σ_i/r): σ_i = size of a level-i texel in CSS px (div·2^i/DPR), r = glare radius in CSS px. Σ w_i = 1. */
 export function glareWeights(
@@ -27,10 +25,6 @@ export function glareWeights(
     const s = w.reduce((a, b) => a + b, 0);
     return w.map((x) => x / s);
 }
-
-const downFrag = (mode: number) =>
-    `${FRAG_PREFIX}\n#define GLARE_MODE ${mode}\n${GLSL_COMMON}\n${glareDown}`;
-const FRAG_UP = `${FRAG_PREFIX}\n${glareUp}`;
 
 interface Level {
     rt: EffectRenderTarget;
@@ -73,6 +67,25 @@ export class HoloGlare {
         }
     }
 
+    /** Starts building the chain's shaders for float targets like `like`; true once they are ready. */
+    static prepare(
+        ctx: EffectContext,
+        like: EffectRenderTarget,
+        startDiv: 2 | 4,
+    ): boolean {
+        const first = ctx.prepare({
+            wgsl: startDiv === 4 ? PASSES.glareQuarter : PASSES.glareHalf,
+            target: like,
+        });
+        const down = ctx.prepare({ wgsl: PASSES.glareDown, target: like });
+        const up = ctx.prepare({
+            wgsl: PASSES.glareUp,
+            target: like,
+            blend: "additive",
+        });
+        return first && down && up;
+    }
+
     get level0(): EffectRenderTarget | null {
         return this.levels[0]?.rt ?? null;
     }
@@ -96,29 +109,26 @@ export class HoloGlare {
             const L = this.levels[i];
             if (i === 0) {
                 ctx.draw({
-                    frag: downFrag(startDiv === 4 ? 1 : 0),
-                    vert: PLAIN_VERT,
+                    wgsl:
+                        startDiv === 4 ? PASSES.glareQuarter : PASSES.glareHalf,
                     target: L.rt,
                     uniforms: {
                         tSrc: src,
-                        uSrcTexel: [1 / srcW, 1 / srcH],
                         uSrcSize: [srcW, srcH],
-                        uSrcMin: [0, 0],
-                        uSrcMax: [1, 1],
+                        uTargetH: L.h,
                     },
                 });
             } else {
                 const S = this.levels[i - 1];
                 ctx.draw({
-                    frag: downFrag(2),
-                    vert: PLAIN_VERT,
+                    wgsl: PASSES.glareDown,
                     target: L.rt,
                     uniforms: {
                         tSrc: S.rt,
                         uSrcTexel: [1 / S.w, 1 / S.h],
-                        uSrcSize: [S.w, S.h],
                         uSrcMin: [0.5 / S.w, 0.5 / S.h],
                         uSrcMax: [(S.w - 0.5) / S.w, (S.h - 0.5) / S.h],
+                        uTargetH: L.h,
                     },
                 });
             }
@@ -127,8 +137,7 @@ export class HoloGlare {
             const S = this.levels[i];
             const D = this.levels[i - 1];
             ctx.draw({
-                frag: FRAG_UP,
-                vert: PLAIN_VERT,
+                wgsl: PASSES.glareUp,
                 target: D.rt,
                 blend: "additive",
                 uniforms: {
@@ -137,6 +146,7 @@ export class HoloGlare {
                     uSrcMin: [0.5 / S.w, 0.5 / S.h],
                     uSrcMax: [(S.w - 0.5) / S.w, (S.h - 0.5) / S.h],
                     uK: w[i] / Math.max(w[i - 1], 1e-30),
+                    uTargetH: D.h,
                 },
             });
         }

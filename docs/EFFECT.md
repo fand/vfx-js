@@ -476,6 +476,7 @@ Not on WebGPU; these throw a `[VFX-JS]` error: `vert` (GLSL; use
 `@vertex` in `wgsl`), `ctx.gl`, `wrapTexture(WebGLTexture)`,
 transitions and `capture()`. Use `ctx.createDataTexture()` and
 `ctx.capabilities` instead of raw `ctx.gl` uploads and queries.
+Every effect in `@vfx-js/effects` runs on WebGPU; none uses `ctx.gl`.
 
 ## Gotchas
 

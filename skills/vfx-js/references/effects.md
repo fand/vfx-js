@@ -449,7 +449,7 @@ class DesaturateEffect implements Effect {
 - Pipelines build in the background, so the page never freezes. Until the effect can draw a whole frame, the element shows as plain HTML. A frame where any draw is not ready is dropped whole.
 - Prepare every pipeline in `init` with `ctx.prepare()`: the effect then appears with all of them. To switch shaders later without a blink, keep drawing the old one until `ctx.prepare(next)` returns `true`.
 - Not on WebGPU (throws a `[VFX-JS]` error): `vert` (GLSL; use `@vertex` in `wgsl`), `ctx.gl`, `wrapTexture(WebGLTexture)`, transitions, `capture()`.
-- Every built-in effect runs on WebGPU except `ParticleEffect`, `ParticleExplodeEffect`, `SwirlParticleEffect`, `LightStreakEffect`, `JPEGGlitchEffect` and `HoloEffect`.
+- Every built-in effect runs on WebGPU. None uses `ctx.gl`.
 - `EffectWgslModule` (experimental, for built-in effects): WGSL plus GLSL (`EffectGlsl`: the fragment shader, or `{ vert, frag }` with a `@vertex`) that the `@vfx-js/effects` build makes from it with naga. Pass it as `wgsl` with no `frag`; WebGL loads its GLSL on first use and shows the element as HTML until then. Don't write one by hand: the GLSL follows build conventions that may change. User effects give `frag` and `wgsl` strings.
 
 ### Rules

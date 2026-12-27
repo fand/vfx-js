@@ -332,9 +332,40 @@ Effect API, step 4a: the remaining fullscreen effects and the shader presets in 
   - WebGL compile and link, generated vs hand-written GLSL (salted, new browser, median of 3): 0.95–1.08 times for single-shader effects and presets.
   - App bundle (esbuild, minified): the entry chunk shrinks from 163.3 KB to 147.4 KB (50.0 to 47.0 KB gzipped). A page with `shader: "rgbShift"` loads 6.0 KB more on WebGL (2.5 KB gzipped: the preset's WGSL and GLSL and the shared preset code) and 2.8 KB on WebGPU (1.4 KB).
 
+Effect API, step 4b: the last effects in WGSL (done). Every effect in `@vfx-js/effects` runs on WebGPU, and none uses `ctx.gl`.
+
+- Converted, hand-written GLSL and raw GL deleted: `LightStreakEffect`, `ParticleExplodeEffect`, `ParticleEffect`, `JPEGGlitchEffect`, `SwirlParticleEffect`, `HoloEffect` (and `holo/static`). No core API was added.
+  - Uploads: `ParticleEffect`'s spawn table, `SwirlParticleEffect`'s field, spawn table and palette are `createDataTexture`s with `update()`; `JPEGGlitchEffect` uploads its canvas with `wrapTexture(canvas, { autoUpdate: false })`.
+  - `SwirlParticleEffect` reads `capabilities.maxTextureSize` and `float32Filterable` / `float32Blendable`. Its fireflies (sized points) are instanced quads of the same size in px; the 1 px spawn points of `ParticleEffect` stay points.
+  - `HoloEffect`'s quality tier reads `capabilities.renderer`. On the M4 Max it reports `ANGLE (Apple, ANGLE Metal Renderer: Apple M4 Max, Unspecified Version)` on WebGL and `apple metal-3` on WebGPU; both give the high tier (an `apple` vendor now counts as high).
+  - Holo has one shader per material and tier (`shaders/holo-<material>.wgsl.ts`, `glslChunks`), built when first used. Its WGSL keeps holospot's bottom-up card space, so the WebGL picture stays.
+  - Variants: each effect prepares what its params draw and keeps drawing the current shader until the next is ready. `ParticleExplodeEffect` starts building its burst shaders after `init()` and holds a burst until they are ready, so WebGL compiles them at the first burst, as before.
+  - Startup on WebGL is as before: `SwirlParticleEffect` declares its output pass only on WebGPU and stays transparent until the shape is ready; `HoloEffect` shows the element until its shaders load, then the whole effect.
+- Picture changes:
+  - `ParticleEffect`: the old raw `texSubImage2D` upload lost most fresh spawns, so fewer particles showed, mostly near the pointer. The same old shaders with only the upload switched to `createDataTexture` draw the new picture exactly. The new picture follows the code: particles spawn within `radius` of the pointer.
+  - Sized sprites (`SwirlParticleEffect` fireflies) rasterize as quads instead of points: edge pixels differ, size and position do not.
+  - MSAA edges differ between backends: WebGL stores targets bottom-up, so the GPU's 4-sample pattern lands mirrored on the content. Coverage, size and position agree.
+- Stories: `driveVrt` waits for the shaders to load before its fixed steps; generated GLSL loads after `add()`, and frames before that are dropped.
+- Measured (M4 Max, Chrome headless on Metal, 1000×700 at pixel ratio 2, a new browser per run, 3 runs; frame time is GPU-complete, 15 samples of 30 frames):
+
+  | Effect | frame, WebGL before / after / WebGPU | WebGL compile+link, before / after | WebGL first-frame gap, before / after |
+  | --- | --- | --- | --- |
+  | `LightStreakEffect` | 1.20–1.24 / 1.20–1.22 / 1.19 ms | 130–229 / 133–134 ms | 207–303 / 211–214 ms |
+  | `ParticleExplodeEffect` | 0.16–0.17 / 0.16–0.17 / 0.09 ms | 34–35 / 34–35 ms | 62–71 / 62–74 ms |
+  | `ParticleEffect` | 1.63–1.65 / 1.62–1.67 / 1.59–1.62 ms | 129–134 / 131–136 ms | 197–212 / 211–219 ms |
+  | `JPEGGlitchEffect` | 0.09 / 0.09 / 0.09–0.10 ms | 40–41 / 35–36 ms | 74–85 / 70–82 ms |
+  | `SwirlParticleEffect` | 1.19–1.21 / 1.13 / 0.91–0.93 ms | 455–467 / 470–476 ms | 533–548 / 530–543 ms |
+  | `HoloEffect`, default | 1.95 / 2.67 / 1.73 ms | 524 / 574 ms | 930 / 955 ms |
+  | `HoloEffect`, sparkle high | 4.75 / 5.44 / 4.98 ms | | |
+  | `HoloEffect`, prism medium | 2.00 / 2.73 / 1.75 ms | | |
+
+  - Open: `HoloEffect` on WebGL is 15–37 % slower than its hand-written GLSL, from naga's GLSL (the same WGSL on WebGPU is faster than the old WebGL, apart from sparkle high at +5 %). Rewriting naga's `loop_init` loops into `for` loops in the patch takes prism and the default to +18 %, and makes sparkle worse; not adopted.
+  - On WebGPU no effect drops a frame at start (max rAF gap 20–40 ms); the element shows as HTML while the pipelines build (up to 175 ms; Holo 540 ms).
+  - Generated GLSL: Holo 148–245 KB per material and tier (hand-written: 42–50 KB), half of it the vertex stage, which naga fills with every function in the module.
+- Compute shaders would help the `ParticleEffect` advect and spawn scatter, the `ParticleExplodeEffect` position update, and the `SwirlParticleEffect` sim, attribute, history and shadow-blur passes.
+
 Then the rest:
 
-- Effects that call `ctx.gl` directly need a rewrite: particle, swirl-particle, jpeg-glitch, glass, `_holo`. The API they need is in place (step 3).
 - Move simulations to compute shaders.
   Each compute effect needs a WebGL2 answer: keep the old code, do nothing, or throw.
 - Transitions and capture on WebGPU.

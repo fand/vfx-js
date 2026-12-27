@@ -1,9 +1,9 @@
 // A2-1 Sky Sparkle (holospot engine/materials/sparkle.ts, MIT © 2026 Dmitry Kurash): an embossed holographic
 // sparkle film — irregular dots on two jittered lattices sharing one grating, blue-dyed specks, a sand-matte aluminium
 // base, under a sky-blue short-pass lacquer. The pure conversions live in physics/sparkle.ts.
-import glitter from "../glsl/glitter.js";
-import fragmentMain from "../glsl/holo-sparkle.js";
-import sparkleGlsl from "../glsl/sparkle.js";
+import { wgslChunkModules } from "../../_wgsl-module.js";
+import { glsl } from "../../shaders/holo-sparkle.glsl.js";
+import { wgsl } from "../../shaders/holo-sparkle.wgsl.js";
 import {
     lobeAreaFactor,
     SPECK_SIZE_MOMENT,
@@ -40,8 +40,7 @@ function speckTints(values: ParamValues): Float32Array {
 
 export const sparkle: MaterialDef = {
     id: "sparkle",
-    fragmentMain,
-    extraChunks: [glitter, sparkleGlsl],
+    shaders: wgslChunkModules(wgsl, glsl),
 
     uniforms(values: ParamValues): Uniforms {
         const f = sparkleFieldOf(values);
@@ -106,10 +105,6 @@ export const sparkle: MaterialDef = {
             uLayers: 0,
             uInvDRange: [0, 0],
         };
-    },
-
-    defines(): Record<string, string | number> {
-        return {};
     },
 
     // Three families (dots, haze, grating specks) with their own depths.

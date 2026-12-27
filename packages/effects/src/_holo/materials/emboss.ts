@@ -6,13 +6,14 @@
 // needs the volume-hologram assets and is not ported, nor is the multi-element document (`emboss.doc`). The element
 // is the picture printed on the paper (holospot's `emboss.print`), so the print is always on.
 //
-// The paper chunk is PAPER below (the print read from the element or emboss.print). The textures (logo distance field, paper maps) are built and uploaded by ../emboss-assets.ts; this module holds the
-// uniform conversions of the panel values.
+// The shaders are ../../shaders/holo-emboss.wgsl.ts (the print read from the element or emboss.print). The textures
+// (logo distance field, paper maps) are built and uploaded by ../emboss-assets.ts; this module holds the uniform
+// conversions of the panel values.
 
+import { wgslChunkModules } from "../../_wgsl-module.js";
+import { glsl } from "../../shaders/holo-emboss.glsl.js";
+import { wgsl } from "../../shaders/holo-emboss.wgsl.js";
 import { EmbossAssets } from "../emboss-assets.js";
-import embossGlsl from "../glsl/emboss.js";
-import fragmentMain from "../glsl/holo-emboss.js";
-import paper from "../glsl/paper.js";
 import {
     EMBOSS_PROFILES,
     type EmbossProfile,
@@ -20,13 +21,7 @@ import {
 } from "../physics/emboss.js";
 import { PAPER_N, PAPER_TILE_MM } from "../scene/paper-maps.js";
 import { linearOfHex } from "../settings.js";
-import { replaceExact } from "../shader.js";
-import type {
-    GratingSummary,
-    ParamValues,
-    TierConfig,
-    TintInputs,
-} from "../types.js";
+import type { GratingSummary, ParamValues, TintInputs } from "../types.js";
 import {
     DEG,
     type MaterialDef,
@@ -34,14 +29,6 @@ import {
     selectParam,
     type Uniforms,
 } from "./build.js";
-
-/** paper.glsl for vfx-js: the printed picture (uPrintTex, three's sRGB texture) is the element (holoPrintSample). */
-const PAPER = replaceExact(
-    paper,
-    "vec4 c = textureGrad(uPrintTex, clamp(uv, 0.0, 1.0), dx, dy);",
-    "vec4 c = holoPrintSample(clamp(uv, 0.0, 1.0), dx, dy);",
-    "paper print",
-);
 
 export const FOIL_TYPES = [
     "rainbow",
@@ -83,17 +70,6 @@ export const FOIL_GRATING = {
     roughnessDeg: 0.25,
 } as const;
 
-/** vfx-js port: the coverage of a ground-less card (HOLO_CLEAR_PAPER): the logo's inside, anti-aliased. */
-const CLEAR_PAPER = `
-#ifdef HOLO_CLEAR_PAPER
-float holoPaperAlpha() {
-  float d = logoFetch(vHoloUv * uCardSizeMm, 0.0).x;
-  float w = max(fwidth(d), 1e-4);
-  return smoothstep(-w, w, d);
-}
-#endif
-`;
-
 const clamp = (x: number, lo: number, hi: number) =>
     Math.min(Math.max(x, lo), hi);
 const pitchNm = (v: ParamValues) =>
@@ -130,8 +106,7 @@ export const emboss: MaterialDef = {
         createAssets: () => new EmbossAssets(),
         paperKey,
     },
-    fragmentMain,
-    extraChunks: [PAPER, embossGlsl, CLEAR_PAPER],
+    shaders: wgslChunkModules(wgsl, glsl),
 
     uniforms(values: ParamValues): Uniforms {
         // ---- logo relief (the placement, in CSS px of the element, is HoloEffect's: uLogoXf, uLogoW)
@@ -222,16 +197,6 @@ export const emboss: MaterialDef = {
                 Math.max(Math.round(numParam(values, "emboss.seed", 7)), 0) >>>
                 0,
             uFoilBump: clamp(numParam(values, "emboss.foilBump", 0.25), 0, 1),
-        };
-    },
-
-    // Parallax and shadow steps, paper lookups: full on high, lighter on medium, minimal on low (phones).
-    defines(tier: TierConfig): Record<string, string | number> {
-        const t = tier.tier;
-        return {
-            EMB_POM_STEPS: t === "high" ? 16 : t === "medium" ? 10 : 6,
-            EMB_SHADOW_STEPS: t === "high" ? 12 : t === "medium" ? 8 : 5,
-            PAPER_LAYERS: t === "low" ? 1 : 2,
         };
     },
 
