@@ -139,12 +139,11 @@ export class CompiledGeometry implements BackendGeometry, Restorable {
         this.vao = vao;
         gl.bindVertexArray(vao);
 
-        const programHandle = this.#program.program;
         let vertexCountFromPosition: number | null = null;
 
         for (const [name, descriptor] of Object.entries(this.#geo.attributes)) {
             const attr = normalizeAttribute(name, descriptor);
-            const loc = gl.getAttribLocation(programHandle, attr.name);
+            const loc = this.#program.attributeLocation(attr.name);
             if (loc < 0) {
                 // Attribute isn't declared in this program; skip silently.
                 continue;

@@ -110,3 +110,43 @@ fn main() -> @location(0) vec4f {
     return vec4f(0.0);
 }
 `;
+
+const FULLSCREEN_TRIANGLE = /* wgsl */ `
+struct FullscreenOut {
+    @builtin(position) position: vec4f,
+    @location(0) uv: vec2f,
+};
+
+@vertex
+fn vs(@builtin(vertex_index) i: u32) -> FullscreenOut {
+    let uv = vec2f(f32((i << 1u) & 2u), f32(i & 2u));
+    return FullscreenOut(vec4f(uv * vec2f(2.0, -2.0) + vec2f(-1.0, 1.0), 0.0, 1.0), uv);
+}
+`;
+
+/**
+ * Downsamples one mip level into the next.
+ * @internal
+ */
+export const WGSL_MIP_BLIT = /* wgsl */ `${FULLSCREEN_TRIANGLE}
+@group(0) @binding(0) var src: texture_2d<f32>;
+@group(0) @binding(1) var srcSampler: sampler;
+
+@fragment
+fn fs(in: FullscreenOut) -> @location(0) vec4f {
+    return textureSampleLevel(src, srcSampler, in.uv, 0.0);
+}
+`;
+
+/**
+ * Copies sample 0 of a multisampled depth texture, as a WebGL depth blit does.
+ * @internal
+ */
+export const WGSL_DEPTH_RESOLVE = /* wgsl */ `${FULLSCREEN_TRIANGLE}
+@group(0) @binding(0) var depthSamples: texture_depth_multisampled_2d;
+
+@fragment
+fn fs(in: FullscreenOut) -> @builtin(frag_depth) f32 {
+    return textureLoad(depthSamples, vec2i(in.position.xy), 0);
+}
+`;

@@ -33,6 +33,7 @@ Docs: https://amagi.dev/vfx-js/ Â· Examples: https://amagi.dev/vfx-js/examples Â
 | Prebuilt effects, chains, or reusable effect classes | `vfx.add(el, { effect })` | [references/effects.md](references/effects.md) |
 | 3D meshes with depth test and MSAA | `createRenderTarget({ depth: true, samples: 4 })` + `ctx.draw({ depthTest: true })` | [references/effects.md](references/effects.md#3d-geometry-depth-and-msaa) |
 | Write several targets in one draw (GPGPU) | `ctx.draw({ target: [a, b] })` + `layout(location = i) out` | [references/effects.md](references/effects.md#multiple-render-targets) |
+| Upload typed data (lookup tables, particle state) | `ctx.createDataTexture(data, { size })` | [references/effects.md](references/effects.md#context) |
 | Effect over the whole page | `new VFX({ postEffect })` | [references/shader.md](references/shader.md) |
 | Tabs, carousels, page transitions | `vfx.addTransition(el)` / `<VFXTransition>` | [references/transitions.md](references/transitions.md) |
 | Your own transition | `class X extends ShaderTransition` | [references/transitions.md](references/transitions.md) |

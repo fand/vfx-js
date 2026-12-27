@@ -143,8 +143,6 @@ Effect API, step 1 (done): fullscreen-quad effects on WebGPU.
 
 Effect API, next steps:
 
-- `@vertex` in the `wgsl` module, custom geometry, depth, cull, several targets, mipmaps and `readPixels` on WebGPU.
-- `ctx.device` for low-level work.
 - Check Safari 26 before this API is fixed.
 
 Effect API, step 2 (done): WGSL as the one source of built-in effects, GLSL made by naga.
@@ -191,13 +189,65 @@ Effect API, step 2 (done): WGSL as the one source of built-in effects, GLSL made
 
 Not done in step 2: core's shader presets, Bubble and Glass.
 
+Effect API, step 3 (done): the remaining GPU features, on both backends, from one WGSL source.
+
+What the effects that still need porting use (effects already in WGSL left out):
+
+| Effect | Effect API features | Raw `ctx.gl` | Becomes |
+| --- | --- | --- | --- |
+| `BubbleEffect` | `wrapTexture`, `textureLod`, `texelFetch` | RGBA32F nearest data textures from `Float32Array` (sphere/cell/index grids, the thin-film LUT), re-uploaded with `texSubImage2D` each drift step; via `_scene3d`: RGBA16F SDF, RGBA16F palette with its own mip levels | `createDataTexture` (with `mipmaps` for the palette), `update()` |
+| `GlassEffect` | `samples`, `wrapTexture`, `readPixels` (via `_source`) | RGBA32F SDF and relief from `Float32Array`; `_scene3d` palette as above | `createDataTexture` |
+| `SwirlParticleEffect` | `vert`, `geometry` (points, instancing, `drawRange`), `depth`, `depthTest`, `depthWrite`, `samples`, several targets, `texelFetch`, `textureLod` | RGBA16F SDF, RGBA32F spawn table, RGBA8 palette (`texSubImage2D` on change); `MAX_TEXTURE_SIZE`; `OES_texture_float_linear` | `createDataTexture`, `capabilities.maxTextureSize` / `float32Filterable`; sized points become instanced quads |
+| `ParticleEffect` | `vert`, `geometry` (points, instancing), `texelFetch` | RGBA32F spawn texture, `texSubImage2D` per frame; `gl.POINTS` spawn pass of 1 px points | `createDataTexture` + `update()`; the 1 px points stay points |
+| `JpegGlitchEffect` | `readPixels`, `wrapTexture` | RGBA8 texture uploaded from a canvas with `UNPACK_FLIP_Y` | `wrapTexture(canvas, { autoUpdate: false })` + `update()` |
+| `HoloEffect` | `vert` (glare passes), `samples`, `mipmap`, `readPixels`, `texelFetch`, `textureLod`, `textureGrad` | `getExtension("WEBGL_debug_renderer_info")` / `RENDERER` for its quality tier | `capabilities.renderer`; spectral arrays and the env cube are already 2D atlases |
+| `LightStreakEffect`, `ParticleExplodeEffect` | `vert`, `geometry`, instancing, `gl_InstanceID`, `texelFetch` | none | `@vertex` + `geometry` |
+| `AsciiEffect`, `MatrixEffect` | `wrapTexture` (atlas canvas) | none | as they are |
+| `PixelSortEffect`, `BadJpegEffect` | `texelFetch` | none | as they are |
+
+No effect needs integer textures, 2D arrays, 3D or cube textures, `gl_FragDepth`, `gl_PointCoord` on WebGPU, stencil, or blits of regions.
+
+Added to the Effect API:
+
+- A `@vertex` entry point in the `wgsl` module replaces the library's vertex stage. The draw then needs `geometry`; without `@vertex`, custom geometry throws on both backends.
+  - Attributes match the `@location` inputs by name (parameters or struct members), as GLSL `in` names do.
+  - The stage writes WebGPU clip space: y up, z in 0..1, CCW front faces.
+  - The library's values reach it by name through the group 0 struct, as in the fragment stage (`contentRectUv`, `srcRectUv`). Group 1 stays private.
+  - On WebGPU the backend renames the user's entry point to a plain function and adds `vfx_vertex_main`, which calls it and maps the clip position into the viewport clipped to the target (`p.xy * quad.xy + quad.zw * p.w`, the same `quad` the library stage uses). The module's group 0 is visible to both stages.
+  - The build runs naga on the `@vertex` too (`--keep-coordinate-space`) and writes `{ vert, frag }`. The vertex patch flips texture reads like the fragment patch, names textures after the WGSL, wraps `main` to map clip z to GL's -1..1 (`z' = 2z - w`, so both backends clip and store the same depth) and sets `gl_PointSize = 1.0` (WebGPU points are 1 px; GLSL leaves it undefined). Position, `front_facing` and cull then agree on the canvas and on targets, with no y flip.
+  - The fragment patch takes any inputs when the module has a `@vertex`, and outputs `@location(0..n-1)`.
+  - WebGL binds the generated attributes by location from the WGSL reflection; each stage's copy of the uniform block binds to the same buffer.
+- `EffectGeometry` on WebGPU: vertex buffers per attribute (rows padded to 4 bytes), `uint16`/`uint32` indices, instancing, `drawRange`, and all four modes (`point-list` is 1 px). 8- and 16-bit attributes with 3 components throw: WebGPU has no such format.
+  - Sized points (`SwirlParticleEffect`) become instanced quads in the effect: 6 vertices per instance, the corner from `vertex_index`.
+- Depth: `depth24plus` (WebGL: `DEPTH_COMPONENT24`), attached only to draws that test or write depth. `depthWrite` without `depthTest` is compare `always`, as on WebGL.
+  - `rt.depthTexture` binds as `unfilterable-float`, read with `textureLoad`. A texture declared with no `<name>Sampler` binds that way, so data textures of any float format and depth read the same.
+  - With `samples: 4`, a depth resolve pass copies sample 0 into the sampled depth texture when it is read after a draw, as WebGL's depth blit does.
+- Several targets: one pipeline target per member, depth from the first member that has it.
+- MSAA: draws go into a 4-sample texture with the target's texture as `resolveTarget`, so each pass resolves. `rg32f` can't take 4 samples and throws.
+- Mipmaps: targets get a full chain; generation is a blit chain of render passes. The mip filter follows the min filter, as on WebGL.
+- `ctx.readPixels()` on WebGPU: `copyTextureToBuffer` recorded where it is called (in the open batch or frame), then `mapAsync` after the frame's submit. A dropped batch keeps its reads: the copy is recorded again outside the batch. Outside a frame the copy is submitted at once. Rows are top-down already; formats unpack to RGBA (BGRA canvas swapped, halves decoded, missing channels 0, alpha 1). Cancel and settle work as on WebGL, and a lost device rejects pending reads.
+- `ctx.createDataTexture(data, { size, format, filter, wrap, mipmaps })` (`rgba8`, `rgba16f`, `rgba32f`): the texture keeps the array; `update()` uploads it again, and a restore does too. WebGL uploads with `UNPACK_FLIP_Y_WEBGL`, so row 0 is row 0 for `textureLoad` on both backends.
+  - WebGPU uploads with `queue.writeTexture` when the texture is bound, so an update between two draws of one frame reaches both. Update at most once per frame, before the draws that read it.
+- `ctx.capabilities`: `maxTextureSize`, `maxDrawTargets`, `float32Filterable`, `float32Blendable`, `renderer`.
+- Internal passes that build async (mip blits, the depth resolve) drop the frame like a draw whose pipeline is not built, so the element shows as HTML. Their pipelines start building when such a target is made.
+- Pipeline identity: blend, every target format, sample count, topology and strip index format, the vertex buffer layout (location, format, stride, step mode per attribute), depth write and compare, and cull. `ctx.prepare()` derives all of it from the draw options and target handles, target arrays included.
+- Device loss rebuilds data textures (from the kept arrays), depth, MSAA and mip targets, geometry buffers and the internal pipelines.
+- `ctx.device` is not exposed. After the above, no built-in effect needs raw device access. Decide it with compute shaders.
+
+Measured (M4 Max, Chrome headless on Metal):
+
+- `textureGrad` in the patch: correct. With 16x anisotropic filtering, stripes along one diagonal and the major gradient along it or across it, the patched GLSL matches WebGPU exactly (mean diff 0 in every quadrant). The same GLSL without the component flips swaps sharp and blurred quadrants (mean diff 110/255). With isotropic filtering the sign can't show: the LOD only uses the gradient lengths.
+
+Compute shaders would help `ParticleEffect`, `SwirlParticleEffect` and `FluidEffect` (state updates, scatter writes such as the 1 px spawn pass), `BubbleEffect`'s foam grid build, and `PixelSortEffect`.
+
 Rules for the WebGL backend:
 
 - One orientation for all data: textures and targets are bottom-up, as before.
   Hand-written GLSL and generated GLSL share them, with no flip pass between the two.
-- Every upload sets `UNPACK_FLIP_Y_WEBGL`, so row 0 of an image is row 0 in WGSL. A future data-texture upload path must set it for typed arrays too.
+- Every upload sets `UNPACK_FLIP_Y_WEBGL`, so row 0 of an image or a data texture is row 0 in WGSL.
 - Each draw of generated GLSL sets the target height uniform for the `gl_FragCoord` helper.
 - The vertex stage for generated GLSL leaves the clip position alone and gives uv with y = 0 at the top.
+- A vertex stage generated from a `@vertex` leaves x and y alone and maps z from 0..1 to -1..1.
 
 Rule for shaders:
 
@@ -221,7 +271,7 @@ To measure with them:
 Then the rest:
 
 - Shader presets and the other effects.
-- Effects that call `ctx.gl` directly need a rewrite: particle, swirl-particle, jpeg-glitch, `_scene3d`, `_holo`.
+- Effects that call `ctx.gl` directly need a rewrite: particle, swirl-particle, jpeg-glitch, `_scene3d`, `_holo`. The API they need is in place (step 3).
 - Move simulations to compute shaders.
   Each compute effect needs a WebGL2 answer: keep the old code, do nothing, or throw.
 - Transitions and capture on WebGPU.
@@ -239,7 +289,6 @@ Then the rest:
 ## Open questions
 
 - Whether the struct reader in PR 1 is enough for user WGSL. It does not take nested structs or field attributes.
-- The sign of the `textureGrad` gradients in the patch is reasoned, not measured. No test so far can tell a wrong sign; it needs mipmaps on WebGPU.
 - esbuild writes a chunk for the GLSL of every effect in `@vfx-js/effects`, unused ones too: it keeps dynamic imports of modules it shook out. They are never loaded, but they sit in the output folder.
 - Whether the WebGL2 fallback of Bubble and Glass keeps the hand-written GLSL, if the generated one freezes too long.
 - Safari WebGPU and Windows behavior.

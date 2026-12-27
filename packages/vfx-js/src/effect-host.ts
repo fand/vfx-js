@@ -7,8 +7,10 @@ import type {
     BackendTargetGroup,
     BackendTexture,
     BlendMode,
+    DataTextureFormat,
     DrawState,
     PendingRead,
+    PipelineOpts,
     PixelRect,
     TargetFormat,
     TextureWrap,
@@ -29,6 +31,7 @@ import type {
     EffectBlitOpts,
     EffectClearOpts,
     EffectContext,
+    EffectDataTextureOpts,
     EffectDims,
     EffectDrawOpts,
     EffectGeometry,
@@ -122,23 +125,28 @@ function isTargetList(
     return Array.isArray(target);
 }
 
-function unsupportedOnWebGPU(feature: string): Error {
-    return new Error(
-        `[VFX-JS] ${feature} is not supported on the WebGPU backend yet.`,
-    );
-}
-
 /**
- * A pipeline an effect prepared in `init()`.
+ * What a draw's pipeline needs besides its program.
  * `blend: null` takes the stage output's default, which depends on where the
  * stage sits: `"premultiplied"` on the canvas, `"none"` elsewhere.
  */
-type DeclaredPipeline = {
+type PipelineSpec = {
+    blend: BlendMode | null;
+    formats: TargetFormat[];
+    opts: PipelineOpts;
+};
+
+/** A pipeline an effect prepared in `init()`. */
+type DeclaredPipeline = PipelineSpec & {
     /** Null while the program's GLSL loads (WebGL, generated GLSL). */
     program: () => BackendProgram | null;
-    blend: BlendMode | null;
-    format: TargetFormat;
 };
+
+const DATA_FORMATS: readonly DataTextureFormat[] = [
+    "rgba8",
+    "rgba16f",
+    "rgba32f",
+];
 
 function isWgslModule(
     wgsl: EffectPrepareOpts["wgsl"],
@@ -416,8 +424,13 @@ export class EffectHost {
             dims: initialDims,
             quad: EFFECT_QUAD_TOKEN,
             backend: backend.shaderLanguage === "wgsl" ? "webgpu" : "webgl",
+            get capabilities() {
+                return backend.capabilities;
+            },
             prepare: (opts) => this.#prepare(opts),
             createRenderTarget: (opts) => this.#createRenderTarget(opts),
+            createDataTexture: (data, opts) =>
+                this.#createDataTexture(data, opts),
             releaseGeometry: (geo) => this.#geometries.release(geo),
             wrapTexture: (source, opts) => this.#wrapTexture(source, opts),
             draw: (opts) => this.#draw(opts),
@@ -524,12 +537,17 @@ export class EffectHost {
                 continue;
             }
             const blend = d.blend ?? stageBlend(output);
-            const built = this.#backend.prepare(program, blend, [d.format]);
+            const built = this.#backend.prepare(
+                program,
+                blend,
+                d.formats,
+                d.opts,
+            );
             if (built && d.blend === null) {
                 // Build the other routing next, so moving the stage
                 // (a post effect turning on) does not wait.
                 const other = blend === "none" ? "premultiplied" : "none";
-                this.#backend.prepare(program, other, [d.format]);
+                this.#backend.prepare(program, other, d.formats, d.opts);
             }
             ready = built && ready;
         }
@@ -657,13 +675,14 @@ export class EffectHost {
                 dispose: () => bb.dispose(),
             };
             if (mipmap) {
-                resolver.regenerateMipmaps = () => bb.target.generateMipmaps();
+                resolver.regenerateMipmaps = () =>
+                    this.#ran(bb.target.generateMipmaps());
                 resolver.mipmapAutoRegen = mipmapAutoRegen;
             }
             if (depth) {
                 // Each side owns a depth texture; return the read side's.
                 resolver.getDepthTexture = () => {
-                    bb.read.resolveDepth();
+                    this.#ran(bb.read.resolveDepth());
                     return bb.read.depthTexture as BackendTexture;
                 };
             }
@@ -692,13 +711,14 @@ export class EffectHost {
                 dispose: () => fb.dispose(),
             };
             if (mipmap) {
-                resolver.regenerateMipmaps = () => fb.generateMipmaps();
+                resolver.regenerateMipmaps = () =>
+                    this.#ran(fb.generateMipmaps());
                 resolver.mipmapAutoRegen = mipmapAutoRegen;
             }
             const depthTexture = fb.depthTexture;
             if (depthTexture) {
                 resolver.getDepthTexture = () => {
-                    fb.resolveDepth();
+                    this.#ran(fb.resolveDepth());
                     return depthTexture;
                 };
             }
@@ -715,6 +735,95 @@ export class EffectHost {
             this.#autoResizeRTs.push(owned);
         }
         return handle;
+    }
+
+    /**
+     * Note an internal pass (mips, depth resolve) that could not run yet:
+     * the frame is dropped, as for a draw whose pipeline is not built.
+     */
+    #ran(ok: boolean): void {
+        if (!ok) {
+            this.#frameSkipped = true;
+        }
+    }
+
+    #createDataTexture(
+        data: Uint8Array | Float32Array,
+        opts: EffectDataTextureOpts,
+    ): EffectTexture {
+        const [width, height] = opts.size;
+        const format =
+            opts.format ?? (data instanceof Uint8Array ? "rgba8" : "rgba32f");
+        if (!DATA_FORMATS.includes(format)) {
+            throw new Error(
+                `[VFX-JS] Unknown data texture format "${format}". Use one of: ${DATA_FORMATS.join(", ")}.`,
+            );
+        }
+        const wantBytes = format === "rgba8";
+        if (
+            wantBytes !== data instanceof Uint8Array ||
+            !(wantBytes || data instanceof Float32Array)
+        ) {
+            throw new Error(
+                `[VFX-JS] createDataTexture(): ${format} takes a ${wantBytes ? "Uint8Array" : "Float32Array"}.`,
+            );
+        }
+        if (
+            !Number.isInteger(width) ||
+            !Number.isInteger(height) ||
+            width < 1 ||
+            height < 1 ||
+            data.length < width * height * 4
+        ) {
+            throw new Error(
+                `[VFX-JS] createDataTexture(): size [${width}, ${height}] needs ${Math.max(0, width * height * 4)} values; got ${data.length}.`,
+            );
+        }
+        const levels = opts.mipmaps ?? [];
+        levels.forEach((level, i) => {
+            const w = Math.max(1, width >> (i + 1));
+            const h = Math.max(1, height >> (i + 1));
+            if (
+                level.constructor !== data.constructor ||
+                level.length < w * h * 4
+            ) {
+                throw new Error(
+                    `[VFX-JS] createDataTexture(): mip level ${i + 1} needs a ${data.constructor.name} of ${w * h * 4} values.`,
+                );
+            }
+        });
+        const texture = this.#backend.createDataTexture(
+            { data, width, height, format, levels },
+            opts.filter ?? "nearest",
+        );
+        const wrap = normalizeWrap(opts.wrap);
+        texture.wrapS = wrap[0];
+        texture.wrapT = wrap[1];
+        this.#ownedTextures.push(texture);
+        let disposed = false;
+        const dispose = () => {
+            if (disposed) {
+                return;
+            }
+            disposed = true;
+            const i = this.#ownedTextures.indexOf(texture);
+            if (i !== -1) {
+                this.#ownedTextures.splice(i, 1);
+            }
+            texture.dispose();
+        };
+        const update = () => {
+            if (!disposed) {
+                texture.needsUpdate = true;
+            }
+        };
+        return makeEffectTexture(
+            () => texture,
+            () => width,
+            () => height,
+            dispose,
+            update,
+        );
     }
 
     #resolveSamples(samples: number | undefined): 1 | 4 {
@@ -765,14 +874,14 @@ export class EffectHost {
         if (this.#backend.isLost) {
             return Promise.reject(
                 new Error(
-                    "[VFX-JS] readPixels() was called while the WebGL context is lost.",
+                    "[VFX-JS] readPixels() was called while the GPU context is lost.",
                 ),
             );
         }
         // A lost context kills the buffer and the fence: reject what is pending.
         this.#lostUnsub ??= this.#backend.onLost(() =>
             this.#cancelReads(
-                "[VFX-JS] readPixels() was cancelled: the WebGL context was lost.",
+                "[VFX-JS] readPixels() was cancelled: the GPU context was lost.",
             ),
         );
         const fb = resolveRt(target).getReadFbo();
@@ -1074,7 +1183,8 @@ export class EffectHost {
                 this.#declared.push({
                     program: () => this.#programCache.getModule(module),
                     blend: null,
-                    format: "canvas",
+                    formats: ["canvas"],
+                    opts: {},
                 });
             }
             return this.#programCache.getModule(module) !== null;
@@ -1083,25 +1193,96 @@ export class EffectHost {
         if (!program) {
             return false;
         }
-        const target = isTargetList(opts.target) ? opts.target[0] : opts.target;
+        const spec = this.#pipelineSpec(opts);
+        if (!spec) {
+            return false;
+        }
+        if (this.#phase === "init") {
+            this.#declared.push({ ...spec, program: () => program });
+        }
+        return this.#backend.prepare(
+            program,
+            spec.blend ?? stageBlend(this.#mutCtx.target),
+            spec.formats,
+            spec.opts,
+        );
+    }
+
+    /**
+     * Pipeline state a draw with `opts` needs, from its target handles:
+     * formats, samples, depth, cull and geometry. Null for a target list
+     * the draw would skip.
+     */
+    #pipelineSpec(opts: EffectPrepareOpts): PipelineSpec | null {
+        const geometry =
+            opts.geometry && !isEffectQuad(opts.geometry)
+                ? (opts.geometry as EffectGeometry)
+                : null;
+        const list = isTargetList(opts.target) ? opts.target : null;
+        if (list && list.length > 1) {
+            const resolvers = this.#validateTargets(list);
+            if (!resolvers) {
+                return null;
+            }
+            const fbs = resolvers.map((r) => r.getWriteFbo());
+            const hasDepth = resolvers.some((r) => !!r.getDepthTexture);
+            return this.#spec(
+                opts.blend ?? "none",
+                fbs,
+                hasDepth,
+                opts,
+                geometry,
+            );
+        }
+        const target = (list ? list[0] : opts.target) as
+            | EffectRenderTarget
+            | null
+            | undefined;
         const isStageOutput =
             target === undefined ||
             target === null ||
             target === this.#mutCtx.target;
         // Stage outputs (canvas, post-effect input, chain buffers) all use
         // the canvas format. Their default blend follows the stage's output.
-        const format: TargetFormat = isStageOutput
-            ? "canvas"
-            : resolveRt(target).getWriteFbo().format;
-        const blend = opts.blend ?? (isStageOutput ? null : "none");
-        if (this.#phase === "init") {
-            this.#declared.push({ program: () => program, blend, format });
+        if (isStageOutput) {
+            const drawState = this.#resolveDrawState(opts, false);
+            return {
+                blend: opts.blend ?? null,
+                formats: ["canvas"],
+                opts: { samples: 1, drawState, depth: false, geometry },
+            };
         }
-        return this.#backend.prepare(
-            program,
-            blend ?? stageBlend(this.#mutCtx.target),
-            [format],
+        const resolver = resolveRt(target);
+        return this.#spec(
+            opts.blend ?? "none",
+            [resolver.getWriteFbo()],
+            !!resolver.getDepthTexture,
+            opts,
+            geometry,
         );
+    }
+
+    #spec(
+        blend: BlendMode,
+        fbs: readonly BackendRenderTarget[],
+        hasDepth: boolean,
+        opts: EffectPrepareOpts,
+        geometry: EffectGeometry | null,
+    ): PipelineSpec {
+        const drawState = this.#resolveDrawState(opts, hasDepth);
+        return {
+            blend,
+            formats: fbs.map((fb) => fb.format),
+            opts: {
+                samples: fbs[0].samples,
+                drawState,
+                depth:
+                    hasDepth &&
+                    !!drawState &&
+                    (drawState.depthTest || drawState.depthWrite),
+                geometry,
+            },
+        };
     }
 
     #glslOf(opts: EffectPrepareOpts): string {
@@ -1128,20 +1309,9 @@ export class EffectHost {
             );
         }
         if (opts.vert !== undefined) {
-            throw unsupportedOnWebGPU("`vert` in ctx.draw()");
-        }
-        if (opts.geometry !== undefined && !isEffectQuad(opts.geometry)) {
-            throw unsupportedOnWebGPU("Custom `geometry` in ctx.draw()");
-        }
-        if (
-            opts.depthTest ||
-            opts.depthWrite ||
-            (opts.cull !== undefined && opts.cull !== "none")
-        ) {
-            throw unsupportedOnWebGPU("Depth and cull in ctx.draw()");
-        }
-        if (isTargetList(opts.target) && opts.target.length > 1) {
-            throw unsupportedOnWebGPU("Drawing to several targets");
+            throw new Error(
+                "[VFX-JS] `vert` is GLSL and runs on WebGL only. On WebGPU, put a @vertex entry point in `wgsl`.",
+            );
         }
         return isWgslModule(opts.wgsl) ? opts.wgsl.code : opts.wgsl;
     }
@@ -1274,10 +1444,11 @@ export class EffectHost {
             this.#frameSkipped = true;
             return;
         }
-        const glslVersion = isWgslModule(opts.wgsl)
-            ? "300 es"
-            : (this.#mutCtx.vfxProps.glslVersion ??
-              detectGlslVersion(this.#glslOf(opts)));
+        const glslVersion =
+            isWgslModule(opts.wgsl) || this.#backend.shaderLanguage === "wgsl"
+                ? "300 es"
+                : (this.#mutCtx.vfxProps.glslVersion ??
+                  detectGlslVersion(this.#glslOf(opts)));
         if (glslVersion === "100") {
             this.#warnOnce(
                 "glsl100",

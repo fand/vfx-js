@@ -1,5 +1,10 @@
 import { describe, expect, test } from "vitest";
-import { patchFragment, textureBindings } from "./patch.js";
+import {
+    hasVertexEntry,
+    patchFragment,
+    patchVertex,
+    textureBindings,
+} from "./patch.js";
 
 const WGSL_HEADER = `
 struct Uniforms { res: vec2f, time: f32 };
@@ -225,14 +230,31 @@ vec4 sampleT(highp sampler2D t, vec2 p) {
         expect(() => patch("    mat2x2 rot = mat2x2(1.0);")).not.toThrow();
     });
 
-    test("throws on several outputs", () => {
-        const header = GLSL_HEADER.replace(
+    test("takes outputs @location(0) to @location(n - 1), for several targets", () => {
+        const two = GLSL_HEADER.replace(
             "layout(location = 0) out vec4 _fs2p_location0;",
             "layout(location = 0) out vec4 _fs2p_location0;\nlayout(location = 1) out vec4 _fs2p_location1;",
         );
-        expect(() => patchFragment(naga("", header), WGSL_HEADER)).toThrow(
-            "one output",
+        expect(() => patchFragment(naga("", two), WGSL_HEADER)).not.toThrow();
+        const gap = GLSL_HEADER.replace(
+            "layout(location = 0) out vec4 _fs2p_location0;",
+            "layout(location = 0) out vec4 _fs2p_location0;\nlayout(location = 2) out vec4 _fs2p_location2;",
         );
+        expect(() => patchFragment(naga("", gap), WGSL_HEADER)).toThrow(
+            "@location(n - 1)",
+        );
+    });
+
+    test("takes any inputs when the module has its own @vertex", () => {
+        const header = GLSL_HEADER.replace(
+            "smooth in vec2 _vs2fs_location0;",
+            "smooth in vec3 _vs2fs_location0;\nflat in uint _vs2fs_location3;",
+        );
+        expect(() => patchFragment(naga("", header), WGSL_HEADER)).toThrow(
+            "unsupported fragment input",
+        );
+        const wgsl = `${WGSL_HEADER}\n@vertex fn vs() -> @builtin(position) vec4f { return vec4f(0.0); }`;
+        expect(() => patchFragment(naga("", header), wgsl)).not.toThrow();
     });
 
     test("throws on a binding with no texture_2d<f32> in the WGSL", () => {
@@ -253,6 +275,83 @@ vec4 sampleT(highp sampler2D t, vec2 p) {
         expect(() => patchFragment("#version 450\n", WGSL_HEADER)).toThrow(
             "GLSL ES 3.00",
         );
+    });
+});
+
+const VERT_HEADER = `#version 300 es
+
+precision highp float;
+precision highp int;
+
+uniform uint naga_vs_first_instance;
+
+struct Uniforms {
+    vec2 res;
+    float time;
+};
+layout(std140) uniform Uniforms_block_0Vertex { Uniforms _group_0_binding_0_vs; };
+
+uniform highp sampler2D _group_0_binding_3_vs;
+
+layout(location = 0) in vec3 _p2vs_location0;
+smooth out vec2 _vs2fs_location0;
+`;
+
+/** naga 30.0.2 output for a vertex `main` whose body is `body`. */
+function nagaVertex(body: string): string {
+    return `${VERT_HEADER}
+void main() {
+${body}
+    return;
+}
+`;
+}
+
+describe("patchVertex", () => {
+    const WGSL = `${WGSL_HEADER}
+@vertex fn vs(@location(0) position: vec3f) -> @builtin(position) vec4f { return vec4f(position, 1.0); }`;
+
+    test("flips texel fetches and names textures after the WGSL", () => {
+        const out = patchVertex(
+            nagaVertex(`    vec4 s = texelFetch(_group_0_binding_3_vs, ivec2(int(ii), 0), 0);
+    gl_Position = vec4(s.xy, 0.0, 1.0);`),
+            WGSL,
+        );
+        expect(out).toContain("vfxTexelFetch(data, ivec2(int(ii), 0), 0)");
+        expect(out).toContain("uniform highp sampler2D data;");
+        expect(out).toContain("Uniforms _group_0_binding_0_vs;");
+        expect(out).not.toMatch(/_group_0_binding_3_vs/);
+    });
+
+    test("maps clip z from 0..1 to GL's -1..1 and sets 1 px points after the stage returns", () => {
+        const out = patchVertex(
+            nagaVertex("    gl_Position = vec4(0.0, 0.0, 0.5, 1.0);"),
+            WGSL,
+        );
+        expect(out).toContain("void vfxVertexMain() {");
+        expect(out).toMatch(
+            /void main\(\) \{\n {4}vfxVertexMain\(\);\n {4}gl_Position\.z = 2\.0 \* gl_Position\.z - gl_Position\.w;\n {4}gl_PointSize = 1\.0;\n\}/,
+        );
+    });
+
+    test("throws on fragment builtins and unsupported samplers", () => {
+        expect(() =>
+            patchVertex(nagaVertex("    float d = dFdy(1.0);"), WGSL),
+        ).toThrow("fragment builtin");
+        expect(() =>
+            patchVertex(
+                nagaVertex("").replace(
+                    "sampler2D _group_0_binding_3_vs",
+                    "sampler3D _group_0_binding_3_vs",
+                ),
+                WGSL,
+            ),
+        ).toThrow("sampler3D");
+    });
+
+    test("hasVertexEntry ignores comments", () => {
+        expect(hasVertexEntry(WGSL)).toBe(true);
+        expect(hasVertexEntry("// @vertex\n@fragment fn f() {}")).toBe(false);
     });
 });
 

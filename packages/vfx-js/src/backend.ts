@@ -120,7 +120,10 @@ export type ShaderSource =
       }
     | {
           readonly language: "wgsl";
-          /** Fragment module. The backend supplies the vertex stage. */
+          /**
+           * The module. Without a `@vertex` entry point the backend supplies
+           * the vertex stage.
+           */
           readonly frag: string;
       }
     | {
@@ -131,6 +134,8 @@ export type ShaderSource =
           readonly language: "glsl-from-wgsl";
           readonly frag: string;
           readonly wgsl: string;
+          /** Vertex stage made from the module's `@vertex`. Omit for the backend's. */
+          readonly vert?: string;
       };
 
 /** @internal */
@@ -175,6 +180,59 @@ export const RENDER_TARGET_FORMATS = [
     "rg32f",
 ] as const;
 
+/**
+ * Format of a data texture.
+ * `rgba8` takes a `Uint8Array`, the float formats a `Float32Array`.
+ * @internal
+ */
+export type DataTextureFormat = "rgba8" | "rgba16f" | "rgba32f";
+
+/** @internal */
+export type DataTextureDesc = {
+    /** Rows top-down, 4 values per texel. Kept, and uploaded again on `needsUpdate`. */
+    data: Uint8Array | Float32Array;
+    width: number;
+    height: number;
+    format: DataTextureFormat;
+
+    /** Mip levels below level 0, each half the size of the one before (floored, at least 1). */
+    levels?: readonly (Uint8Array | Float32Array)[];
+};
+
+/**
+ * What the GPU can do, in backend-neutral terms.
+ * @internal
+ */
+export type BackendCapabilities = {
+    readonly maxTextureSize: number;
+    /** Max render targets in one draw. */
+    readonly maxDrawTargets: number;
+    /** 32-bit float textures can be filtered linearly. */
+    readonly float32Filterable: boolean;
+    /** 32-bit float targets can be blended. */
+    readonly float32Blendable: boolean;
+    /** GPU name as the browser reports it, or "" when hidden. */
+    readonly renderer: string;
+};
+
+/**
+ * Pipeline state beyond the program, blend and formats.
+ * @internal
+ */
+export type PipelineOpts = {
+    /** Sample count of the targets. Default 1. */
+    samples?: 1 | 4;
+
+    /** Depth and cull state; depth applies only when the target has depth. */
+    drawState?: DrawState | null;
+
+    /** True when the target has a depth buffer the draw uses. */
+    depth?: boolean;
+
+    /** Vertex data and topology. Omit for the fullscreen quad. */
+    geometry?: EffectGeometry | null;
+};
+
 /** @internal */
 export type RenderTargetOpts = {
     /** Default: `"rgba8"`. */
@@ -202,11 +260,17 @@ export interface BackendRenderTarget {
     /** Make {@link texture} hold the latest draws. Call before sampling it. */
     resolveColor(): void;
 
-    /** Make {@link depthTexture} hold the latest draws. Call before sampling it. */
-    resolveDepth(): void;
+    /**
+     * Make {@link depthTexture} hold the latest draws. Call before sampling it.
+     * False when it could not run yet: WebGPU builds its pipeline async.
+     */
+    resolveDepth(): boolean;
 
-    /** Regenerate mips from level 0. No-op without `mipmap: true`. */
-    generateMipmaps(): void;
+    /**
+     * Regenerate mips from level 0. No-op without `mipmap: true`.
+     * False when it could not run yet: WebGPU builds its pipeline async.
+     */
+    generateMipmaps(): boolean;
     dispose(): void;
 }
 
@@ -298,6 +362,7 @@ export interface Backend {
 
     /** Max render targets in one draw. */
     readonly maxDrawTargets: number;
+    readonly capabilities: BackendCapabilities;
 
     /** True between a device loss and its restore. */
     readonly isLost: boolean;
@@ -319,6 +384,15 @@ export interface Backend {
 
     /** Without a source, the texture samples as transparent 1x1. */
     createTexture(source?: TextureSource): BackendTexture;
+
+    /**
+     * A texture filled from typed data, row 0 first.
+     * Throws when the GPU can't filter `format` linearly and `filter` asks for it.
+     */
+    createDataTexture(
+        desc: DataTextureDesc,
+        filter: TextureFilter,
+    ): BackendTexture;
 
     /** Upload now. Throws when the upload throws. */
     uploadTexture(texture: BackendTexture): void;
@@ -348,7 +422,7 @@ export interface Backend {
     /**
      * Start building what a draw with this state needs.
      * `formats` lists the target formats, one per member of a target group.
-     * Use `"canvas"` for the canvas.
+     * Use `"canvas"` for the canvas. `opts` adds the rest of the state.
      * Returns true once such a draw renders. Draws skip until then.
      * Building never blocks: WebGPU builds pipelines async, WebGL is always ready.
      */
@@ -356,6 +430,7 @@ export interface Backend {
         program: BackendProgram,
         blend: BlendMode,
         formats: readonly TargetFormat[],
+        opts?: PipelineOpts,
     ): boolean;
     createGeometry(
         geometry: EffectGeometry,

@@ -1,5 +1,6 @@
 import type {
     Backend,
+    BackendCapabilities,
     BackendGeometry,
     BackendProgram,
     BackendRenderTarget,
@@ -7,8 +8,14 @@ import type {
     BackendTexture,
     BlendMode,
     ClearCommand,
+    CullMode,
+    DataTextureDesc,
+    DataTextureFormat,
+    DepthFunc,
     DrawCommand,
+    DrawState,
     PendingRead,
+    PipelineOpts,
     PixelRect,
     RenderTargetFormat,
     RenderTargetOpts,
@@ -18,16 +25,35 @@ import type {
     TextureSource,
     TextureWrap,
 } from "../backend.js";
+import type { EffectGeometry } from "../types.js";
+import {
+    attributeBytes,
+    type GeometryLayout,
+    geometryLayout,
+    padTo4,
+} from "./geometry.js";
+import {
+    bytesPerTexel,
+    floatToHalf,
+    GPUPixelRead,
+    unpackRows,
+} from "./read-pixels.js";
 import {
     WGSL_CLEAR_FRAGMENT,
+    WGSL_DEPTH_RESOLVE,
+    WGSL_MIP_BLIT,
     WGSL_VERTEX,
     WGSL_VERTEX_INPUT_SIZE,
 } from "./shaders.js";
 import {
     packUniforms,
+    reflectVertex,
     reflectWgsl,
     samplerTextureName,
+    VERTEX_WRAPPER_ENTRY,
+    type VertexEntry,
     type WgslBindings,
+    wrapVertexEntry,
 } from "./wgsl.js";
 
 // WebGPU flag values. TypeScript's DOM lib types the API but not these globals.
@@ -37,7 +63,13 @@ const TextureUsage = {
     TEXTURE_BINDING: 0x04,
     RENDER_ATTACHMENT: 0x10,
 } as const;
-const BufferUsage = { COPY_DST: 0x08, UNIFORM: 0x40 } as const;
+const BufferUsage = {
+    MAP_READ: 0x01,
+    COPY_DST: 0x08,
+    INDEX: 0x10,
+    VERTEX: 0x20,
+    UNIFORM: 0x40,
+} as const;
 const VERTEX_STAGE = 0x1;
 const FRAGMENT_STAGE = 0x2;
 
@@ -46,6 +78,9 @@ const IDENTITY_RECT = [0, 0, 1, 1];
 // Format of textures uploaded from images, videos and canvases.
 const TEXTURE_FORMAT: GPUTextureFormat = "rgba8unorm";
 
+// WebGL targets use DEPTH_COMPONENT24.
+const DEPTH_FORMAT: GPUTextureFormat = "depth24plus";
+
 const GPU_FORMATS: Record<RenderTargetFormat, GPUTextureFormat> = {
     rgba8: "rgba8unorm",
     r16f: "r16float",
@@ -53,6 +88,23 @@ const GPU_FORMATS: Record<RenderTargetFormat, GPUTextureFormat> = {
     rgba16f: "rgba16float",
     rgba32f: "rgba32float",
     rg32f: "rg32float",
+};
+
+const DATA_FORMATS: Record<DataTextureFormat, GPUTextureFormat> = {
+    rgba8: "rgba8unorm",
+    rgba16f: "rgba16float",
+    rgba32f: "rgba32float",
+};
+
+const DEPTH_COMPARE: Record<DepthFunc, GPUCompareFunction> = {
+    never: "never",
+    less: "less",
+    equal: "equal",
+    lequal: "less-equal",
+    greater: "greater",
+    notequal: "not-equal",
+    gequal: "greater-equal",
+    always: "always",
 };
 
 // Tries to get a device back after a loss, 100 ms apart and doubling.
@@ -163,6 +215,10 @@ function blendState(mode: BlendMode): GPUBlendState | undefined {
     }
 }
 
+function mipLevels(width: number, height: number): number {
+    return Math.floor(Math.log2(Math.max(width, height))) + 1;
+}
+
 /** @internal */
 class GPUTextureHandle implements BackendTexture {
     source: TextureSource | null;
@@ -174,6 +230,12 @@ class GPUTextureHandle implements BackendTexture {
     needsUpdate = true;
 
     readonly backend: WebGPUBackend;
+
+    /** Typed data to upload, for a data texture. */
+    data: DataTextureDesc | null = null;
+
+    /** A depth texture: bound for `textureLoad` only. */
+    depth = false;
 
     /** Null for a render target's color texture, whose storage it owns. */
     gpu: GPUTexture | null = null;
@@ -195,10 +257,26 @@ class GPUTextureHandle implements BackendTexture {
 class GPURenderTargetHandle implements BackendRenderTarget {
     width: number;
     height: number;
-    readonly samples = 1;
+    readonly samples: 1 | 4;
     readonly format: TargetFormat;
+    readonly mipmap: boolean;
     readonly texture: GPUTextureHandle;
-    readonly depthTexture = null;
+    readonly depthTexture: GPUTextureHandle | null;
+
+    /** Level 0 of {@link texture}, drawn into or resolved into. */
+    renderView: GPUTextureView | null = null;
+
+    /** Multisampled color, drawn into when `samples` is 4. */
+    msaa: GPUTexture | null = null;
+    msaaView: GPUTextureView | null = null;
+
+    /** Depth drawn into: multisampled when `samples` is 4. */
+    depth: GPUTexture | null = null;
+    depthView: GPUTextureView | null = null;
+
+    /** The multisampled depth changed since the last resolve. */
+    depthDirty = false;
+
     readonly #backend: WebGPUBackend;
 
     constructor(
@@ -206,13 +284,26 @@ class GPURenderTargetHandle implements BackendRenderTarget {
         width: number,
         height: number,
         format: TargetFormat,
+        opts: { samples: 1 | 4; mipmap: boolean; depth: boolean },
     ) {
         this.#backend = backend;
         this.width = Math.max(1, Math.floor(width));
         this.height = Math.max(1, Math.floor(height));
         this.format = format;
+        this.samples = opts.samples;
+        this.mipmap = opts.mipmap;
         this.texture = new GPUTextureHandle(backend, null);
         this.texture.needsUpdate = false;
+        if (opts.depth) {
+            const depth = new GPUTextureHandle(backend, null);
+            depth.needsUpdate = false;
+            depth.depth = true;
+            depth.minFilter = "nearest";
+            depth.magFilter = "nearest";
+            this.depthTexture = depth;
+        } else {
+            this.depthTexture = null;
+        }
     }
 
     setSize(width: number, height: number): void {
@@ -226,16 +317,45 @@ class GPURenderTargetHandle implements BackendRenderTarget {
         this.#backend.allocateTarget(this);
     }
 
-    // Single-sampled, no mips: nothing to resolve.
+    // Each pass resolves multisampled color into the texture.
     resolveColor(): void {}
 
-    resolveDepth(): void {}
+    resolveDepth(): boolean {
+        return this.#backend.resolveDepth(this);
+    }
 
-    generateMipmaps(): void {}
+    generateMipmaps(): boolean {
+        return this.#backend.generateMipmaps(this);
+    }
 
     dispose(): void {
         this.#backend.releaseTarget(this);
     }
+}
+
+/** @internal */
+class GPUTargetGroup implements BackendTargetGroup {
+    readonly members: readonly GPURenderTargetHandle[];
+    readonly depthSource: GPURenderTargetHandle | null;
+
+    constructor(
+        members: readonly GPURenderTargetHandle[],
+        depthSource: GPURenderTargetHandle | null,
+    ) {
+        this.members = members;
+        this.depthSource = depthSource;
+    }
+
+    get width(): number {
+        return this.members[0].width;
+    }
+
+    get height(): number {
+        return this.members[0].height;
+    }
+
+    // Members stay owned by the caller.
+    dispose(): void {}
 }
 
 type PipelineState = { pipeline: GPURenderPipeline | null; failed: boolean };
@@ -244,6 +364,10 @@ type PipelineState = { pipeline: GPURenderPipeline | null; failed: boolean };
 type ShaderEntry = {
     code: string;
     bindings: WgslBindings;
+    /** The module's `@vertex`, or null when the library supplies the vertex stage. */
+    vertex: VertexEntry | null;
+    /** Textures read with a sampler; the rest bind as unfilterable. */
+    sampled: Set<string>;
     module: GPUShaderModule;
     pipelineLayout: GPUPipelineLayout;
     bindGroupLayout: GPUBindGroupLayout;
@@ -263,6 +387,37 @@ class GPUProgramHandle implements BackendProgram {
     dispose(): void {}
 }
 
+/** Vertex and index buffers of one geometry, for one program. @internal */
+class GPUGeometryHandle implements BackendGeometry {
+    readonly layout: GeometryLayout;
+    readonly source: EffectGeometry;
+    buffers: GPUBuffer[] = [];
+    index: GPUBuffer | null = null;
+    readonly #backend: WebGPUBackend;
+
+    constructor(
+        backend: WebGPUBackend,
+        source: EffectGeometry,
+        layout: GeometryLayout,
+    ) {
+        this.#backend = backend;
+        this.source = source;
+        this.layout = layout;
+    }
+
+    dispose(): void {
+        this.#backend.releaseGeometry(this);
+    }
+}
+
+/** Pipeline state a draw needs beyond program, blend and formats. */
+type PipelineKey = {
+    samples: 1 | 4;
+    depth: { write: boolean; compare: GPUCompareFunction } | null;
+    cull: CullMode;
+    layout: GeometryLayout | null;
+};
+
 type Device = {
     adapter: GPUAdapter;
     device: GPUDevice;
@@ -273,13 +428,17 @@ type Device = {
     canvasFormat: GPUTextureFormat;
 };
 
-/** Where a draw or clear goes: a render target or the canvas. */
+/** One color attachment of a draw or clear. */
 type Attachment = {
     view: GPUTextureView;
+    resolveTarget?: GPUTextureView;
     width: number;
     height: number;
     format: GPUTextureFormat;
 };
+
+/** A readback recorded in the open batch: encoded again if the batch is dropped. */
+type BatchRead = { read: GPUPixelRead; encode: (e: GPUCommandEncoder) => void };
 
 async function requestDevice(context: GPUCanvasContext): Promise<Device> {
     const adapter = await navigator.gpu.requestAdapter();
@@ -347,29 +506,39 @@ export class WebGPUBackend implements Backend {
     #float32: boolean;
     #isLost = false;
     #disposed = false;
+    #warnedSamples = false;
     #onLost = new Set<() => void>();
     #onRestored = new Set<() => void>();
 
     #textures = new Set<GPUTextureHandle>();
     #targets = new Set<GPURenderTargetHandle>();
+    #geometries = new Set<GPUGeometryHandle>();
     #shaders = new Map<string, ShaderEntry>();
     #samplers = new Map<string, GPUSampler>();
     #uniformBuffers = new Map<number, { buffers: GPUBuffer[]; used: number }>();
     #emptyTexture: GPUTextureHandle;
     #clearProgram: GPUProgramHandle | null = null;
+
+    /** Internal pipelines (mip blits by format, the depth resolve), built async. */
+    #internal = new Map<string, PipelineState>();
     #encoder: GPUCommandEncoder | null = null;
+    #inFrame = false;
 
     /** Open between beginBatch() and endBatch(). */
-    #batch: { encoder: GPUCommandEncoder | null } | null = null;
+    #batch: { encoder: GPUCommandEncoder | null; reads: BatchRead[] } | null =
+        null;
 
     /** Finished work of this frame, submitted in order at endFrame(). */
     #commandBuffers: GPUCommandBuffer[] = [];
+
+    /** Reads whose copy goes out with this frame's submit. */
+    #readsToMap: GPUPixelRead[] = [];
 
     /** The canvas texture of the current frame. */
     #canvasTexture: GPUTexture | null = null;
 
     // Freed after the frame that may still use them is submitted.
-    #garbage: GPUTexture[] = [];
+    #garbage: (GPUTexture | GPUBuffer)[] = [];
 
     constructor(
         canvas: HTMLCanvasElement,
@@ -392,12 +561,27 @@ export class WebGPUBackend implements Backend {
         return this.#gpu.device.limits.maxColorAttachments;
     }
 
+    get capabilities(): BackendCapabilities {
+        const features = this.#gpu.device.features;
+        const info = this.#gpu.adapter.info as GPUAdapterInfo | undefined;
+        return {
+            maxTextureSize: this.maxTextureSize,
+            maxDrawTargets: this.maxDrawTargets,
+            float32Filterable: features.has("float32-filterable"),
+            float32Blendable: features.has("float32-blendable"),
+            renderer: info
+                ? info.description ||
+                  `${info.vendor} ${info.architecture}`.trim()
+                : "",
+        };
+    }
+
     get isLost(): boolean {
         return this.#isLost;
     }
 
     get quad(): BackendGeometry {
-        throw unsupported("Custom geometry");
+        throw unsupported("The quad geometry handle");
     }
 
     setSize(width: number, height: number, pixelRatio: number): void {
@@ -429,6 +613,28 @@ export class WebGPUBackend implements Backend {
         return texture;
     }
 
+    createDataTexture(
+        desc: DataTextureDesc,
+        filter: TextureFilter,
+    ): BackendTexture {
+        if (
+            desc.format === "rgba32f" &&
+            filter === "linear" &&
+            !this.#gpu.device.features.has("float32-filterable")
+        ) {
+            throw new Error(
+                "[VFX-JS] Linear rgba32f data textures need the WebGPU feature float32-filterable. Use rgba16f or nearest.",
+            );
+        }
+        const texture = new GPUTextureHandle(this, null);
+        texture.data = desc;
+        texture.minFilter = filter;
+        texture.magFilter = filter;
+        this.#textures.add(texture);
+        this.#upload(texture, true);
+        return texture;
+    }
+
     uploadTexture(texture: BackendTexture): void {
         this.#upload(texture as GPUTextureHandle, true);
     }
@@ -438,8 +644,9 @@ export class WebGPUBackend implements Backend {
     }
 
     // Fixed at creation, so targets and prepared pipelines agree after a restore.
-    floatFormat(): RenderTargetFormat {
-        return this.#float32 ? "rgba32f" : "rgba16f";
+    // 32-bit float can't take 4 samples on WebGPU, as on most WebGL GPUs.
+    floatFormat(samples: 1 | 4 = 1): RenderTargetFormat {
+        return this.#float32 && samples === 1 ? "rgba32f" : "rgba16f";
     }
 
     createRenderTarget(
@@ -447,9 +654,6 @@ export class WebGPUBackend implements Backend {
         height: number,
         opts: RenderTargetOpts = {},
     ): BackendRenderTarget {
-        if (opts.depth || opts.mipmap || opts.samples === 4) {
-            throw unsupported("Depth, mipmaps and MSAA on render targets");
-        }
         const format = opts.format ?? "rgba8";
         // Shaders sample every texture with a filtering sampler.
         if (isFloat32(format) && !this.#float32) {
@@ -457,7 +661,21 @@ export class WebGPUBackend implements Backend {
                 `[VFX-JS] ${format} render targets need the WebGPU features ${FLOAT32_FEATURES.join(" and ")}.`,
             );
         }
-        const target = new GPURenderTargetHandle(this, width, height, format);
+        let samples: 1 | 4 = opts.samples === 4 ? 4 : 1;
+        if (samples === 4 && isFloat32(format)) {
+            samples = 1;
+            if (!this.#warnedSamples) {
+                this.#warnedSamples = true;
+                console.warn(
+                    "[VFX-JS] This GPU can't use samples: 4 for this render target format; using samples: 1.",
+                );
+            }
+        }
+        const target = new GPURenderTargetHandle(this, width, height, format, {
+            samples,
+            mipmap: opts.mipmap ?? false,
+            depth: opts.depth ?? false,
+        });
         const wrap = opts.wrap;
         if (wrap !== undefined) {
             target.texture.wrapS = typeof wrap === "string" ? wrap : wrap[0];
@@ -469,11 +687,24 @@ export class WebGPUBackend implements Backend {
         }
         this.#targets.add(target);
         this.allocateTarget(target);
+        // Build what the target's internal passes need ahead of the first use.
+        if (target.mipmap) {
+            this.#mipPipeline(this.#gpuFormat(format));
+        }
+        if (target.depthTexture && samples === 4) {
+            this.#depthResolvePipeline();
+        }
         return target;
     }
 
-    createTargetGroup(): BackendTargetGroup {
-        throw unsupported("Drawing to several targets");
+    createTargetGroup(
+        members: readonly BackendRenderTarget[],
+        depthSource: BackendRenderTarget | null,
+    ): BackendTargetGroup {
+        return new GPUTargetGroup(
+            members as readonly GPURenderTargetHandle[],
+            depthSource as GPURenderTargetHandle | null,
+        );
     }
 
     createProgram(source: ShaderSource): BackendProgram {
@@ -494,17 +725,35 @@ export class WebGPUBackend implements Backend {
         program: BackendProgram,
         blend: BlendMode,
         formats: readonly TargetFormat[],
+        opts: PipelineOpts = {},
     ): boolean {
         if (this.#isLost) {
             return false;
         }
         const { entry } = program as GPUProgramHandle;
         const gpuFormats = formats.map((f) => this.#gpuFormat(f));
-        return this.#pipeline(entry, blend, gpuFormats).pipeline !== null;
+        const state = opts.drawState ?? null;
+        const key: PipelineKey = {
+            samples: opts.samples ?? 1,
+            depth: opts.depth ? depthState(state) : null,
+            cull: state?.cull ?? "none",
+            layout: opts.geometry
+                ? geometryLayout(opts.geometry, this.#vertexOf(entry).inputs)
+                : null,
+        };
+        return this.#pipeline(entry, blend, gpuFormats, key).pipeline !== null;
     }
 
-    createGeometry(): BackendGeometry {
-        throw unsupported("Custom geometry");
+    createGeometry(
+        geometry: EffectGeometry,
+        program: BackendProgram,
+    ): BackendGeometry {
+        const { entry } = program as GPUProgramHandle;
+        const layout = geometryLayout(geometry, this.#vertexOf(entry).inputs);
+        const handle = new GPUGeometryHandle(this, geometry, layout);
+        this.#geometries.add(handle);
+        this.#allocateGeometry(handle);
+        return handle;
     }
 
     beginFrame(): void {
@@ -512,6 +761,7 @@ export class WebGPUBackend implements Backend {
             pool.used = 0;
         }
         this.#canvasTexture = null;
+        this.#inFrame = true;
     }
 
     endFrame(): void {
@@ -519,6 +769,7 @@ export class WebGPUBackend implements Backend {
         this.#encoder = null;
         this.#batch = null;
         this.#canvasTexture = null;
+        this.#inFrame = false;
         if (encoder) {
             this.#commandBuffers.push(encoder.finish());
         }
@@ -528,20 +779,36 @@ export class WebGPUBackend implements Backend {
             return;
         }
         this.#gpu.device.queue.submit(buffers);
-        for (const texture of this.#garbage) {
-            texture.destroy();
+        for (const item of this.#garbage) {
+            item.destroy();
         }
         this.#garbage = [];
+        const reads = this.#readsToMap;
+        this.#readsToMap = [];
+        for (const read of reads) {
+            read.map();
+        }
     }
 
     beginBatch(): void {
-        this.#batch = { encoder: null };
+        this.#batch = { encoder: null, reads: [] };
     }
 
     endBatch(commit: boolean): void {
-        const encoder = this.#batch?.encoder;
+        const batch = this.#batch;
         this.#batch = null;
-        if (!commit || !encoder || this.#isLost) {
+        if (!batch || this.#isLost) {
+            return;
+        }
+        if (!commit) {
+            // The frame's draws are dropped, but a read still reads the target.
+            for (const { read, encode } of batch.reads) {
+                encode(this.#getEncoder());
+                this.#readsToMap.push(read);
+            }
+            return;
+        }
+        if (!batch.encoder) {
             return;
         }
         // Work before the batch goes first.
@@ -549,39 +816,63 @@ export class WebGPUBackend implements Backend {
             this.#commandBuffers.push(this.#encoder.finish());
             this.#encoder = null;
         }
-        this.#commandBuffers.push(encoder.finish());
+        this.#commandBuffers.push(batch.encoder.finish());
+        for (const { read } of batch.reads) {
+            this.#readsToMap.push(read);
+        }
     }
 
     draw(command: DrawCommand): boolean {
         if (this.#isLost) {
             return false;
         }
-        if (command.geometry || command.drawState) {
-            throw unsupported("Custom geometry and depth state");
+        const target = command.target as
+            | GPURenderTargetHandle
+            | GPUTargetGroup
+            | null;
+        const members =
+            target instanceof GPUTargetGroup ? target.members : [target];
+        const attachments: Attachment[] = [];
+        for (const member of members) {
+            const a = this.#attachment(member);
+            if (!a) {
+                return true;
+            }
+            attachments.push(a);
         }
-        const target = command.target;
-        if (target !== null && !(target instanceof GPURenderTargetHandle)) {
-            throw unsupported("Drawing to several targets");
-        }
-        const attachment = this.#attachment(target);
-        if (!attachment) {
-            return true;
-        }
+        const depthTarget =
+            target instanceof GPUTargetGroup ? target.depthSource : target;
+        const drawState = command.drawState ?? null;
+        const depth =
+            depthTarget?.depthView && usesDepth(drawState)
+                ? depthState(drawState)
+                : null;
+        const geometry =
+            (command.geometry as GPUGeometryHandle | undefined) ?? null;
         const entry = (command.program as GPUProgramHandle).entry;
-        const pipeline = this.#pipeline(entry, command.blend, [
-            attachment.format,
-        ]).pipeline;
+        const pipeline = this.#pipeline(
+            entry,
+            command.blend,
+            attachments.map((a) => a.format),
+            {
+                samples: members[0]?.samples ?? 1,
+                depth,
+                cull: drawState?.cull ?? "none",
+                layout: geometry?.layout ?? null,
+            },
+        ).pipeline;
         if (!pipeline) {
             return false;
         }
 
         // A WebGPU viewport must stay inside the target.
-        // The vertex stage stretches the quad so the clipped part maps as before.
-        const vp = webglViewport(command.viewport, attachment.height);
+        // The vertex stage stretches the clip space so the clipped part maps as before.
+        const { width, height } = attachments[0];
+        const vp = webglViewport(command.viewport, height);
         const x0 = Math.max(0, vp.x);
         const y0 = Math.max(0, vp.y);
-        const x1 = Math.min(attachment.width, vp.x + vp.w);
-        const y1 = Math.min(attachment.height, vp.y + vp.h);
+        const x1 = Math.min(width, vp.x + vp.w);
+        const y1 = Math.min(height, vp.y + vp.h);
         if (x1 <= x0 || y1 <= y0) {
             return true;
         }
@@ -594,18 +885,46 @@ export class WebGPUBackend implements Backend {
             1 - ((vp.y - y0 + vp.h / 2) / h) * 2,
         ];
 
-        const bindGroup = this.#bindGroup(entry, command, target);
+        const bindGroup = this.#bindGroup(entry, command, members, depth);
         const pass = this.#getEncoder().beginRenderPass({
-            colorAttachments: [
-                { view: attachment.view, loadOp: "load", storeOp: "store" },
-            ],
+            colorAttachments: attachments.map((a) => ({
+                view: a.view,
+                resolveTarget: a.resolveTarget,
+                loadOp: "load",
+                storeOp: "store",
+            })),
+            depthStencilAttachment:
+                depth && depthTarget?.depthView
+                    ? {
+                          view: depthTarget.depthView,
+                          depthLoadOp: "load",
+                          depthStoreOp: "store",
+                      }
+                    : undefined,
         });
         pass.setPipeline(pipeline);
         pass.setBindGroup(0, bindGroup);
         pass.setBindGroup(1, this.#vertexBindGroup(command, quad));
         pass.setViewport(x0, y0, w, h, 0, 1);
-        pass.draw(6);
+        if (geometry) {
+            const { layout } = geometry;
+            geometry.buffers.forEach((b, i) => {
+                pass.setVertexBuffer(i, b);
+            });
+            const instances = Math.max(1, layout.instanceCount);
+            if (geometry.index && layout.indexFormat) {
+                pass.setIndexBuffer(geometry.index, layout.indexFormat);
+                pass.drawIndexed(layout.count, instances, layout.start);
+            } else {
+                pass.draw(layout.count, instances, layout.start);
+            }
+        } else {
+            pass.draw(6);
+        }
         pass.end();
+        if (depth && depthTarget && depthTarget.samples === 4) {
+            depthTarget.depthDirty = true;
+        }
         return true;
     }
 
@@ -613,17 +932,17 @@ export class WebGPUBackend implements Backend {
         if (this.#isLost) {
             return false;
         }
-        if (!command.color) {
+        const target = command.target as GPURenderTargetHandle | null;
+        const depthView = command.depth ? target?.depthView : undefined;
+        if (!command.color && !depthView) {
             return true;
         }
-        const attachment = this.#attachment(
-            command.target as GPURenderTargetHandle | null,
-        );
-        if (!attachment) {
+        const attachment = command.color ? this.#attachment(target) : null;
+        if (command.color && !attachment) {
             return true;
         }
         const scissor = command.scissor;
-        if (scissor) {
+        if (scissor && attachment) {
             const x0 = Math.max(0, Math.round(scissor.x));
             const y0 = Math.max(0, Math.round(scissor.y));
             const x1 = Math.min(
@@ -643,27 +962,50 @@ export class WebGPUBackend implements Backend {
                 x1 === attachment.width &&
                 y1 === attachment.height;
             if (!whole) {
-                return this.#clearRect(attachment, x0, y0, x1 - x0, y1 - y0);
+                // Only stage outputs clear part of themselves, and they have no depth.
+                return this.#clearRect(
+                    attachment,
+                    target?.samples ?? 1,
+                    x0,
+                    y0,
+                    x1 - x0,
+                    y1 - y0,
+                );
             }
         }
         this.#getEncoder()
             .beginRenderPass({
-                colorAttachments: [
-                    {
-                        view: attachment.view,
-                        loadOp: "clear",
-                        clearValue: { r: 0, g: 0, b: 0, a: 0 },
-                        storeOp: "store",
-                    },
-                ],
+                colorAttachments: attachment
+                    ? [
+                          {
+                              view: attachment.view,
+                              resolveTarget: attachment.resolveTarget,
+                              loadOp: "clear",
+                              clearValue: { r: 0, g: 0, b: 0, a: 0 },
+                              storeOp: "store",
+                          },
+                      ]
+                    : [],
+                depthStencilAttachment: depthView
+                    ? {
+                          view: depthView,
+                          depthClearValue: 1,
+                          depthLoadOp: "clear",
+                          depthStoreOp: "store",
+                      }
+                    : undefined,
             })
             .end();
+        if (depthView && target?.samples === 4) {
+            target.depthDirty = true;
+        }
         return true;
     }
 
     // WebGPU clears only whole attachments, so part of one takes a draw.
     #clearRect(
         attachment: Attachment,
+        samples: 1 | 4,
         x: number,
         y: number,
         w: number,
@@ -674,15 +1016,23 @@ export class WebGPUBackend implements Backend {
             frag: WGSL_CLEAR_FRAGMENT,
         }) as GPUProgramHandle;
         const entry = this.#clearProgram.entry;
-        const pipeline = this.#pipeline(entry, "none", [
-            attachment.format,
-        ]).pipeline;
+        const pipeline = this.#pipeline(entry, "none", [attachment.format], {
+            samples,
+            depth: null,
+            cull: "none",
+            layout: null,
+        }).pipeline;
         if (!pipeline) {
             return false;
         }
         const pass = this.#getEncoder().beginRenderPass({
             colorAttachments: [
-                { view: attachment.view, loadOp: "load", storeOp: "store" },
+                {
+                    view: attachment.view,
+                    resolveTarget: attachment.resolveTarget,
+                    loadOp: "load",
+                    storeOp: "store",
+                },
             ],
         });
         pass.setPipeline(pipeline);
@@ -700,8 +1050,52 @@ export class WebGPUBackend implements Backend {
         return true;
     }
 
-    readPixels(): PendingRead {
-        throw unsupported("readPixels()");
+    readPixels(
+        target: BackendRenderTarget,
+        onSettle: (read: PendingRead) => void,
+    ): PendingRead {
+        const rt = target as GPURenderTargetHandle;
+        const { device } = this.#gpu;
+        const format = this.#gpuFormat(rt.format);
+        const { width, height } = rt;
+        const bytesPerRow =
+            Math.ceil((width * bytesPerTexel(format)) / 256) * 256;
+        const buffer = device.createBuffer({
+            size: bytesPerRow * height,
+            usage: BufferUsage.MAP_READ | BufferUsage.COPY_DST,
+        });
+        const read = new GPUPixelRead(
+            buffer,
+            (data) => unpackRows(data, width, height, bytesPerRow, format),
+            onSettle,
+        );
+        const gpu = rt.texture.gpu;
+        if (!gpu) {
+            read.cancel(
+                new Error("[VFX-JS] readPixels() got a disposed target."),
+            );
+            return read;
+        }
+        // The copy is recorded now, so it reads the target as it is at this point.
+        const encode = (encoder: GPUCommandEncoder) =>
+            encoder.copyTextureToBuffer(
+                { texture: gpu, mipLevel: 0 },
+                { buffer, bytesPerRow, rowsPerImage: height },
+                [width, height],
+            );
+        if (this.#batch) {
+            encode(this.#getEncoder());
+            this.#batch.reads.push({ read, encode });
+        } else if (this.#inFrame) {
+            encode(this.#getEncoder());
+            this.#readsToMap.push(read);
+        } else {
+            const encoder = device.createCommandEncoder();
+            encode(encoder);
+            device.queue.submit([encoder.finish()]);
+            read.map();
+        }
+        return read;
     }
 
     dispose(): void {
@@ -714,9 +1108,19 @@ export class WebGPUBackend implements Backend {
     /** (Re)create a target's storage at its current size. @internal */
     allocateTarget(target: GPURenderTargetHandle): void {
         this.#retire(target.texture.gpu);
-        const gpu = this.#gpu.device.createTexture({
-            size: [target.width, target.height],
-            format: this.#gpuFormat(target.format),
+        this.#retire(target.msaa);
+        this.#retire(target.depth);
+        this.#retire(target.depthTexture?.gpu ?? null);
+        const { device } = this.#gpu;
+        const format = this.#gpuFormat(target.format);
+        const size = [target.width, target.height];
+        const levels = target.mipmap
+            ? mipLevels(target.width, target.height)
+            : 1;
+        const gpu = device.createTexture({
+            size,
+            format,
+            mipLevelCount: levels,
             usage:
                 TextureUsage.RENDER_ATTACHMENT |
                 TextureUsage.TEXTURE_BINDING |
@@ -726,14 +1130,72 @@ export class WebGPUBackend implements Backend {
         target.texture.view = gpu.createView();
         target.texture.width = target.width;
         target.texture.height = target.height;
+        target.renderView =
+            levels > 1
+                ? gpu.createView({ baseMipLevel: 0, mipLevelCount: 1 })
+                : target.texture.view;
+        const multi = target.samples === 4;
+        if (multi) {
+            target.msaa = device.createTexture({
+                size,
+                format,
+                sampleCount: 4,
+                usage: TextureUsage.RENDER_ATTACHMENT,
+            });
+            target.msaaView = target.msaa.createView();
+        } else {
+            target.msaa = null;
+            target.msaaView = null;
+        }
+        const depthTexture = target.depthTexture;
+        if (depthTexture) {
+            const sampled = device.createTexture({
+                size,
+                format: DEPTH_FORMAT,
+                usage:
+                    TextureUsage.RENDER_ATTACHMENT |
+                    TextureUsage.TEXTURE_BINDING,
+            });
+            depthTexture.gpu = sampled;
+            depthTexture.view = sampled.createView();
+            depthTexture.width = target.width;
+            depthTexture.height = target.height;
+            if (multi) {
+                target.depth = device.createTexture({
+                    size,
+                    format: DEPTH_FORMAT,
+                    sampleCount: 4,
+                    usage:
+                        TextureUsage.RENDER_ATTACHMENT |
+                        TextureUsage.TEXTURE_BINDING,
+                });
+                target.depthView = target.depth.createView();
+            } else {
+                target.depth = null;
+                target.depthView = depthTexture.view;
+            }
+            target.depthDirty = false;
+        }
     }
 
     /** @internal */
     releaseTarget(target: GPURenderTargetHandle): void {
         this.#targets.delete(target);
         this.#retire(target.texture.gpu);
+        this.#retire(target.msaa);
+        this.#retire(target.depth);
+        this.#retire(target.depthTexture?.gpu ?? null);
         target.texture.gpu = null;
         target.texture.view = null;
+        target.renderView = null;
+        target.msaa = null;
+        target.msaaView = null;
+        target.depth = null;
+        target.depthView = null;
+        if (target.depthTexture) {
+            target.depthTexture.gpu = null;
+            target.depthTexture.view = null;
+        }
     }
 
     /** @internal */
@@ -746,8 +1208,110 @@ export class WebGPUBackend implements Backend {
         texture.view = null;
     }
 
-    #retire(texture: GPUTexture | null): void {
-        if (!texture) {
+    /** @internal */
+    releaseGeometry(geometry: GPUGeometryHandle): void {
+        if (!this.#geometries.delete(geometry)) {
+            return;
+        }
+        for (const b of geometry.buffers) {
+            this.#retire(b);
+        }
+        this.#retire(geometry.index);
+        geometry.buffers = [];
+        geometry.index = null;
+    }
+
+    /**
+     * Downsample level 0 through the mip chain, in the open encoder.
+     * False while the blit pipeline builds. @internal
+     */
+    generateMipmaps(target: GPURenderTargetHandle): boolean {
+        const gpu = target.texture.gpu;
+        if (!target.mipmap || !gpu || this.#isLost) {
+            return true;
+        }
+        const format = this.#gpuFormat(target.format);
+        const pipeline = this.#mipPipeline(format).pipeline;
+        if (!pipeline) {
+            return false;
+        }
+        const { device } = this.#gpu;
+        const sampler = this.#samplerFor("clamp", "clamp", "linear", "linear");
+        const encoder = this.#getEncoder();
+        for (let level = 1; level < gpu.mipLevelCount; level++) {
+            const pass = encoder.beginRenderPass({
+                colorAttachments: [
+                    {
+                        view: gpu.createView({
+                            baseMipLevel: level,
+                            mipLevelCount: 1,
+                        }),
+                        loadOp: "clear",
+                        clearValue: { r: 0, g: 0, b: 0, a: 0 },
+                        storeOp: "store",
+                    },
+                ],
+            });
+            pass.setPipeline(pipeline);
+            pass.setBindGroup(
+                0,
+                device.createBindGroup({
+                    layout: pipeline.getBindGroupLayout(0),
+                    entries: [
+                        {
+                            binding: 0,
+                            resource: gpu.createView({
+                                baseMipLevel: level - 1,
+                                mipLevelCount: 1,
+                            }),
+                        },
+                        { binding: 1, resource: sampler },
+                    ],
+                }),
+            );
+            pass.draw(3);
+            pass.end();
+        }
+        return true;
+    }
+
+    /**
+     * Copy multisampled depth to the sampled depth texture, in the open encoder.
+     * False while its pipeline builds. @internal
+     */
+    resolveDepth(target: GPURenderTargetHandle): boolean {
+        if (!target.depthDirty || !target.depth || this.#isLost) {
+            return true;
+        }
+        const pipeline = this.#depthResolvePipeline().pipeline;
+        const view = target.depthTexture?.view;
+        if (!pipeline || !view) {
+            return false;
+        }
+        target.depthDirty = false;
+        const pass = this.#getEncoder().beginRenderPass({
+            colorAttachments: [],
+            depthStencilAttachment: {
+                view,
+                depthLoadOp: "load",
+                depthStoreOp: "store",
+            },
+        });
+        pass.setPipeline(pipeline);
+        pass.setBindGroup(
+            0,
+            this.#gpu.device.createBindGroup({
+                layout: pipeline.getBindGroupLayout(0),
+                entries: [{ binding: 0, resource: target.depth.createView() }],
+            }),
+        );
+        pass.draw(3);
+        pass.end();
+        return true;
+    }
+
+    #retire(item: GPUTexture | GPUBuffer | null): void {
+        if (!item) {
             return;
         }
         // Recorded work that is not submitted yet may still use it.
@@ -756,9 +1320,9 @@ export class WebGPUBackend implements Backend {
             this.#batch?.encoder ||
             this.#commandBuffers.length > 0
         ) {
-            this.#garbage.push(texture);
+            this.#garbage.push(item);
         } else {
-            texture.destroy();
+            item.destroy();
         }
     }
 
@@ -768,17 +1332,32 @@ export class WebGPUBackend implements Backend {
             : GPU_FORMATS[format];
     }
 
+    #vertexOf(entry: ShaderEntry): VertexEntry {
+        if (!entry.vertex) {
+            throw new Error(
+                "[VFX-JS] Custom geometry needs a @vertex entry point in the WGSL module.",
+            );
+        }
+        return entry.vertex;
+    }
+
     #attachment(target: GPURenderTargetHandle | null): Attachment | null {
         if (target) {
-            const view = target.texture.view;
-            return view
-                ? {
-                      view,
-                      width: target.width,
-                      height: target.height,
-                      format: this.#gpuFormat(target.format),
-                  }
-                : null;
+            const view = target.renderView;
+            if (!view) {
+                return null;
+            }
+            const format = this.#gpuFormat(target.format);
+            if (target.msaaView) {
+                return {
+                    view: target.msaaView,
+                    resolveTarget: view,
+                    width: target.width,
+                    height: target.height,
+                    format,
+                };
+            }
+            return { view, width: target.width, height: target.height, format };
         }
         if (this.#canvas.width === 0 || this.#canvas.height === 0) {
             return null;
@@ -807,11 +1386,14 @@ export class WebGPUBackend implements Backend {
         texture: GPUTextureHandle,
         width: number,
         height: number,
+        format: GPUTextureFormat = TEXTURE_FORMAT,
+        mipLevelCount = 1,
     ): void {
         this.#retire(texture.gpu);
         const gpu = this.#gpu.device.createTexture({
             size: [width, height],
-            format: TEXTURE_FORMAT,
+            format,
+            mipLevelCount,
             usage:
                 TextureUsage.TEXTURE_BINDING |
                 TextureUsage.COPY_DST |
@@ -826,6 +1408,10 @@ export class WebGPUBackend implements Backend {
     /** Copy the source into the texture, top row first. */
     #upload(texture: GPUTextureHandle, strict: boolean): void {
         texture.needsUpdate = false;
+        if (texture.data) {
+            this.#uploadData(texture, texture.data);
+            return;
+        }
         const src = texture.source;
         if (!src) {
             return;
@@ -854,11 +1440,91 @@ export class WebGPUBackend implements Backend {
         }
     }
 
+    #uploadData(texture: GPUTextureHandle, desc: DataTextureDesc): void {
+        const { width, height } = desc;
+        const format = DATA_FORMATS[desc.format];
+        const levels = [desc.data, ...(desc.levels ?? [])];
+        if (
+            !texture.gpu ||
+            texture.width !== width ||
+            texture.height !== height ||
+            texture.gpu.mipLevelCount !== levels.length
+        ) {
+            this.#allocateTexture(
+                texture,
+                width,
+                height,
+                format,
+                levels.length,
+            );
+        }
+        levels.forEach((level, mipLevel) => {
+            const w = Math.max(1, width >> mipLevel);
+            const h = Math.max(1, height >> mipLevel);
+            let data: Uint8Array | Uint16Array | Float32Array = level;
+            if (desc.format === "rgba16f") {
+                const halves = new Uint16Array(w * h * 4);
+                for (let i = 0; i < halves.length; i++) {
+                    halves[i] = floatToHalf(level[i]);
+                }
+                data = halves;
+            }
+            this.#gpu.device.queue.writeTexture(
+                { texture: texture.gpu as GPUTexture, mipLevel },
+                data.buffer as ArrayBuffer,
+                {
+                    offset: data.byteOffset,
+                    bytesPerRow: w * 4 * data.BYTES_PER_ELEMENT,
+                    rowsPerImage: h,
+                },
+                [w, h],
+            );
+        });
+    }
+
+    #allocateGeometry(handle: GPUGeometryHandle): void {
+        const { device } = this.#gpu;
+        handle.buffers = handle.layout.attributes.map((a) => {
+            const bytes = attributeBytes(a);
+            const buffer = device.createBuffer({
+                size: Math.max(4, bytes.byteLength),
+                usage: BufferUsage.VERTEX | BufferUsage.COPY_DST,
+            });
+            device.queue.writeBuffer(buffer, 0, bytes);
+            return buffer;
+        });
+        const indices = handle.source.indices;
+        if (indices) {
+            const bytes = padTo4(
+                new Uint8Array(
+                    indices.buffer,
+                    indices.byteOffset,
+                    indices.byteLength,
+                ),
+            );
+            const buffer = device.createBuffer({
+                size: Math.max(4, bytes.byteLength),
+                usage: BufferUsage.INDEX | BufferUsage.COPY_DST,
+            });
+            device.queue.writeBuffer(buffer, 0, bytes);
+            handle.index = buffer;
+        } else {
+            handle.index = null;
+        }
+    }
+
     #createShader(code: string): ShaderEntry {
         const bindings = reflectWgsl(code);
+        const vertex = reflectVertex(code);
         const { device } = this.#gpu;
+        const sampled = new Set(
+            bindings.samplers.flatMap((s) => samplerTextureName(s.name) ?? []),
+        );
         const entries: GPUBindGroupLayoutEntry[] = [];
-        const visibility = FRAGMENT_STAGE;
+        // A custom vertex stage may read the uniforms and textures too.
+        const visibility = vertex
+            ? VERTEX_STAGE | FRAGMENT_STAGE
+            : FRAGMENT_STAGE;
         if (bindings.uniform) {
             entries.push({
                 binding: bindings.uniform.binding,
@@ -870,7 +1536,11 @@ export class WebGPUBackend implements Backend {
             entries.push({
                 binding: t.binding,
                 visibility,
-                texture: { sampleType: "float" },
+                texture: {
+                    sampleType: sampled.has(t.name)
+                        ? "float"
+                        : "unfilterable-float",
+                },
             });
         }
         for (const s of bindings.samplers) {
@@ -884,7 +1554,11 @@ export class WebGPUBackend implements Backend {
         return {
             code,
             bindings,
-            module: device.createShaderModule({ code }),
+            vertex,
+            sampled,
+            module: device.createShaderModule({
+                code: vertex ? wrapVertexEntry(code) : code,
+            }),
             bindGroupLayout,
             pipelineLayout: device.createPipelineLayout({
                 bindGroupLayouts: [bindGroupLayout, this.#gpu.vertexLayout],
@@ -899,30 +1573,71 @@ export class WebGPUBackend implements Backend {
         entry: ShaderEntry,
         blend: BlendMode,
         formats: readonly GPUTextureFormat[],
+        state: PipelineKey,
     ): PipelineState {
-        const key = `${blend}|${formats.join(",")}`;
-        let state = entry.pipelines.get(key);
-        if (state) {
-            return state;
+        if (entry.vertex && !state.layout) {
+            throw new Error(
+                "[VFX-JS] A WGSL module with a @vertex entry point needs custom `geometry` in ctx.draw().",
+            );
+        }
+        if (!entry.vertex && state.layout) {
+            this.#vertexOf(entry);
+        }
+        const depth = state.depth;
+        const key = [
+            blend,
+            formats.join(","),
+            state.samples,
+            depth ? `${depth.write ? "w" : "-"}${depth.compare}` : "",
+            state.cull,
+            state.layout?.key ?? "",
+        ].join("|");
+        let found = entry.pipelines.get(key);
+        if (found) {
+            return found;
         }
         const newState: PipelineState = { pipeline: null, failed: false };
         entry.pipelines.set(key, newState);
-        state = newState;
+        found = newState;
         const { device, vertexModule } = this.#gpu;
+        const layout = state.layout;
+        const descriptor: GPURenderPipelineDescriptor = {
+            layout: entry.pipelineLayout,
+            vertex: layout
+                ? {
+                      module: entry.module,
+                      entryPoint: VERTEX_WRAPPER_ENTRY,
+                      buffers: layout.buffers,
+                  }
+                : { module: vertexModule },
+            fragment: {
+                module: entry.module,
+                targets: formats.map((format) => ({
+                    format,
+                    blend: blendState(blend),
+                })),
+            },
+            primitive: {
+                topology: layout?.topology ?? "triangle-list",
+                stripIndexFormat:
+                    layout?.topology === "line-strip"
+                        ? layout.indexFormat
+                        : undefined,
+                cullMode: state.cull,
+                frontFace: "ccw",
+            },
+            depthStencil: depth
+                ? {
+                      format: DEPTH_FORMAT,
+                      depthWriteEnabled: depth.write,
+                      depthCompare: depth.compare,
+                  }
+                : undefined,
+            multisample: { count: state.samples },
+        };
         // Never the sync createRenderPipeline: it blocks the first draw.
         device
-            .createRenderPipelineAsync({
-                layout: entry.pipelineLayout,
-                vertex: { module: vertexModule },
-                fragment: {
-                    module: entry.module,
-                    targets: formats.map((format) => ({
-                        format,
-                        blend: blendState(blend),
-                    })),
-                },
-                primitive: { topology: "triangle-list" },
-            })
+            .createRenderPipelineAsync(descriptor)
             .then((pipeline) => {
                 if (device === this.#gpu.device) {
                     newState.pipeline = pipeline;
@@ -943,13 +1658,72 @@ export class WebGPUBackend implements Backend {
                     `[VFX-JS] WGSL pipeline failed: ${err?.message ?? err}\n${lines.join("\n")}`,
                 );
             });
-        return state;
+        return found;
+    }
+
+    /** An internal pipeline, built async once per device. */
+    #internalPipeline(
+        key: string,
+        build: (device: GPUDevice) => GPURenderPipelineDescriptor,
+    ): PipelineState {
+        let found = this.#internal.get(key);
+        if (found) {
+            return found;
+        }
+        const state: PipelineState = { pipeline: null, failed: false };
+        this.#internal.set(key, state);
+        found = state;
+        const { device } = this.#gpu;
+        device
+            .createRenderPipelineAsync(build(device))
+            .then((pipeline) => {
+                if (device === this.#gpu.device) {
+                    state.pipeline = pipeline;
+                }
+            })
+            .catch((err) => {
+                state.failed = true;
+                console.error(`[VFX-JS] WebGPU ${key} pipeline failed:`, err);
+            });
+        return found;
+    }
+
+    #mipPipeline(format: GPUTextureFormat): PipelineState {
+        return this.#internalPipeline(`mip ${format}`, (device) => {
+            const module = device.createShaderModule({ code: WGSL_MIP_BLIT });
+            return {
+                layout: "auto",
+                vertex: { module },
+                fragment: { module, targets: [{ format }] },
+                primitive: { topology: "triangle-list" },
+            };
+        });
+    }
+
+    #depthResolvePipeline(): PipelineState {
+        return this.#internalPipeline("depth resolve", (device) => {
+            const module = device.createShaderModule({
+                code: WGSL_DEPTH_RESOLVE,
+            });
+            return {
+                layout: "auto",
+                vertex: { module },
+                fragment: { module, targets: [] },
+                primitive: { topology: "triangle-list" },
+                depthStencil: {
+                    format: DEPTH_FORMAT,
+                    depthWriteEnabled: true,
+                    depthCompare: "always",
+                },
+            };
+        });
     }
 
     #bindGroup(
         entry: ShaderEntry,
         command: DrawCommand,
-        target: GPURenderTargetHandle | null,
+        members: readonly (GPURenderTargetHandle | null)[],
+        depth: PipelineKey["depth"],
     ): GPUBindGroup {
         const { device } = this.#gpu;
         const { bindings } = entry;
@@ -971,6 +1745,15 @@ export class WebGPUBackend implements Backend {
         }
         this.#warnUnknownUniforms(entry, command);
 
+        const drawnInto = new Set<GPUTextureHandle>();
+        for (const m of members) {
+            if (m) {
+                drawnInto.add(m.texture);
+                if (depth && m.depthTexture) {
+                    drawnInto.add(m.depthTexture);
+                }
+            }
+        }
         const textureOf = (name: string): GPUTextureHandle => {
             const value = uniforms[name]?.value;
             if (value instanceof GPUTextureHandle && value.view) {
@@ -980,9 +1763,14 @@ export class WebGPUBackend implements Backend {
         };
         for (const t of bindings.textures) {
             const texture = textureOf(t.name);
-            if (texture === target?.texture) {
+            if (drawnInto.has(texture)) {
                 throw new Error(
                     `[VFX-JS] "${t.name}" is the texture this pass draws to.`,
+                );
+            }
+            if (texture.depth && entry.sampled.has(t.name)) {
+                throw new Error(
+                    `[VFX-JS] "${t.name}" is a depth texture. Read it with textureLoad, and declare no "${t.name}Sampler".`,
                 );
             }
             if (texture.needsUpdate) {
@@ -1007,7 +1795,7 @@ export class WebGPUBackend implements Backend {
         });
     }
 
-    /** Group 1: the rects behind `uvContent` and `uvSrc`, and the quad transform. */
+    /** Group 1: the rects behind `uvContent` and `uvSrc`, and the clip transform. */
     #vertexBindGroup(
         command: DrawCommand | null,
         quad: readonly number[],
@@ -1069,14 +1857,30 @@ export class WebGPUBackend implements Backend {
     }
 
     #sampler(texture: GPUTextureHandle): GPUSampler {
-        const key = `${texture.wrapS},${texture.wrapT},${texture.minFilter},${texture.magFilter}`;
+        return this.#samplerFor(
+            texture.wrapS,
+            texture.wrapT,
+            texture.minFilter,
+            texture.magFilter,
+        );
+    }
+
+    // The mip filter follows the min filter, as WebGL's mipmapped targets do.
+    #samplerFor(
+        wrapS: TextureWrap,
+        wrapT: TextureWrap,
+        minFilter: TextureFilter,
+        magFilter: TextureFilter,
+    ): GPUSampler {
+        const key = `${wrapS},${wrapT},${minFilter},${magFilter}`;
         let sampler = this.#samplers.get(key);
         if (!sampler) {
             sampler = this.#gpu.device.createSampler({
-                addressModeU: addressMode(texture.wrapS),
-                addressModeV: addressMode(texture.wrapT),
-                minFilter: texture.minFilter,
-                magFilter: texture.magFilter,
+                addressModeU: addressMode(wrapS),
+                addressModeV: addressMode(wrapT),
+                minFilter,
+                magFilter,
+                mipmapFilter: minFilter,
             });
             this.#samplers.set(key, sampler);
         }
@@ -1098,6 +1902,7 @@ export class WebGPUBackend implements Backend {
             this.#encoder = null;
             this.#batch = null;
             this.#commandBuffers = [];
+            this.#readsToMap = [];
             this.#canvasTexture = null;
             this.#garbage = [];
             // Pipelines belong to the lost device; prepare() reports false
@@ -1105,6 +1910,7 @@ export class WebGPUBackend implements Backend {
             for (const entry of this.#shaders.values()) {
                 entry.pipelines.clear();
             }
+            this.#internal.clear();
             for (const cb of this.#onLost) {
                 cb();
             }
@@ -1144,6 +1950,7 @@ export class WebGPUBackend implements Backend {
         }
         this.#samplers.clear();
         this.#uniformBuffers.clear();
+        this.#internal.clear();
         for (const [code, entry] of this.#shaders) {
             const fresh = this.#createShader(code);
             entry.module = fresh.module;
@@ -1153,12 +1960,26 @@ export class WebGPUBackend implements Backend {
         }
         for (const texture of this.#textures) {
             texture.gpu = null;
-            this.#allocateTexture(texture, 1, 1);
-            texture.needsUpdate = texture.source !== null;
+            if (texture.data) {
+                texture.needsUpdate = true;
+                this.#uploadData(texture, texture.data);
+                texture.needsUpdate = false;
+            } else {
+                this.#allocateTexture(texture, 1, 1);
+                texture.needsUpdate = texture.source !== null;
+            }
         }
         for (const target of this.#targets) {
             target.texture.gpu = null;
+            target.msaa = null;
+            target.depth = null;
+            if (target.depthTexture) {
+                target.depthTexture.gpu = null;
+            }
             this.allocateTarget(target);
+        }
+        for (const geometry of this.#geometries) {
+            this.#allocateGeometry(geometry);
         }
         this.#isLost = false;
         this.#watchLoss();
@@ -1166,4 +1987,18 @@ export class WebGPUBackend implements Backend {
             cb();
         }
     }
+}
+
+function usesDepth(state: DrawState | null): boolean {
+    return !!state && (state.depthTest || state.depthWrite);
+}
+
+function depthState(state: DrawState | null): PipelineKey["depth"] {
+    if (!state || !usesDepth(state)) {
+        return null;
+    }
+    return {
+        write: state.depthWrite,
+        compare: state.depthTest ? DEPTH_COMPARE[state.depthFunc] : "always",
+    };
 }

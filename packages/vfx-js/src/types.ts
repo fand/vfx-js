@@ -715,6 +715,8 @@ export type EffectTexture = {
     /**
      * Re-upload from the source on the next draw.
      * Use it with `autoUpdate: false` when the source changes now and then.
+     * For a texture from {@link EffectContext.createDataTexture}, it uploads
+     * the same array again: change the array in place, then call it.
      * No-op for framework-owned textures and wrapped `WebGLTexture`s.
      */
     update(): void;
@@ -755,6 +757,10 @@ export type EffectRenderTarget = {
      *
      * Values are raw, non-linear depth in [0, 1], sampled with nearest
      * filtering. Convert them to linear depth in your shader if needed.
+     * In WGSL, declare it as `texture_2d<f32>` with no sampler and read it
+     * with `textureLoad`; WebGPU can't filter depth.
+     * A `@vertex` stage that writes clip z in 0..1 (WebGPU's range) stores
+     * the same depth on both backends.
      * Don't sample a target, or its depth, while drawing into it.
      * To read the previous frame, use `persistent: true`.
      */
@@ -771,6 +777,61 @@ export type EffectTextureSource =
     | HTMLVideoElement
     | ImageBitmap
     | OffscreenCanvas;
+
+/**
+ * Format of {@link EffectContext.createDataTexture}.
+ * `rgba8` takes a `Uint8Array` (0..255 read as 0..1), the float formats a
+ * `Float32Array`. `rgba16f` saves memory and filters linearly everywhere.
+ */
+export type EffectDataTextureFormat = "rgba8" | "rgba16f" | "rgba32f";
+
+/** Options of {@link EffectContext.createDataTexture}. */
+export type EffectDataTextureOpts = {
+    /** `[width, height]` in texels. The data holds `width * height * 4` values. */
+    size: readonly [number, number];
+
+    /**
+     * Default: `"rgba8"` for a `Uint8Array`, `"rgba32f"` for a `Float32Array`.
+     * Linear filtering of `rgba32f` throws when the GPU can't do it
+     * (see {@link EffectCapabilities.float32Filterable}).
+     */
+    format?: EffectDataTextureFormat;
+
+    /** Default: `"nearest"`. */
+    filter?: EffectTextureFilter;
+
+    /** Default: `"clamp"`. Tuple form specifies `[wrapS, wrapT]`. */
+    wrap?: EffectTextureWrap | readonly [EffectTextureWrap, EffectTextureWrap];
+
+    /**
+     * Mip levels below level 0, in the same array type. Level `i` is
+     * `max(1, width >> i)` by `max(1, height >> i)` texels.
+     * With them, `filter` also blends between levels (trilinear for
+     * `"linear"`), and `texture.update()` uploads them again too.
+     */
+    mipmaps?: readonly (Uint8Array | Float32Array)[];
+};
+
+/** What the GPU can do. See {@link EffectContext.capabilities}. */
+export type EffectCapabilities = {
+    /** Largest texture or render target side, in px. */
+    readonly maxTextureSize: number;
+
+    /** Most targets one `ctx.draw()` can write. */
+    readonly maxDrawTargets: number;
+
+    /** 32-bit float textures and targets can be filtered linearly. */
+    readonly float32Filterable: boolean;
+
+    /** 32-bit float targets can be blended. */
+    readonly float32Blendable: boolean;
+
+    /**
+     * The GPU's name as the browser reports it, or `""` when it hides it.
+     * The format differs between browsers and backends; use it only for hints.
+     */
+    readonly renderer: string;
+};
 
 export type EffectTextureWrap = "clamp" | "repeat" | "mirror";
 export type EffectTextureFilter = "nearest" | "linear";
@@ -887,12 +948,18 @@ export type EffectAttributeDescriptor =
           itemSize: 1 | 2 | 3 | 4;
           normalized?: boolean;
 
-          /** ANGLE_instanced_arrays / WebGPU `stepMode: "instance"`. */
+          /** One value per instance instead of per vertex. */
           perInstance?: boolean;
       };
 
 /**
  * Custom geometry for `ctx.draw({ geometry })`.
+ *
+ * With WGSL, the module needs a `@vertex` entry point, and attribute names
+ * match its `@location` inputs (parameters or struct members).
+ * On WebGPU:
+ * - Points are 1 px wide. For bigger points, draw instanced quads.
+ * - 8- and 16-bit attributes need `itemSize` 1, 2 or 4.
  */
 export type EffectGeometry = {
     /** Primitive type to draw. (Default: `"triangles"`) */
@@ -900,8 +967,10 @@ export type EffectGeometry = {
 
     /**
      * Vertex attributes keyed by name.
-     * Names must match the `attribute` / `in` declarations
-     * in your vertex shader (`"position"` is conventional).
+     * Names must match the `in` declarations of your GLSL vertex shader,
+     * or the `@location` inputs of your WGSL `@vertex` entry point
+     * (`"position"` is conventional).
+     * Without indices, the vertex count comes from `"position"`.
      */
     attributes: Record<string, EffectAttributeDescriptor>;
 
@@ -963,7 +1032,10 @@ export type EffectDrawOpts = {
      */
     frag?: string;
 
-    /** Vertex shader (GLSL). Omit for the default one. WebGL only. */
+    /**
+     * Vertex shader (GLSL). Omit for the default one. WebGL only:
+     * in WGSL, put a `@vertex` entry point in {@link EffectDrawOpts.wgsl}.
+     */
     vert?: string;
 
     /**
@@ -972,17 +1044,26 @@ export type EffectDrawOpts = {
      * Each backend throws when its language is missing.
      *
      * Write a complete module with one `@fragment` entry point.
-     * VFX-JS supplies the vertex stage, which passes these inputs,
-     * all running 0 to 1 with y = 0 at the top:
+     * Without a `@vertex` entry point, VFX-JS supplies the vertex stage,
+     * which passes these inputs, all running 0 to 1 with y = 0 at the top:
      * - `@location(0) uv`: over the whole destination buffer (content + pad).
      * - `@location(1) uvContent`: over the element; outside 0..1 is the pad.
      * - `@location(2) uvSrc`: over the source buffer.
+     *
+     * With a `@vertex` entry point, the draw needs `geometry`. The stage
+     * returns clip space as WebGPU defines it: y up, z in 0..1, front faces
+     * counter-clockwise. It reads the same uniforms and textures as the
+     * fragment stage; add `contentRectUv` / `srcRectUv` to the struct to get
+     * the rects. VFX-JS maps clip space to the draw's viewport.
      *
      * `@builtin(position)` is in target pixels, y = 0 at the top.
      * Bindings follow {@link VFXPass.wgsl}: one uniform struct at group 0,
      * filled by field name (`contentRectUv` and `srcRectUv` included),
      * and a texture `<name>` read with the sampler `<name>Sampler`.
-     * Group 1 belongs to VFX-JS.
+     * A texture with no sampler is read with `textureLoad` (any float
+     * format, depth too). Group 1 belongs to VFX-JS.
+     *
+     * Several targets: return a struct with `@location(0)` to `@location(n - 1)`.
      *
      * Call `fwidth`, `dpdx` and `dpdy` only outside branches and loops.
      *
@@ -1002,7 +1083,8 @@ export type EffectDrawOpts = {
      * It renders to the Canvas if omitted (or `null`).
      *
      * Pass an array to write several targets in one draw.
-     * Element `i` is written by `layout(location = i) out` in the fragment shader.
+     * Element `i` is written by `layout(location = i) out` in GLSL,
+     * or `@location(i)` of the fragment output in WGSL.
      */
     target?: EffectRenderTarget | readonly EffectRenderTarget[] | null;
 
@@ -1055,7 +1137,17 @@ export type EffectDrawOpts = {
 };
 
 /**
- * A WGSL fragment module with GLSL made from it at build time, so one
+ * GLSL made from a WGSL module: the fragment shader, or both stages when the
+ * module has a `@vertex` entry point.
+ *
+ * @experimental
+ */
+export type EffectGlsl =
+    | string
+    | { readonly vert: string; readonly frag: string };
+
+/**
+ * A WGSL module with GLSL made from it at build time, so one
  * source runs on both backends. Pass it as {@link EffectDrawOpts.wgsl}.
  *
  * `@vfx-js/effects` makes these with its shader build. The GLSL follows
@@ -1072,7 +1164,7 @@ export type EffectWgslModule = {
      * Loads the GLSL made from `code`. Called once, on WebGL only.
      * Until it resolves, the effect shows as with pipelines not built yet.
      */
-    readonly glsl: () => Promise<string>;
+    readonly glsl: () => Promise<EffectGlsl>;
 };
 
 /**
@@ -1168,6 +1260,18 @@ export type EffectContext = {
     readonly backend: "webgl" | "webgpu";
 
     /**
+     * What the GPU can do: texture size limits, float filtering and blending,
+     * and its name. Same fields on both backends.
+     *
+     * @example
+     * ```ts
+     * const side = Math.min(2048, ctx.capabilities.maxTextureSize);
+     * const format = ctx.capabilities.float32Filterable ? "rgba32f" : "rgba16f";
+     * ```
+     */
+    readonly capabilities: EffectCapabilities;
+
+    /**
      * Start building the pipeline a draw needs, and tell whether it is ready.
      * Pass the draw's options without `uniforms`.
      * The target's format comes from `target`; omit it for the stage's output.
@@ -1208,6 +1312,35 @@ export type EffectContext = {
 
     /** Allocate a render target. */
     createRenderTarget(opts?: EffectRenderTargetOpts): EffectRenderTarget;
+
+    /**
+     * Create a texture from typed data, 4 values (RGBA) per texel.
+     * The texture keeps `data`: change it in place and call `texture.update()`
+     * to upload it again before the next draw that reads it. Upload once per
+     * frame at most, before the draws that read it.
+     * It is uploaded again after a lost context or device.
+     *
+     * Row 0 of `data` is row 0 for `textureLoad` in WGSL (y = 0 at the top),
+     * on both backends. GLSL sees it like an image: row 0 at the top, so
+     * `texelFetch(tex, ivec2(x, height - 1 - row), 0)`.
+     *
+     * @example
+     * ```ts
+     * init(ctx) {
+     *     this.data = new Float32Array(64 * 4);
+     *     this.tex = ctx.createDataTexture(this.data, { size: [64, 1] });
+     * }
+     * render(ctx) {
+     *     this.data[0] = ctx.time;
+     *     this.tex.update();
+     *     ctx.draw({ wgsl: WGSL, uniforms: { state: this.tex } });
+     * }
+     * ```
+     */
+    createDataTexture(
+        data: Uint8Array | Float32Array,
+        opts: EffectDataTextureOpts,
+    ): EffectTexture;
 
     /**
      * Free the GPU buffers compiled for a geometry.
@@ -1296,8 +1429,8 @@ export type EffectContext = {
      * - `persistent: true` targets give the side last written.
      *
      * Rows are top-down, like `ImageData`.
-     * The promise rejects when the effect is disposed or the WebGL context is
-     * lost before it resolves.
+     * The promise rejects when the effect is disposed or the WebGL context
+     * or WebGPU device is lost before it resolves.
      *
      * Valid in `init()`, `update()` and `render()`. Read in `render()`, after the draw
      * you want to read, to get this frame's pixels.
@@ -1320,8 +1453,9 @@ export type EffectContext = {
     readPixels(target: EffectRenderTarget): Promise<Uint8Array | Float32Array>;
 
     /**
-     * Raw WebGL2 context, for low-level operations
-     * (DataTexture upload, extensions, MRT, etc).
+     * Raw WebGL2 context, for low-level operations the Effect API lacks.
+     * For data uploads and GPU limits, use {@link EffectContext.createDataTexture}
+     * and {@link EffectContext.capabilities}: they run on both backends.
      *
      * Resources allocated here are the caller's responsibility: free in
      * `dispose()`, rebuild in `onContextRestored(cb)`.

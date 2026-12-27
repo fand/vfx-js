@@ -62,6 +62,11 @@ export class Program implements BackendProgram, Restorable {
         return this.#generated !== undefined;
     }
 
+    /** True for generated GLSL with a vertex stage made from the module's `@vertex`. */
+    get ownVertex(): boolean {
+        return !!this.#generated?.attributes;
+    }
+
     get glslVersion(): GlslVersion {
         return this.#glslVersion;
     }
@@ -145,26 +150,42 @@ export class Program implements BackendProgram, Restorable {
             return;
         }
         const layout = generated.layout;
-        if (blocks > 1 || !layout) {
+        if (!layout) {
             throw new Error(
-                "[VFX-JS] Generated GLSL must have one uniform block, matching the WGSL uniform struct.",
+                "[VFX-JS] Generated GLSL has a uniform block, but the WGSL has no uniform struct.",
             );
         }
-        checkBlockLayout(gl, program, layout);
-        gl.uniformBlockBinding(program, 0, UNIFORM_BLOCK_BINDING);
-        const size = Math.max(
-            layout.size,
-            gl.getActiveUniformBlockParameter(
-                program,
-                0,
-                gl.UNIFORM_BLOCK_DATA_SIZE,
-            ) as number,
-        );
+        // naga gives each stage its own block for the one WGSL struct.
+        let size = layout.size;
+        for (let i = 0; i < blocks; i++) {
+            checkBlockLayout(gl, program, i, layout);
+            gl.uniformBlockBinding(program, i, UNIFORM_BLOCK_BINDING);
+            size = Math.max(
+                size,
+                gl.getActiveUniformBlockParameter(
+                    program,
+                    i,
+                    gl.UNIFORM_BLOCK_DATA_SIZE,
+                ) as number,
+            );
+        }
         const buffer = gl.createBuffer();
         gl.bindBuffer(gl.UNIFORM_BUFFER, buffer);
         gl.bufferData(gl.UNIFORM_BUFFER, size, gl.DYNAMIC_DRAW);
         gl.bindBuffer(gl.UNIFORM_BUFFER, null);
         this.#uniformBuffer = buffer;
+    }
+
+    /**
+     * Location of a vertex attribute by name: the WGSL input name for
+     * generated GLSL, else the GLSL `in` name. -1 when the program does not read it.
+     */
+    attributeLocation(name: string): number {
+        const attributes = this.#generated?.attributes;
+        if (attributes) {
+            return attributes.get(name) ?? -1;
+        }
+        return this.gl.getAttribLocation(this.program, name);
     }
 
     restore(): void {
@@ -277,6 +298,12 @@ void main() {
 export type GeneratedShader = {
     /** Layout of the WGSL uniform struct, or null when it has none. */
     layout: StructLayout | null;
+
+    /**
+     * Locations of the `@vertex` inputs by WGSL name, when the module has one.
+     * naga names them by location in GLSL.
+     */
+    attributes?: ReadonlyMap<string, number> | null;
 };
 
 /** Set by the build's patch (`src/wgsl-to-glsl/patch.ts`). */
@@ -291,12 +318,13 @@ const UNIFORM_BLOCK_BINDING = 0;
 function checkBlockLayout(
     gl: WebGL2RenderingContext,
     program: WebGLProgram,
+    block: number,
     layout: StructLayout,
 ): void {
     const indices = [
         ...(gl.getActiveUniformBlockParameter(
             program,
-            0,
+            block,
             gl.UNIFORM_BLOCK_ACTIVE_UNIFORM_INDICES,
         ) as Uint32Array),
     ];

@@ -2586,3 +2586,79 @@ describe("EffectHost on WebGL: prepare and backend", () => {
         expect({ ...host.ctx }.gl).toBe(glCtx.gl);
     });
 });
+
+describe("EffectHost.createDataTexture", () => {
+    it("creates a texture from the data, nearest by default, and re-uploads on update()", () => {
+        const { host } = makeHost();
+        const data = new Float32Array(2 * 3 * 4);
+        const tex = host.ctx.createDataTexture(data, {
+            size: [2, 3],
+            wrap: ["repeat", "clamp"],
+        });
+        expect(tex.width).toBe(2);
+        expect(tex.height).toBe(3);
+        const call = textureCtorCalls.at(-1) as unknown as {
+            opts: { data: unknown };
+        };
+        expect(call.opts.data).toEqual({
+            data,
+            width: 2,
+            height: 3,
+            format: "rgba32f",
+            levels: [],
+        });
+        const texture = textures.at(-1) as unknown as {
+            minFilter: string;
+            wrapS: string;
+            wrapT: string;
+            needsUpdate: boolean;
+            disposed: boolean;
+        };
+        expect(texture.minFilter).toBe("nearest");
+        expect([texture.wrapS, texture.wrapT]).toEqual(["repeat", "clamp"]);
+        texture.needsUpdate = false;
+        tex.update();
+        expect(texture.needsUpdate).toBe(true);
+        tex.dispose();
+        expect(texture.disposed).toBe(true);
+    });
+
+    it("picks rgba8 for bytes and checks the array type and length", () => {
+        const { host } = makeHost();
+        host.ctx.createDataTexture(new Uint8Array(4), { size: [1, 1] });
+        expect(
+            (
+                textureCtorCalls.at(-1) as unknown as {
+                    opts: { data: { format: string } };
+                }
+            ).opts.data.format,
+        ).toBe("rgba8");
+        expect(() =>
+            host.ctx.createDataTexture(new Uint8Array(4), {
+                size: [1, 1],
+                format: "rgba16f",
+            }),
+        ).toThrow(/takes a Float32Array/);
+        expect(() =>
+            host.ctx.createDataTexture(new Float32Array(4), {
+                size: [1, 1],
+                format: "rgba8",
+            }),
+        ).toThrow(/takes a Uint8Array/);
+        expect(() =>
+            host.ctx.createDataTexture(new Float32Array(7), { size: [2, 1] }),
+        ).toThrow(/needs 8 values; got 7/);
+        expect(() =>
+            host.ctx.createDataTexture(new Float32Array(16), {
+                size: [4, 1],
+                mipmaps: [new Float32Array(8), new Float32Array(3)],
+            }),
+        ).toThrow(/mip level 2 needs a Float32Array of 4 values/);
+        expect(() =>
+            host.ctx.createDataTexture(new Float32Array(16), {
+                size: [4, 1],
+                mipmaps: [new Float32Array(8), new Float32Array(4)],
+            }),
+        ).not.toThrow();
+    });
+});

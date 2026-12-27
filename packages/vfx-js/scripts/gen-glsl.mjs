@@ -2,8 +2,9 @@
 //
 // Usage: node gen-glsl.mjs <dir>...
 //   For each <dir>/<name>.wgsl.ts (files starting with "_" are skipped), reads
-//   its `wgsl` export, a record of WGSL fragment modules, and writes
-//   <dir>/<name>.glsl.ts with the same keys.
+//   its `wgsl` export, a record of WGSL modules, and writes
+//   <dir>/<name>.glsl.ts with the same keys: the fragment GLSL, or
+//   `{ vert, frag }` for a module with a @vertex entry point.
 //   Needs naga-cli 30.0.2 on PATH, or its path in $NAGA:
 //   cargo install naga-cli --version 30.0.2
 import { execFileSync } from "node:child_process";
@@ -34,10 +35,12 @@ registerHooks({
     },
 });
 
-const { patchFragment } = await import("../src/wgsl-to-glsl/patch.ts");
+const { patchFragment, patchVertex } = await import(
+    "../src/wgsl-to-glsl/patch.ts"
+);
 
-const naga = process.env.NAGA ?? "naga";
-const version = execFileSync(naga, ["--version"], { encoding: "utf8" }).trim();
+const nagaBin = process.env.NAGA ?? "naga";
+const version = execFileSync(nagaBin, ["--version"], { encoding: "utf8" }).trim();
 if (!version.endsWith(NAGA_VERSION)) {
     throw new Error(
         `gen-glsl: needs naga ${NAGA_VERSION}, got "${version}". Run: cargo install naga-cli --version ${NAGA_VERSION}`,
@@ -46,18 +49,14 @@ if (!version.endsWith(NAGA_VERSION)) {
 
 const tmp = mkdtempSync(join(tmpdir(), "vfx-gen-glsl-"));
 
-/** naga's GLSL for the @fragment entry point of `wgsl`. */
-function toGlsl(wgsl, label) {
-    const entry = /@fragment\s+fn\s+(\w+)/.exec(wgsl)?.[1];
-    if (!entry) {
-        throw new Error(`gen-glsl: ${label} has no @fragment entry point`);
-    }
+/** naga's GLSL ES 3.00 for one entry point of `wgsl`. */
+function naga(wgsl, entry, ext, label) {
     const input = join(tmp, "in.wgsl");
-    const output = join(tmp, "out.frag");
+    const output = join(tmp, `out.${ext}`);
     writeFileSync(input, wgsl);
     try {
         execFileSync(
-            naga,
+            nagaBin,
             [
                 input,
                 output,
@@ -72,10 +71,29 @@ function toGlsl(wgsl, label) {
     } catch (err) {
         throw new Error(`gen-glsl: naga failed on ${label}:\n${err.stderr}`);
     }
+    return readFileSync(output, "utf8");
+}
+
+/** The patched GLSL of `wgsl`: a string, or `{ vert, frag }` with a @vertex. */
+function toGlsl(wgsl, label) {
+    const fragEntry = /@fragment\s+fn\s+(\w+)/.exec(wgsl)?.[1];
+    if (!fragEntry) {
+        throw new Error(`gen-glsl: ${label} has no @fragment entry point`);
+    }
+    const vertEntry = /@vertex\s+fn\s+(\w+)/.exec(wgsl)?.[1];
     try {
-        return patchFragment(readFileSync(output, "utf8"), wgsl);
+        const frag = patchFragment(naga(wgsl, fragEntry, "frag", label), wgsl);
+        if (!vertEntry) {
+            return frag;
+        }
+        const vert = patchVertex(naga(wgsl, vertEntry, "vert", label), wgsl);
+        return { vert, frag };
     } catch (err) {
-        throw new Error(`gen-glsl: ${label}: ${err.message}`);
+        throw new Error(
+            err.message.startsWith("gen-glsl")
+                ? err.message
+                : `gen-glsl: ${label}: ${err.message}`,
+        );
     }
 }
 
@@ -104,7 +122,12 @@ function generate(file) {
             if (!/^[A-Za-z_]\w*$/.test(key)) {
                 throw new Error(`gen-glsl: ${file}: key "${key}" is not an identifier`);
             }
-            lines.push(`    ${key}: ${literal(toGlsl(wgsl[key], `${name}.${key}`))},`);
+            const glsl = toGlsl(wgsl[key], `${name}.${key}`);
+            lines.push(
+                typeof glsl === "string"
+                    ? `    ${key}: ${literal(glsl)},`
+                    : `    ${key}: { vert: ${literal(glsl.vert)}, frag: ${literal(glsl.frag)} },`,
+            );
         }
         lines.push("};", "");
         const out = join(file, "..", `${name}.glsl.ts`);

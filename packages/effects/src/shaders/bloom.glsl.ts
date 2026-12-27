@@ -1,6 +1,6 @@
 // Generated from bloom.wgsl.ts by packages/vfx-js/scripts/gen-glsl.mjs. Do not edit.
 // GLSL ES 3.00 for the WebGL2 backend, made by naga and patched to read top-left.
-export const hash = "173e16a94f211104";
+export const hash = "89fe516edfd986db";
 
 export const glsl = {
     threshold: `#version 300 es

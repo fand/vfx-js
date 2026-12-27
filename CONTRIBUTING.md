@@ -78,6 +78,8 @@ A built-in effect has one shader source in WGSL. The build makes the GLSL for th
 - Write it as for `ctx.draw({ wgsl })` (see [docs/EFFECT.md](docs/EFFECT.md#webgpu)): top-left uv and `@builtin(position)`.
   Call `fwidth`, `dpdx` and `dpdy` outside branches and loops.
   Don't put a `matCx2` in the uniform struct.
+  A module may have a `@vertex` entry point (draw it with `geometry`); the GLSL is then `{ vert, frag }`.
+  Upload CPU data with `ctx.createDataTexture()`, not raw `ctx.gl`.
 - Make the GLSL and commit it with the WGSL:
 
   ```sh

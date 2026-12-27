@@ -1,9 +1,9 @@
 import type { Backend, BackendProgram } from "./backend.js";
 import type { GlslVersion } from "./glsl-version.js";
-import type { EffectWgslModule } from "./types.js";
+import type { EffectGlsl, EffectWgslModule } from "./types.js";
 
 /** GLSL of a WGSL module, loading or loaded. */
-type GlslLoad = { glsl?: string; error?: unknown };
+type GlslLoad = { glsl?: EffectGlsl; error?: unknown };
 
 /**
  * VFX-instance-scoped cache of compiled programs: GLSL keyed by
@@ -40,7 +40,7 @@ export class ProgramCache {
         return p;
     }
 
-    /** A WGSL fragment module, run with the library's vertex stage. */
+    /** A WGSL module; without a `@vertex` it runs with the library's vertex stage. */
     getWgsl(code: string): BackendProgram {
         const key = `wgsl\0${code}`;
         let p = this.#programs.get(key);
@@ -85,11 +85,17 @@ export class ProgramCache {
             return null;
         }
         // Compile here, inside a frame, as for GLSL given as a string.
-        const program = this.#backend.createProgram({
-            language: "glsl-from-wgsl",
-            frag: load.glsl,
-            wgsl: module.code,
-        });
+        const glsl = load.glsl;
+        const program = this.#backend.createProgram(
+            typeof glsl === "string"
+                ? { language: "glsl-from-wgsl", frag: glsl, wgsl: module.code }
+                : {
+                      language: "glsl-from-wgsl",
+                      frag: glsl.frag,
+                      vert: glsl.vert,
+                      wgsl: module.code,
+                  },
+        );
         this.#programs.set(key, program);
         this.#glslLoads.delete(module.code);
         return program;

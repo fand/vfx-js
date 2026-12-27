@@ -204,6 +204,8 @@ Always declare `#version 300 es` in `ctx.draw` shaders.
 | `dims` | Sizes: `elementPixel`, `canvasPixel`, `pixelRatio`, `contentRect`, `srcRect`, `canvasRect`. |
 | `createRenderTarget(opts)` | `{ size?, float?, format?, persistent?, wrap?, filter?, mipmap?, depth?, samples? }`. `format` is `"rgba8" \| "r16f" \| "rg16f" \| "rgba16f" \| "rgba32f" \| "rg32f"` and overrides `float`. Call in `init`. |
 | `wrapTexture(source, opts)` | Wrap an image, canvas, video or `WebGLTexture`. Call in `init`. With `autoUpdate: false`, call `tex.update()` after the source changes. |
+| `createDataTexture(data, opts)` | Texture from a `Uint8Array` (`"rgba8"`) or `Float32Array` (`"rgba32f"`, or `format: "rgba16f"`), 4 values per texel. `opts: EffectDataTextureOpts` is `{ size, format?, filter?, wrap?, mipmaps? }`, filter defaults to `"nearest"`. Row 0 is row 0 for WGSL `textureLoad` on both backends. Change the array in place, then `tex.update()`. Use it instead of raw `ctx.gl` uploads. |
+| `capabilities` | `EffectCapabilities`: `{ maxTextureSize, maxDrawTargets, float32Filterable, float32Blendable, renderer }`, same on both backends. Use it instead of `gl.getParameter` / `gl.getExtension`. |
 | `draw(opts)` | `{ frag?, wgsl?, vert?, geometry?, uniforms?, target?, blend?, swap?, depthTest?, depthFunc?, depthWrite?, cull? }`. `frag` is GLSL (WebGL), `wgsl` is WGSL (WebGPU). `target` can be an array to write several targets in one draw. |
 | `prepare(opts)` | `EffectPrepareOpts`: the draw options without `uniforms` / `swap`. Starts building the pipeline and returns `true` once it is ready. Pipelines prepared in `init` must all be ready before the effect shows. Always `true` on WebGL. See [WebGPU](#webgpu). |
 | `backend` | `"webgl"` or `"webgpu"`. |
@@ -270,11 +272,27 @@ render(ctx) {
 - `samples: 4` uses about 5 times the memory of a plain target, or 10 times with `depth: true`.
 - With `persistent: true`, depth does not carry over between frames: the side you draw into holds depth from two frames ago. Clear it every frame with `ctx.clear(rt, { color: false })` before drawing.
 - Depth and cull state only lasts for that draw. Other draws stay depth-off.
+- In WGSL, write the vertex stage as `@vertex` in the same module as the `@fragment`:
+
+  ```ts
+  const MESH = /* wgsl */ `
+  struct Uniforms { time: f32, aspect: f32 };
+  @group(0) @binding(0) var<uniform> u: Uniforms;
+  struct VertexOut { @builtin(position) position: vec4f, @location(0) normal: vec3f };
+  @vertex fn vs(@location(0) position: vec3f, @location(1) normal: vec3f) -> VertexOut {
+      // Clip space as WebGPU defines it: y up, z from 0 (near) to 1 (far).
+      return VertexOut(vec4f(position.xy / vec2f(u.aspect, 1.0), position.z * 0.5 + 0.5, 1.0), normal);
+  }
+  @fragment fn fs(in: VertexOut) -> @location(0) vec4f { return vec4f(normalize(in.normal) * 0.5 + 0.5, 1.0); }`;
+  ctx.draw({ wgsl: MESH, geometry: this.#mesh, uniforms: { time: ctx.time, aspect }, target: this.#rt, depthTest: true, cull: "back" });
+  ```
+
+  Both backends then store the same depth, and `front_facing` and `cull` agree. On WebGPU points are 1 px wide, and MSAA edges can differ by a sample from WebGL (the sample pattern is mirrored).
 
 ### Multiple render targets
 
 Pass an array as `target` to write several targets in one draw.
-Target `i` gets the output declared with `layout(location = i) out`.
+Target `i` gets the output declared with `layout(location = i) out` in GLSL, or `@location(i)` of the fragment's output struct in WGSL.
 Use it when state needs more than one vec4 per texel and the outputs share work, so it runs once.
 
 ```ts
@@ -421,21 +439,24 @@ class DesaturateEffect implements Effect {
 }
 ```
 
-- WGSL is a complete module with one `@fragment` entry point. VFX-JS supplies the vertex stage.
+- WGSL is a complete module with one `@fragment` entry point. Without a `@vertex` entry point, VFX-JS supplies the vertex stage.
 - Inputs, all 0..1 with y = 0 at the top: `@location(0) uv`, `@location(1) uvContent`, `@location(2) uvSrc`. `@builtin(position)` is in target px from the top.
-- Uniforms: one struct as `var<uniform>` at group 0, filled by field name (`contentRectUv` and `srcRectUv` too). A texture `<name>` needs a sampler `<name>Sampler`. Group 1 is reserved.
+- Uniforms: one struct as `var<uniform>` at group 0, filled by field name (`contentRectUv` and `srcRectUv` too). A texture `<name>` is sampled with `<name>Sampler`; a texture with no sampler is read with `textureLoad` (data and depth textures). Group 1 is reserved.
+- A `@vertex` entry point in the same module replaces VFX-JS's vertex stage; the draw then needs `geometry`, whose attribute names match the `@location` inputs. It returns WebGPU clip space (y up, z 0..1, CCW front faces) and reads the same uniforms and textures as the fragment stage. Points are 1 px; draw instanced quads for bigger ones.
+- Several targets: return a struct with `@location(0)` .. `@location(n - 1)`. `rt.depthTexture` is read with `textureLoad` (no sampler).
 - Top-left everywhere: pass `ctx.mouse[1] / dims.elementPixel[1]` to WGSL, `1 - ...` to GLSL. Branch on `ctx.backend`.
 - Call `fwidth`, `dpdx`, `dpdy` only outside branches and loops.
 - Pipelines build in the background, so the page never freezes. Until the effect can draw a whole frame, the element shows as plain HTML. A frame where any draw is not ready is dropped whole.
 - Prepare every pipeline in `init` with `ctx.prepare()`: the effect then appears with all of them. To switch shaders later without a blink, keep drawing the old one until `ctx.prepare(next)` returns `true`.
-- Not on WebGPU yet (throws a `[VFX-JS]` error): `vert`, custom `geometry`, depth and cull, several targets in one draw, `mipmap`, `depth` and `samples: 4` targets, `readPixels`, `ctx.gl`, `wrapTexture(WebGLTexture)`, transitions, `capture()`.
+- Not on WebGPU (throws a `[VFX-JS]` error): `vert` (GLSL; use `@vertex` in `wgsl`), `ctx.gl`, `wrapTexture(WebGLTexture)`, transitions, `capture()`.
 - `BloomEffect`, `ChromaticEffect`, `DitherEffect`, `DuotoneEffect`, `FluidEffect`, `GradientMapEffect`, `HalftoneEffect`, `PixelateEffect`, `RgbShiftEffect`, `TilePixelateEffect` and `VoronoiEffect` run on WebGPU.
-- `EffectWgslModule` (experimental, for built-in effects): WGSL plus GLSL that the `@vfx-js/effects` build makes from it with naga. Pass it as `wgsl` with no `frag`; WebGL loads its GLSL on first use and shows the element as HTML until then. Don't write one by hand: the GLSL follows build conventions that may change. User effects give `frag` and `wgsl` strings.
+- `EffectWgslModule` (experimental, for built-in effects): WGSL plus GLSL (`EffectGlsl`: the fragment shader, or `{ vert, frag }` with a `@vertex`) that the `@vfx-js/effects` build makes from it with naga. Pass it as `wgsl` with no `frag`; WebGL loads its GLSL on first use and shows the element as HTML until then. Don't write one by hand: the GLSL follows build conventions that may change. User effects give `frag` and `wgsl` strings.
 
 ### Rules
 
 - One instance per element. Use a factory: `const make = () => new MyEffect()`.
 - `shader` and `effect` are mutually exclusive.
+- Prefer `ctx.createDataTexture` and `ctx.capabilities` to raw `ctx.gl`: they run on both backends.
 - Free anything you allocate with raw `ctx.gl` in `dispose`, and rebuild it in `ctx.onContextRestored(cb)`.
 - After drawing with raw `ctx.gl` (depth test, culling, own framebuffers, pixel store), call `ctx.resetState()` before the next `ctx.draw` / `ctx.blit` / `ctx.clear`, and before `render` returns. End transform feedback first.
 - Use `ctx.dims` for pixel sizes. Don't read DOM sizes in `render`.

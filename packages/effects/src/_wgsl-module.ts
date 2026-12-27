@@ -1,4 +1,4 @@
-import type { EffectWgslModule } from "@vfx-js/core";
+import type { EffectGlsl, EffectWgslModule } from "@vfx-js/core";
 
 /**
  * Pair each WGSL shader with the GLSL made from it by `pnpm gen:glsl`.
@@ -6,7 +6,7 @@ import type { EffectWgslModule } from "@vfx-js/core";
  */
 export function wgslModules<K extends string>(
     wgsl: Record<K, string>,
-    loadGlsl: () => Promise<{ glsl: Record<K, string> }>,
+    loadGlsl: () => Promise<{ glsl: Record<K, EffectGlsl> }>,
 ): Record<K, EffectWgslModule> {
     const modules = {} as Record<K, EffectWgslModule>;
     for (const key of Object.keys(wgsl) as K[]) {

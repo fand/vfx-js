@@ -20,7 +20,10 @@ import { VFXPlayer } from "./vfx-player";
 
 const WGSL = "@fragment fn main() -> @location(0) vec4f { return vec4f(1.0); }";
 
-function makeBackend(opts: { ready: (program: { code: string }) => boolean }) {
+function makeBackend(opts: {
+    ready: (program: { code: string }) => boolean;
+    mipsReady?: () => boolean;
+}) {
     const lostCbs: (() => void)[] = [];
     const texture = () => ({
         source: null,
@@ -42,16 +45,39 @@ function makeBackend(opts: { ready: (program: { code: string }) => boolean }) {
         })),
         prepare: vi.fn((program: { code: string }) => opts.ready(program)),
         createRenderTarget: vi.fn(
-            (width: number, height: number, rtOpts?: { format?: string }) => ({
+            (
+                width: number,
+                height: number,
+                rtOpts?: {
+                    format?: string;
+                    samples?: 1 | 4;
+                    depth?: boolean;
+                },
+            ) => ({
                 width,
                 height,
                 format: rtOpts?.format ?? "rgba8",
+                samples: rtOpts?.samples ?? 1,
                 texture: texture(),
+                depthTexture: rtOpts?.depth ? texture() : null,
                 setSize: vi.fn(),
                 resolveColor: vi.fn(),
+                resolveDepth: vi.fn(() => true),
+                generateMipmaps: vi.fn(() => opts.mipsReady?.() ?? true),
                 dispose: vi.fn(),
             }),
         ),
+        createTargetGroup: vi.fn(
+            (members: { width: number; height: number }[]) => ({
+                members,
+                width: members[0].width,
+                height: members[0].height,
+                dispose: vi.fn(),
+            }),
+        ),
+        createGeometry: vi.fn(() => ({ dispose: vi.fn() })),
+        createDataTexture: vi.fn(texture),
+        maxDrawTargets: 8,
         floatFormat: () => "rgba16f",
         ownsTexture: () => true,
         onLost: vi.fn((cb: () => void) => {
@@ -357,6 +383,84 @@ describe("VFXPlayer on WebGPU: effects", () => {
         player.render();
         expect(el.style.opacity).toBe("0");
         expect(backend.endBatch).toHaveBeenLastCalledWith(true);
+    });
+
+    test("prepare() passes geometry, depth, cull, samples and every target format", async () => {
+        const geometry = {
+            attributes: { position: new Float32Array(6) },
+        };
+        class Declares implements Effect {
+            init(ctx: EffectContext) {
+                const rt = ctx.createRenderTarget({ depth: true, samples: 4 });
+                const a = ctx.createRenderTarget({ format: "rgba16f" });
+                const b = ctx.createRenderTarget({ format: "r16f" });
+                ctx.prepare({
+                    wgsl: C,
+                    geometry,
+                    target: rt,
+                    depthTest: true,
+                    cull: "back",
+                });
+                ctx.prepare({ wgsl: B, target: [a, b] });
+            }
+            render(ctx: EffectContext) {
+                ctx.blit(ctx.src);
+            }
+        }
+        const { backend, player } = await setup(new Declares(), () => true);
+        player.render();
+        const prepare = backend.prepare as ReturnType<typeof vi.fn>;
+        const forC = prepare.mock.calls.find(([p]) => p.code === C);
+        expect(forC?.slice(1)).toEqual([
+            "none",
+            ["rgba8"],
+            {
+                samples: 4,
+                depth: true,
+                drawState: {
+                    depthTest: true,
+                    depthWrite: true,
+                    depthFunc: "lequal",
+                    cull: "back",
+                },
+                geometry,
+            },
+        ]);
+        const forB = prepare.mock.calls.find(([p]) => p.code === B);
+        expect(forB?.slice(1, 3)).toEqual(["none", ["rgba16f", "r16f"]]);
+    });
+
+    test("drops the frame when a target's mips can't be made yet", async () => {
+        let mipsReady = false;
+        class Mips implements Effect {
+            rt: EffectRenderTarget | null = null;
+            init(ctx: EffectContext) {
+                this.rt = ctx.createRenderTarget({ mipmap: true });
+            }
+            render(ctx: EffectContext) {
+                if (this.rt) {
+                    ctx.blit(ctx.src, this.rt);
+                    ctx.draw({ wgsl: A, uniforms: { src: this.rt } });
+                }
+            }
+        }
+        const backend = makeBackend({
+            ready: () => true,
+            mipsReady: () => mipsReady,
+        });
+        const player = makePlayer({ scrollPadding: false });
+        const el = makeElement();
+        const added = player.addElement(el, { effect: new Mips() });
+        pendingBackend.resolve(backend);
+        await added;
+        player.render();
+        expect(backend.endBatch).toHaveBeenLastCalledWith(false);
+        expect(el.style.opacity).toBe("");
+
+        mipsReady = true;
+        player.render();
+        expect(backend.endBatch).toHaveBeenLastCalledWith(true);
+        expect(el.style.opacity).toBe("0");
     });
 
     test("waits for every pipeline prepared in init()", async () => {

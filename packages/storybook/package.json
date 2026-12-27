@@ -9,7 +9,8 @@
     "build-storybook": "storybook build -o docs-build",
     "clean": "rm -rf docs-build",
     "lint": "biome check src .storybook",
-    "format": "biome check --write src .storybook"
+    "format": "biome check --write src .storybook",
+    "gen:glsl": "node ../vfx-js/scripts/gen-glsl.mjs src/shaders"
   },
   "dependencies": {
     "@vfx-js/core": "workspace:*",

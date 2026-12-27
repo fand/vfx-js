@@ -1,6 +1,6 @@
 // Generated from gradient-map.wgsl.ts by packages/vfx-js/scripts/gen-glsl.mjs. Do not edit.
 // GLSL ES 3.00 for the WebGL2 backend, made by naga and patched to read top-left.
-export const hash = "cf1f44a5286d2dc3";
+export const hash = "b840ff6903a3c012";
 
 export const glsl = {
     gradientMap: `#version 300 es

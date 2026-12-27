@@ -1,6 +1,6 @@
 // Generated from chromatic.wgsl.ts by packages/vfx-js/scripts/gen-glsl.mjs. Do not edit.
 // GLSL ES 3.00 for the WebGL2 backend, made by naga and patched to read top-left.
-export const hash = "b2fc9029095c32db";
+export const hash = "66ea7436c026e194";
 
 export const glsl = {
     chromatic: `#version 300 es

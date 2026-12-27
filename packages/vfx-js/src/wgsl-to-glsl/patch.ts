@@ -215,10 +215,16 @@ function patchReads(glsl: string, used: Set<Helper>): string {
 }
 
 /** naga names each texture after its binding; give it the WGSL name. */
-function renameTextures(glsl: string, textures: Map<number, string>): string {
+function renameTextures(
+    glsl: string,
+    textures: Map<number, string>,
+    stage: "vs" | "fs",
+): string {
     let out = glsl;
-    const declRe =
-        /uniform\s+highp\s+sampler2D\s+(_group_(\d+)_binding_(\w+?)_fs)\s*;/g;
+    const declRe = new RegExp(
+        `uniform\\s+highp\\s+sampler2D\\s+(_group_(\\d+)_binding_(\\w+?)_${stage})\\s*;`,
+        "g",
+    );
     for (const m of glsl.matchAll(declRe)) {
         const [, nagaName, group, binding] = m;
         if (group !== "0" || !/^\d+$/.test(binding)) {
@@ -236,7 +242,7 @@ function renameTextures(glsl: string, textures: Map<number, string>): string {
     }
     // The uniform block's member is the only binding name left.
     const member = /\buniform\s+\w+\s*\{\s*\w+\s+(\w+)\s*;\s*\}/.exec(out)?.[1];
-    for (const [left] of out.matchAll(/\b_group_\d+_binding_\w+?_fs\b/g)) {
+    for (const [left] of out.matchAll(/\b_group_\d+_binding_\w+?_[vf]s\b/g)) {
         if (left !== member) {
             fail(`unmapped binding ${left}`);
         }
@@ -244,18 +250,21 @@ function renameTextures(glsl: string, textures: Map<number, string>): string {
     return out;
 }
 
-/** Fail on inputs and outputs the WebGL vertex stage and targets don't provide. */
-function checkInterface(glsl: string): void {
+/**
+ * Fail on inputs and outputs the WebGL vertex stage and targets don't provide.
+ * With its own vertex stage, the module passes any inputs it likes.
+ */
+function checkInterface(glsl: string, ownVertex: boolean): void {
     for (const m of glsl.matchAll(
         /^\s*(?:smooth\s+|flat\s+)?in\s+(\w+)\s+(\w+)\s*;/gm,
     )) {
         const [, type, name] = m;
         if (
-            !(VARYINGS as readonly string[]).includes(name) ||
-            type !== "vec2"
+            !ownVertex &&
+            (!(VARYINGS as readonly string[]).includes(name) || type !== "vec2")
         ) {
             fail(
-                `unsupported fragment input "${type} ${name}"; use @location(0..2) vec2f`,
+                `unsupported fragment input "${type} ${name}"; use @location(0..2) vec2f, or add a @vertex entry point`,
             );
         }
     }
@@ -264,8 +273,10 @@ function checkInterface(glsl: string): void {
             /^\s*layout\s*\(\s*location\s*=\s*(\d+)\s*\)\s*out\s+\w+\s+(\w+)\s*;/gm,
         ),
     ];
-    if (outs.length !== 1 || outs[0][1] !== "0") {
-        fail("expected one output at @location(0)");
+    // Several targets take outputs @location(0) to @location(n - 1).
+    const locations = outs.map((o) => Number(o[1])).sort((a, b) => a - b);
+    if (locations.length === 0 || locations.some((l, i) => l !== i)) {
+        fail("expected outputs at @location(0) up to @location(n - 1)");
     }
     const blocks = glsl.match(/\buniform\s+\w+\s*\{/g) ?? [];
     if (blocks.length > 1) {
@@ -302,6 +313,48 @@ function prelude(used: Set<Helper>): string {
  * Throws on anything the WebGL backend can't run the same way as WebGPU.
  */
 export function patchFragment(glsl: string, wgsl: string): string {
+    checkCommon(glsl);
+    checkInterface(glsl, hasVertexEntry(wgsl));
+    const used = new Set<Helper>();
+    let out = patchReads(glsl, used);
+    out = renameTextures(out, textureBindings(wgsl), "fs");
+    return withHelpers(out, used);
+}
+
+/**
+ * Patch naga's GLSL ES 3.00 vertex output of the `@vertex` entry point of `wgsl`.
+ * Texture reads flip like in the fragment stage. Clip z goes from WebGPU's
+ * 0..1 to GL's -1..1, so both backends clip and store the same depth.
+ * Points get WebGPU's 1 px size; GLSL leaves it undefined unless set.
+ */
+export function patchVertex(glsl: string, wgsl: string): string {
+    checkCommon(glsl);
+    const used = new Set<Helper>();
+    let out = patchReads(glsl, used);
+    if (used.has("vfxFragCoord") || used.has("vfxDFdy")) {
+        fail("unexpected fragment builtin in the vertex stage");
+    }
+    out = renameTextures(out, textureBindings(wgsl), "vs");
+    if (!/\bvoid\s+main\s*\(\s*\)/.test(out)) {
+        fail("no main()");
+    }
+    out = out.replace(/\bvoid\s+main\s*\(\s*\)/, "void vfxVertexMain()");
+    out += `
+void main() {
+    vfxVertexMain();
+    gl_Position.z = 2.0 * gl_Position.z - gl_Position.w;
+    gl_PointSize = 1.0;
+}
+`;
+    return withHelpers(out, used);
+}
+
+/** Whether a WGSL module brings its own vertex stage. */
+export function hasVertexEntry(wgsl: string): boolean {
+    return /@vertex\b/.test(stripComments(wgsl));
+}
+
+function checkCommon(glsl: string): void {
     if (!/^#version 300 es\b/.test(glsl)) {
         fail("expected GLSL ES 3.00");
     }
@@ -313,12 +366,9 @@ export function patchFragment(glsl: string, wgsl: string): string {
     if (badBuiltin) {
         fail(`unsupported builtin ${badBuiltin[1]}`);
     }
-    checkInterface(glsl);
+}
 
-    const used = new Set<Helper>();
-    let out = patchReads(glsl, used);
-    out = renameTextures(out, textureBindings(wgsl));
-
+function withHelpers(out: string, used: Set<Helper>): string {
     const anchor = "precision highp int;\n";
     const at = out.indexOf(anchor);
     if (at < 0) {

@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { Vec2, Vec4 } from "../vec.js";
-import { packUniforms, reflectWgsl, samplerTextureName } from "./wgsl.js";
+import {
+    packUniforms,
+    reflectVertex,
+    reflectWgsl,
+    samplerTextureName,
+    VERTEX_WRAPPER_ENTRY,
+    wrapVertexEntry,
+} from "./wgsl.js";
 
 const header = (fields: string) => `
 struct Uniforms {
@@ -185,5 +192,79 @@ describe("samplerTextureName", () => {
         expect(samplerTextureName("srcSampler")).toBe("src");
         expect(samplerTextureName("backbufferSampler")).toBe("backbuffer");
         expect(samplerTextureName("linear")).toBeNull();
+    });
+});
+
+describe("reflectVertex", () => {
+    it("is null without a @vertex entry point", () => {
+        expect(
+            reflectVertex(
+                "@fragment fn main() -> @location(0) vec4f { return vec4f(0.0); }",
+            ),
+        ).toBeNull();
+    });
+
+    it("lists @location parameters and struct members, skipping builtins", () => {
+        const entry = reflectVertex(`
+            struct In { @location(1) normal: vec3f, @location(3) @interpolate(flat) id: u32 };
+            // @vertex fn commented(@location(9) x: f32) -> @builtin(position) vec4f {}
+            @vertex
+            fn vs(@location(0) position: vec3f, input: In, @builtin(instance_index) i: u32) -> @builtin(position) vec4f {
+                return vec4f(position, 1.0);
+            }
+        `);
+        expect(entry?.name).toBe("vs");
+        expect(entry?.inputs).toEqual([
+            { name: "position", location: 0, type: "vec3f" },
+            { name: "normal", location: 1, type: "vec3f" },
+            { name: "id", location: 3, type: "u32" },
+        ]);
+    });
+});
+
+describe("wrapVertexEntry", () => {
+    it("returns the code unchanged without a @vertex", () => {
+        const code =
+            "@fragment fn main() -> @location(0) vec4f { return vec4f(0.0); }";
+        expect(wrapVertexEntry(code)).toBe(code);
+    });
+
+    it("wraps a position return in a new entry that maps clip space", () => {
+        const out = wrapVertexEntry(`@vertex
+fn vs(@location(0) p: vec2f,
+      @builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+    return vec4f(p, 0.0, 1.0);
+}
+@fragment fn fs() -> @location(0) vec4f { return vec4f(1.0); }`);
+        // The user's function keeps its body and line count, without IO attributes.
+        expect(out).toMatch(/^fn vs\(p: vec2f, i: u32\) -> vec4f \{\n\n/);
+        expect(out).not.toMatch(/@vertex\s+fn vs/);
+        expect(out).toContain(
+            `@vertex\nfn ${VERTEX_WRAPPER_ENTRY}(@location(0) p: vec2f, @builtin(vertex_index) i: u32) -> @builtin(position) vec4f {\n    return vfxClip(vs(p, i));`,
+        );
+        expect(out).toContain(
+            "@group(1) @binding(0) var<uniform> vfxVertexInput",
+        );
+    });
+
+    it("maps the position member of a struct return", () => {
+        const out = wrapVertexEntry(`
+struct Out { @location(0) uv: vec2f, @builtin(position) pos: vec4f };
+@vertex fn vs(@location(0) p: vec2f) -> Out { var o: Out; o.pos = vec4f(p, 0.0, 1.0); o.uv = p; return o; }`);
+        expect(out).toContain("fn vs(p: vec2f) -> Out {");
+        expect(out).toContain(
+            "var o = vs(p);\n    o.pos = vfxClip(o.pos);\n    return o;",
+        );
+        expect(out).toContain(
+            `fn ${VERTEX_WRAPPER_ENTRY}(@location(0) p: vec2f) -> Out {`,
+        );
+    });
+
+    it("throws when the stage does not return a position", () => {
+        expect(() =>
+            wrapVertexEntry(
+                "struct Out { @location(0) uv: vec2f }; @vertex fn vs() -> Out { var o: Out; return o; }",
+            ),
+        ).toThrow(/@builtin\(position\)/);
     });
 });
