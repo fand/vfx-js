@@ -1,6 +1,6 @@
 // Generated from capture.wgsl.ts by packages/vfx-js/scripts/gen-glsl.mjs. Do not edit.
 // GLSL ES 3.00 for the WebGL2 backend, made by naga and patched to read top-left.
-export const hash = "5c8016420e9dc08a";
+export const hash = "3e1a2a3e79474b65";
 
 export const glsl = {
     capture: `#version 300 es

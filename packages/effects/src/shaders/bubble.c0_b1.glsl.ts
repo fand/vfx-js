@@ -1,6 +1,6 @@
 // Generated from bubble.wgsl.ts by packages/vfx-js/scripts/gen-glsl.mjs. Do not edit.
 // GLSL ES 3.00 for the WebGL2 backend, made by naga and patched to read top-left.
-export const hash = "3b750dc3f23889c2";
+export const hash = "7c7778d5f7b6f2f7";
 export const glsl = `#version 300 es
 
 precision highp float;
@@ -278,86 +278,6 @@ float snoise(vec3 v) {
     vec4 _e207 = m;
     vec4 _e208 = m;
     return (42.0 * dot((_e207 * _e208), vec4(dot(p0_1, x0_), dot(p1_1, x1_), dot(p2_1, x2_), dot(p3_1, x3_))));
-}
-
-vec4 snoiseD(vec3 v_1) {
-    vec3 i_1 = vec3(0.0);
-    vec3 p0_ = vec3(0.0);
-    vec3 p1_ = vec3(0.0);
-    vec3 p2_ = vec3(0.0);
-    vec3 p3_ = vec3(0.0);
-    vec2 C_4 = vec2(0.16666667, 0.33333334);
-    vec4 D_1 = vec4(0.0, 0.5, 1.0, 2.0);
-    i_1 = floor((v_1 + vec3(dot(v_1, C_4.yyy))));
-    vec3 _e15 = i_1;
-    vec3 _e17 = i_1;
-    vec3 x0_1 = ((v_1 - _e15) + vec3(dot(_e17, C_4.xxx)));
-    vec3 g_2 = step(x0_1.yzx, x0_1.xyz);
-    vec3 l_3 = (vec3(1.0) - g_2);
-    vec3 i1_1 = min(g_2.xyz, l_3.zxy);
-    vec3 i2_1 = max(g_2.xyz, l_3.zxy);
-    vec3 x1_1 = ((x0_1 - i1_1) + C_4.xxx);
-    vec3 x2_1 = ((x0_1 - i2_1) + C_4.yyy);
-    vec3 x3_1 = (x0_1 - D_1.yyy);
-    vec3 _e42 = i_1;
-    vec3 _e43 = mod289v3_(_e42);
-    i_1 = _e43;
-    float _e45 = i_1.z;
-    vec4 _e53 = permute((vec4(_e45) + vec4(0.0, i1_1.z, i2_1.z, 1.0)));
-    float _e55 = i_1.y;
-    vec4 _e64 = permute(((_e53 + vec4(_e55)) + vec4(0.0, i1_1.y, i2_1.y, 1.0)));
-    float _e66 = i_1.x;
-    vec4 _e75 = permute(((_e64 + vec4(_e66)) + vec4(0.0, i1_1.x, i2_1.x, 1.0)));
-    vec3 ns_1 = ((0.14285715 * D_1.wyz) - D_1.xzx);
-    vec4 j_4 = (_e75 - (49.0 * floor(((_e75 * ns_1.z) * ns_1.z))));
-    vec4 x_5 = floor((j_4 * ns_1.z));
-    vec4 y_2 = floor((j_4 - (7.0 * x_5)));
-    vec4 x_6 = ((x_5 * ns_1.x) + ns_1.yyyy);
-    vec4 y_3 = ((y_2 * ns_1.x) + ns_1.yyyy);
-    vec4 h_1 = ((vec4(1.0) - abs(x_6)) - abs(y_3));
-    vec4 b0_1 = vec4(x_6.xy, y_3.xy);
-    vec4 b1_1 = vec4(x_6.zw, y_3.zw);
-    vec4 s0_1 = ((floor(b0_1) * 2.0) + vec4(1.0));
-    vec4 s1_1 = ((floor(b1_1) * 2.0) + vec4(1.0));
-    vec4 sh_1 = -(step(h_1, vec4(0.0)));
-    vec4 a0_1 = (b0_1.xzyw + (s0_1.xzyw * sh_1.xxyy));
-    vec4 a1_1 = (b1_1.xzyw + (s1_1.xzyw * sh_1.zzww));
-    p0_ = vec3(a0_1.xy, h_1.x);
-    p1_ = vec3(a0_1.zw, h_1.y);
-    p2_ = vec3(a1_1.xy, h_1.z);
-    p3_ = vec3(a1_1.zw, h_1.w);
-    vec3 _e158 = p0_;
-    vec3 _e159 = p0_;
-    vec3 _e161 = p1_;
-    vec3 _e162 = p1_;
-    vec3 _e164 = p2_;
-    vec3 _e165 = p2_;
-    vec3 _e167 = p3_;
-    vec3 _e168 = p3_;
-    vec4 _e171 = taylorInvSqrt(vec4(dot(_e158, _e159), dot(_e161, _e162), dot(_e164, _e165), dot(_e167, _e168)));
-    vec3 _e172 = p0_;
-    p0_ = (_e172 * _e171.x);
-    vec3 _e175 = p1_;
-    p1_ = (_e175 * _e171.y);
-    vec3 _e178 = p2_;
-    p2_ = (_e178 * _e171.z);
-    vec3 _e181 = p3_;
-    p3_ = (_e181 * _e171.w);
-    vec4 m_1 = max((vec4(0.6) - vec4(dot(x0_1, x0_1), dot(x1_1, x1_1), dot(x2_1, x2_1), dot(x3_1, x3_1))), vec4(0.0));
-    vec4 m2_ = (m_1 * m_1);
-    vec4 m4_ = (m2_ * m2_);
-    vec3 _e197 = p0_;
-    vec3 _e199 = p1_;
-    vec3 _e201 = p2_;
-    vec3 _e203 = p3_;
-    vec4 pdotx = vec4(dot(_e197, x0_1), dot(_e199, x1_1), dot(_e201, x2_1), dot(_e203, x3_1));
-    vec4 t_6 = ((m2_ * m_1) * pdotx);
-    vec3 _e209 = p0_;
-    vec3 _e212 = p1_;
-    vec3 _e216 = p2_;
-    vec3 _e220 = p3_;
-    vec3 grad = (((((m4_.x * _e209) + (m4_.y * _e212)) + (m4_.z * _e216)) + (m4_.w * _e220)) - (8.0 * ((((t_6.x * x0_1) + (t_6.y * x1_1)) + (t_6.z * x2_1)) + (t_6.w * x3_1))));
-    return (42.0 * vec4(grad, dot(m4_, pdotx)));
 }
 
 vec3 palette(float u, float w) {
@@ -1127,7 +1047,6 @@ void sphereFilm(int i_5, float t_4, bool entering_1, float cover_1) {
 void segmentFilms(float t0_1, float t1_1, float cone, int layers, bool first) {
     int own_2 = 0;
     float lo = 0.0;
-    int i_6 = 1;
     bool local_18 = false;
     bool local_19 = false;
     float g0_ = 0.0;
@@ -1139,7 +1058,6 @@ void segmentFilms(float t0_1, float t1_1, float cone, int layers, bool first) {
     bool local_22 = false;
     float ts = 0.0;
     int next = 0;
-    int j_2 = 0;
     bool local_23 = false;
     bool local_24 = false;
     bool local_25 = false;
@@ -1152,18 +1070,7 @@ void segmentFilms(float t0_1, float t1_1, float cone, int layers, bool first) {
     float _e12 = candBK[0].x;
     float _e17 = candBK[0].y;
     lo = ((_e12 * t0_1) + _e17);
-    bool loop_init_3 = true;
-    while(true) {
-        if (!loop_init_3) {
-            int _e65 = i_6;
-            i_6 = (_e65 + 1);
-        }
-        loop_init_3 = false;
-        int _e22 = i_6;
-        if ((_e22 < 24)) {
-        } else {
-            break;
-        }
+    for (int i_6 = 1; i_6 < 24; i_6++) {
         {
             int _e25 = i_6;
             if ((_e25 >= n_5)) {
@@ -1272,19 +1179,7 @@ void segmentFilms(float t0_1, float t1_1, float cone, int layers, bool first) {
             vec2 bo = candBK[_e148];
             ts = 1e30;
             next = -1;
-            j_2 = 0;
-            bool loop_init_5 = true;
-            while(true) {
-                if (!loop_init_5) {
-                    int _e182 = j_2;
-                    j_2 = (_e182 + 1);
-                }
-                loop_init_5 = false;
-                int _e157 = j_2;
-                if ((_e157 < 24)) {
-                } else {
-                    break;
-                }
+            for (int j_2 = 0; j_2 < 24; j_2++) {
                 {
                     int _e160 = j_2;
                     if ((_e160 >= n_5)) {
@@ -1427,7 +1322,6 @@ void sphereSegment(float t0_2, float t1_2, float cone_1, int layers_1, bool firs
     float ta_1 = 0.0;
     int k = 0;
     float tn = 0.0;
-    int c_3 = 0;
     bool local_32 = false;
     bool local_33 = false;
     bool local_34 = false;
@@ -1474,19 +1368,7 @@ void sphereSegment(float t0_2, float t1_2, float cone_1, int layers_1, bool firs
                 float _e61 = fillT0_;
                 float _e64 = fillDt;
                 tn = min(t1_2, (_e56 + (_e58 * (floor((((_e59 - _e61) / _e64) + 0.001)) + 1.0))));
-                c_3 = 0;
-                bool loop_init_7 = true;
-                while(true) {
-                    if (!loop_init_7) {
-                        int _e96 = c_3;
-                        c_3 = (_e96 + 1);
-                    }
-                    loop_init_7 = false;
-                    int _e76 = c_3;
-                    if ((_e76 < 3)) {
-                    } else {
-                        break;
-                    }
+                for (int c_3 = 0; c_3 < 3; c_3++) {
                     {
                         int _e79 = c_3;
                         float _e81 = ta_1;

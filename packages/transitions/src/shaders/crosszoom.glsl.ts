@@ -1,6 +1,6 @@
 // Generated from crosszoom.wgsl.ts by packages/vfx-js/scripts/gen-glsl.mjs. Do not edit.
 // GLSL ES 3.00 for the WebGL2 backend, made by naga and patched to read top-left.
-export const hash = "edc2f913c4147df6";
+export const hash = "c059c166b05be430";
 
 export const glsl = {
     crosszoom: `#version 300 es

@@ -1,6 +1,6 @@
 // Generated from voronoi.wgsl.ts by packages/vfx-js/scripts/gen-glsl.mjs. Do not edit.
 // GLSL ES 3.00 for the WebGL2 backend, made by naga and patched to read top-left.
-export const hash = "629af98d4a9adc93";
+export const hash = "20db57aca485e719";
 
 export const glsl = {
     voronoi: `#version 300 es
@@ -142,7 +142,6 @@ void main() {
     float noiseShrink = 0.0;
     float minEdgeOrig = 1000000000.0;
     float minEdgeShrunk = 1000000000.0;
-    int k = 0;
     vec2 uvUp = vec2(uvContent.x, (1.0 - uvContent.y));
     vec2 _e8 = _group_0_binding_0_fs.elementPx;
     vec2 contentPx = (uvUp * _e8);
@@ -221,18 +220,7 @@ void main() {
     float _e124 = noiseShrink;
     float _e127 = _group_0_binding_0_fs.press;
     float shrink = (_e124 + (_e127 * falloff));
-    bool loop_init_2 = true;
-    while(true) {
-        if (!loop_init_2) {
-            int _e165 = k;
-            k = (_e165 + 1);
-        }
-        loop_init_2 = false;
-        int _e136 = k;
-        if ((_e136 < 9)) {
-        } else {
-            break;
-        }
+    for (int k = 0; k < 9; k++) {
         {
             int _e139 = k;
             vec2 site_1 = sites[_e139];

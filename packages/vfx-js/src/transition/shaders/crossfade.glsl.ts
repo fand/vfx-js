@@ -1,6 +1,6 @@
 // Generated from crossfade.wgsl.ts by packages/vfx-js/scripts/gen-glsl.mjs. Do not edit.
 // GLSL ES 3.00 for the WebGL2 backend, made by naga and patched to read top-left.
-export const hash = "92e2946565c1c281";
+export const hash = "f9044a6a5f7392a5";
 
 export const glsl = {
     crossfade: `#version 300 es

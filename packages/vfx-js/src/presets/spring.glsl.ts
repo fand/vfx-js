@@ -1,6 +1,6 @@
 // Generated from spring.wgsl.ts by packages/vfx-js/scripts/gen-glsl.mjs. Do not edit.
 // GLSL ES 3.00 for the WebGL2 backend, made by naga and patched to read top-left.
-export const hash = "a43619f2d8e14896";
+export const hash = "d1b5b15e70955066";
 
 export const glsl = {
     spring: `#version 300 es
@@ -65,10 +65,6 @@ vec4 readTex(vec2 uv_2) {
     }
     vec4 _e25 = sampleSrc(uv_2);
     return _e25;
-}
-
-float floorMod(float x, float y) {
-    return (x - (y * floor((x / y))));
 }
 
 void main() {

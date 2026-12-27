@@ -1,6 +1,6 @@
 // Generated from slit-scan.wgsl.ts by packages/vfx-js/scripts/gen-glsl.mjs. Do not edit.
 // GLSL ES 3.00 for the WebGL2 backend, made by naga and patched to read top-left.
-export const hash = "105043187ea42f00";
+export const hash = "acd2f795250df2e0";
 
 export const glsl = {
     slitScan: `#version 300 es

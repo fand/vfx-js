@@ -1,6 +1,6 @@
 // Generated from holo-shatter.wgsl.ts by packages/vfx-js/scripts/gen-glsl.mjs. Do not edit.
 // GLSL ES 3.00 for the WebGL2 backend, made by naga and patched to read top-left.
-export const hash = "165bb0ddd12c54e5";
+export const hash = "009df0fcc7212d6c";
 
 export const glsl = {
     high: () => import("./holo-shatter.high.glsl.js").then((m) => m.glsl),

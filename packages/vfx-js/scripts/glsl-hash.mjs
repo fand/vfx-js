@@ -14,6 +14,7 @@ const GENERATOR_FILES = [
     join(here, "gen-glsl.mjs"),
     join(here, "glsl-hash.mjs"),
     join(here, "../src/wgsl-to-glsl/patch.ts"),
+    join(here, "../src/wgsl-to-glsl/optimize.ts"),
 ];
 
 function sha256(text) {

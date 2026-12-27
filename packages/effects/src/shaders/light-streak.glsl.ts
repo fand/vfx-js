@@ -1,6 +1,6 @@
 // Generated from light-streak.wgsl.ts by packages/vfx-js/scripts/gen-glsl.mjs. Do not edit.
 // GLSL ES 3.00 for the WebGL2 backend, made by naga and patched to read top-left.
-export const hash = "43b92d98b915eacf";
+export const hash = "c7cd431fea57369f";
 
 export const glsl = {
     base: `#version 300 es
@@ -274,31 +274,6 @@ smooth in float _vs2fs_location1;
 smooth in vec3 _vs2fs_location2;
 smooth in float _vs2fs_location3;
 layout(location = 0) out vec4 _fs2p_location0;
-
-float hash(uint m) {
-    uint n = 0u;
-    n = ((m ^ 61u) ^ (m >> 16u));
-    uint _e7 = n;
-    n = (_e7 * 9u);
-    uint _e10 = n;
-    uint _e11 = n;
-    n = (_e10 ^ (_e11 >> 4u));
-    uint _e15 = n;
-    n = (_e15 * 668265261u);
-    uint _e18 = n;
-    uint _e19 = n;
-    n = (_e18 ^ (_e19 >> 15u));
-    uint _e23 = n;
-    return (float((_e23 & 16777215u)) / 16777216.0);
-}
-
-vec2 cellUv(ivec2 cell, int dim) {
-    uint i = uint(((cell.y * dim) + cell.x));
-    float _e11 = hash(((i * 2u) + 1u));
-    float _e16 = hash(((i * 2u) + 2u));
-    vec2 j = (vec2(_e11, _e16) - vec2(0.5));
-    return (((vec2(cell) + vec2(0.5)) + (j * 0.8)) / vec2(float(dim)));
-}
 
 void main() {
     VertexOut in_ = VertexOut(vfxFragCoord(), _vs2fs_location0, _vs2fs_location1, _vs2fs_location2, _vs2fs_location3);

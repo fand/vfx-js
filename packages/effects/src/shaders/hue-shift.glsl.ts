@@ -1,6 +1,6 @@
 // Generated from hue-shift.wgsl.ts by packages/vfx-js/scripts/gen-glsl.mjs. Do not edit.
 // GLSL ES 3.00 for the WebGL2 backend, made by naga and patched to read top-left.
-export const hash = "f3a0ef5cadffb7b6";
+export const hash = "721f491359301ade";
 
 export const glsl = {
     hueShift: `#version 300 es

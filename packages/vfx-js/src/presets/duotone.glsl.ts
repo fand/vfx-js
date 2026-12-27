@@ -1,6 +1,6 @@
 // Generated from duotone.wgsl.ts by packages/vfx-js/scripts/gen-glsl.mjs. Do not edit.
 // GLSL ES 3.00 for the WebGL2 backend, made by naga and patched to read top-left.
-export const hash = "ac6da5a64d7cb7ec";
+export const hash = "a71eb81cacb948f7";
 
 export const glsl = {
     duotone: `#version 300 es

@@ -1,6 +1,6 @@
 // Generated from glitch-slide.wgsl.ts by packages/vfx-js/scripts/gen-glsl.mjs. Do not edit.
 // GLSL ES 3.00 for the WebGL2 backend, made by naga and patched to read top-left.
-export const hash = "1dd3c3a6e20b805a";
+export const hash = "47b6b9d1695e42c9";
 
 export const glsl = {
     glitchSlide: `#version 300 es

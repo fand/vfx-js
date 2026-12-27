@@ -1,6 +1,6 @@
 // Generated from datamosh.wgsl.ts by packages/vfx-js/scripts/gen-glsl.mjs. Do not edit.
 // GLSL ES 3.00 for the WebGL2 backend, made by naga and patched to read top-left.
-export const hash = "ac6c1c2e5f766dd3";
+export const hash = "a4a1c665f7cfac47";
 
 export const glsl = {
     display: `#version 300 es
@@ -404,10 +404,6 @@ uniform highp sampler2D mvTex;
 smooth in vec2 _vs2fs_location0;
 layout(location = 0) out vec4 _fs2p_location0;
 
-float luma(vec3 c) {
-    return dot(c, vec3(0.299, 0.587, 0.114));
-}
-
 vec2 chroma(vec3 c_1) {
     return (vec2(dot(c_1, vec3(-0.168736, -0.331264, 0.5)), dot(c_1, vec3(0.5, -0.418688, -0.081312))) + vec2(0.5));
 }
@@ -454,10 +450,6 @@ layout(location = 0) out vec4 _fs2p_location0;
 
 float luma(vec3 c) {
     return dot(c, vec3(0.299, 0.587, 0.114));
-}
-
-vec2 chroma(vec3 c_1) {
-    return (vec2(dot(c_1, vec3(-0.168736, -0.331264, 0.5)), dot(c_1, vec3(0.5, -0.418688, -0.081312))) + vec2(0.5));
 }
 
 void main() {
@@ -518,10 +510,6 @@ uniform highp sampler2D residualChromaTex;
 
 smooth in vec2 _vs2fs_location0;
 layout(location = 0) out vec4 _fs2p_location0;
-
-float luma(vec3 c) {
-    return dot(c, vec3(0.299, 0.587, 0.114));
-}
 
 vec2 chroma(vec3 c_1) {
     return (vec2(dot(c_1, vec3(-0.168736, -0.331264, 0.5)), dot(c_1, vec3(0.5, -0.418688, -0.081312))) + vec2(0.5));

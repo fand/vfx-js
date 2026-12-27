@@ -1,6 +1,6 @@
 // Generated from vignette.wgsl.ts by packages/vfx-js/scripts/gen-glsl.mjs. Do not edit.
 // GLSL ES 3.00 for the WebGL2 backend, made by naga and patched to read top-left.
-export const hash = "97cf90f2cdea99a7";
+export const hash = "40cf9bebae9147b8";
 
 export const glsl = {
     vignette: `#version 300 es

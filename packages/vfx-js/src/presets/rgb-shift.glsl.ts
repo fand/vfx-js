@@ -1,6 +1,6 @@
 // Generated from rgb-shift.wgsl.ts by packages/vfx-js/scripts/gen-glsl.mjs. Do not edit.
 // GLSL ES 3.00 for the WebGL2 backend, made by naga and patched to read top-left.
-export const hash = "c384b4ad2bdd5de2";
+export const hash = "59e850c42904e47b";
 
 export const glsl = {
     rgbShift: `#version 300 es

@@ -1,6 +1,6 @@
 // Generated from glass.wgsl.ts by packages/vfx-js/scripts/gen-glsl.mjs. Do not edit.
 // GLSL ES 3.00 for the WebGL2 backend, made by naga and patched to read top-left.
-export const hash = "72b948104b7502ea";
+export const hash = "0d250657c914db86";
 export const glsl = `#version 300 es
 
 precision highp float;
@@ -254,59 +254,6 @@ vec4 permute(vec4 x_2) {
 
 vec4 taylorInvSqrt(vec4 r) {
     return (vec4(1.7928429) - (0.85373473 * r));
-}
-
-float snoise(vec3 v) {
-    vec3 i_1 = vec3(0.0);
-    vec4 m_1 = vec4(0.0);
-    vec2 C = vec2(0.16666667, 0.33333334);
-    vec4 D = vec4(0.0, 0.5, 1.0, 2.0);
-    i_1 = floor((v + vec3(dot(v, C.yyy))));
-    vec3 _e15 = i_1;
-    vec3 _e17 = i_1;
-    vec3 x0_ = ((v - _e15) + vec3(dot(_e17, C.xxx)));
-    vec3 g_3 = step(x0_.yzx, x0_.xyz);
-    vec3 l_1 = (vec3(1.0) - g_3);
-    vec3 i1_ = min(g_3.xyz, l_1.zxy);
-    vec3 i2_ = max(g_3.xyz, l_1.zxy);
-    vec3 x1_ = ((x0_ - i1_) + C.xxx);
-    vec3 x2_ = ((x0_ - i2_) + C.yyy);
-    vec3 x3_ = (x0_ - D.yyy);
-    vec3 _e42 = i_1;
-    vec3 _e43 = mod289v3_(_e42);
-    i_1 = _e43;
-    float _e45 = i_1.z;
-    vec4 _e53 = permute((vec4(_e45) + vec4(0.0, i1_.z, i2_.z, 1.0)));
-    float _e55 = i_1.y;
-    vec4 _e64 = permute(((_e53 + vec4(_e55)) + vec4(0.0, i1_.y, i2_.y, 1.0)));
-    float _e66 = i_1.x;
-    vec4 _e75 = permute(((_e64 + vec4(_e66)) + vec4(0.0, i1_.x, i2_.x, 1.0)));
-    vec3 ns = ((0.14285715 * D.wyz) - D.xzx);
-    vec4 j_1 = (_e75 - (49.0 * floor(((_e75 * ns.z) * ns.z))));
-    vec4 x_4 = floor((j_1 * ns.z));
-    vec4 y = floor((j_1 - (7.0 * x_4)));
-    vec4 x_5 = ((x_4 * ns.x) + ns.yyyy);
-    vec4 y_1 = ((y * ns.x) + ns.yyyy);
-    vec4 h_1 = ((vec4(1.0) - abs(x_5)) - abs(y_1));
-    vec4 b0_ = vec4(x_5.xy, y_1.xy);
-    vec4 b1_ = vec4(x_5.zw, y_1.zw);
-    vec4 s0_ = ((floor(b0_) * 2.0) + vec4(1.0));
-    vec4 s1_ = ((floor(b1_) * 2.0) + vec4(1.0));
-    vec4 sh = -(step(h_1, vec4(0.0)));
-    vec4 a0_ = (b0_.xzyw + (s0_.xzyw * sh.xxyy));
-    vec4 a1_ = (b1_.xzyw + (s1_.xzyw * sh.zzww));
-    vec4 _e171 = taylorInvSqrt(vec4(dot(vec3(a0_.xy, h_1.x), vec3(a0_.xy, h_1.x)), dot(vec3(a0_.zw, h_1.y), vec3(a0_.zw, h_1.y)), dot(vec3(a1_.xy, h_1.z), vec3(a1_.xy, h_1.z)), dot(vec3(a1_.zw, h_1.w), vec3(a1_.zw, h_1.w))));
-    vec3 p0_3 = (vec3(a0_.xy, h_1.x) * _e171.x);
-    vec3 p1_1 = (vec3(a0_.zw, h_1.y) * _e171.y);
-    vec3 p2_1 = (vec3(a1_.xy, h_1.z) * _e171.z);
-    vec3 p3_2 = (vec3(a1_.zw, h_1.w) * _e171.w);
-    m_1 = max((vec4(0.6) - vec4(dot(x0_, x0_), dot(x1_, x1_), dot(x2_, x2_), dot(x3_, x3_))), vec4(0.0));
-    vec4 _e204 = m_1;
-    vec4 _e205 = m_1;
-    m_1 = (_e204 * _e205);
-    vec4 _e207 = m_1;
-    vec4 _e208 = m_1;
-    return (42.0 * dot((_e207 * _e208), vec4(dot(p0_3, x0_), dot(p1_1, x1_), dot(p2_1, x2_), dot(p3_2, x3_))));
 }
 
 vec4 snoiseD(vec3 v_1) {

@@ -1,6 +1,6 @@
 // Generated from warp-reveal.wgsl.ts by packages/vfx-js/scripts/gen-glsl.mjs. Do not edit.
 // GLSL ES 3.00 for the WebGL2 backend, made by naga and patched to read top-left.
-export const hash = "dc9df0d2beabffde";
+export const hash = "91e6f34db24e37d7";
 
 export const glsl = {
     warpReveal: `#version 300 es
@@ -67,10 +67,6 @@ vec4 readTex(vec2 uv_2) {
     }
     vec4 _e25 = sampleSrc(uv_2);
     return _e25;
-}
-
-float floorMod(float x, float y) {
-    return (x - (y * floor((x / y))));
 }
 
 void main() {

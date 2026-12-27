@@ -1,6 +1,6 @@
 // Generated from rgb-glitch.wgsl.ts by packages/vfx-js/scripts/gen-glsl.mjs. Do not edit.
 // GLSL ES 3.00 for the WebGL2 backend, made by naga and patched to read top-left.
-export const hash = "606cd140726e34e5";
+export const hash = "357d45144858ea43";
 
 export const glsl = {
     rgbGlitch: `#version 300 es

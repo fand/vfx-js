@@ -1,6 +1,6 @@
 // Generated from tritone.wgsl.ts by packages/vfx-js/scripts/gen-glsl.mjs. Do not edit.
 // GLSL ES 3.00 for the WebGL2 backend, made by naga and patched to read top-left.
-export const hash = "5f5acf88b408534a";
+export const hash = "52a26595005c7fec";
 
 export const glsl = {
     tritone: `#version 300 es

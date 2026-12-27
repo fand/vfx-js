@@ -359,9 +359,12 @@ Effect API, step 4b: the last effects in WGSL (done). Every effect in `@vfx-js/e
   | `HoloEffect`, sparkle high | 4.75 / 5.44 / 4.98 ms | | |
   | `HoloEffect`, prism medium | 2.00 / 2.73 / 1.75 ms | | |
 
-  - Open: `HoloEffect` on WebGL is 15–37 % slower than its hand-written GLSL, from naga's GLSL (the same WGSL on WebGPU is faster than the old WebGL, apart from sparkle high at +5 %). Rewriting naga's `loop_init` loops into `for` loops in the patch takes prism and the default to +18 %, and makes sparkle worse; not adopted.
+  - `HoloEffect` on WebGL was 15–37 % slower than its hand-written GLSL. The cause: naga writes each `for` loop as `while(true)` with a `loop_init` flag, so ANGLE can't tell that it ends and adds a volatile store to each iteration; Metal then no longer unrolls the loop or keeps the arrays it indexes in registers. `besselJ` alone cost 0.43 ms of the 0.72 ms gap in prism medium. The patch now turns loops with a constant count and no calls to module functions back into `for (int i = a; i < N; i++)`. Turning every loop back makes sparkle high 0.2–0.4 ms slower (unrolled large bodies), so loops that call functions keep naga's form.
+  - After (same method, median of 3 new browsers): WebGL default 2.17 ms (old 1.97–2.28), prism medium 2.21 (old 2.01), sparkle high 4.87 (4.76), nebula medium 4.06 (3.96), shatter high 4.60 (4.34); WebGPU is unchanged.
+  - Open: on WebGL, generated GLSL reads uniforms from a uniform block, which ANGLE on Metal binds through an argument buffer. Sparkle high with the hand-written GLSL text runs 0.4–0.7 ms slower through the block than through default-block uniforms. Fixing that means the WebGL backend sets generated uniforms one by one instead of filling a block.
+  - Open: on WebGPU, nebula medium (5.03 ms) and sparkle high (5.00 ms) are slower than the old WebGL (3.96, 4.76).
   - On WebGPU no effect drops a frame at start (max rAF gap 20–40 ms); the element shows as HTML while the pipelines build (up to 175 ms; Holo 540 ms).
-  - Generated GLSL: Holo 148–245 KB per material and tier (hand-written: 42–50 KB), half of it the vertex stage, which naga fills with every function in the module.
+  - Generated GLSL: the patch drops functions `main` doesn't reach (naga writes every function of the module into each stage). Holo is 90–136 KB per material and tier, down from 148–245 KB (vertex stage 54–79 KB to 4–6 KB); all of `@vfx-js/effects` goes from 5.5 MB to 4.0 MB (1.35 to 0.96 MB gzipped).
 - Compute shaders would help the `ParticleEffect` advect and spawn scatter, the `ParticleExplodeEffect` position update, and the `SwirlParticleEffect` sim, attribute, history and shadow-blur passes.
 
 Step 5: transitions, capture and html-in-canvas on WebGPU (done).

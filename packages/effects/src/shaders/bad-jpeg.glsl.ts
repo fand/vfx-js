@@ -1,6 +1,6 @@
 // Generated from bad-jpeg.wgsl.ts by packages/vfx-js/scripts/gen-glsl.mjs. Do not edit.
 // GLSL ES 3.00 for the WebGL2 backend, made by naga and patched to read top-left.
-export const hash = "e9adf25ab5284ac7";
+export const hash = "d88fa0413ea5df58";
 
 export const glsl = {
     pre: `#version 300 es
@@ -44,10 +44,6 @@ float cc(int k) {
 
 vec3 rgb2ycc(vec3 c) {
     return vec3((((0.299 * c.x) + (0.587 * c.y)) + (0.114 * c.z)), (((-0.168736 * c.x) - (0.331264 * c.y)) + (0.5 * c.z)), (((0.5 * c.x) - (0.418688 * c.y)) - (0.081312 * c.z)));
-}
-
-vec3 ycc2rgb(vec3 y) {
-    return vec3((y.x + (1.402 * y.z)), ((y.x - (0.344136 * y.y)) - (0.714136 * y.z)), (y.x + (1.772 * y.y)));
 }
 
 ivec2 texSize() {
@@ -118,14 +114,6 @@ layout(location = 0) out vec4 _fs2p_location0;
 
 float cc(int k) {
     return ((k == 0) ? 0.70710677 : 1.0);
-}
-
-vec3 rgb2ycc(vec3 c) {
-    return vec3((((0.299 * c.x) + (0.587 * c.y)) + (0.114 * c.z)), (((-0.168736 * c.x) - (0.331264 * c.y)) + (0.5 * c.z)), (((0.5 * c.x) - (0.418688 * c.y)) - (0.081312 * c.z)));
-}
-
-vec3 ycc2rgb(vec3 y_1) {
-    return vec3((y_1.x + (1.402 * y_1.z)), ((y_1.x - (0.344136 * y_1.y)) - (0.714136 * y_1.z)), (y_1.x + (1.772 * y_1.y)));
 }
 
 ivec2 texSize() {
@@ -202,14 +190,6 @@ layout(location = 0) out vec4 _fs2p_location0;
 
 float cc(int k) {
     return ((k == 0) ? 0.70710677 : 1.0);
-}
-
-vec3 rgb2ycc(vec3 c) {
-    return vec3((((0.299 * c.x) + (0.587 * c.y)) + (0.114 * c.z)), (((-0.168736 * c.x) - (0.331264 * c.y)) + (0.5 * c.z)), (((0.5 * c.x) - (0.418688 * c.y)) - (0.081312 * c.z)));
-}
-
-vec3 ycc2rgb(vec3 y) {
-    return vec3((y.x + (1.402 * y.z)), ((y.x - (0.344136 * y.y)) - (0.714136 * y.z)), (y.x + (1.772 * y.y)));
 }
 
 ivec2 texSize() {
@@ -304,10 +284,6 @@ float cc(int k_1) {
     return ((k_1 == 0) ? 0.70710677 : 1.0);
 }
 
-vec3 rgb2ycc(vec3 c) {
-    return vec3((((0.299 * c.x) + (0.587 * c.y)) + (0.114 * c.z)), (((-0.168736 * c.x) - (0.331264 * c.y)) + (0.5 * c.z)), (((0.5 * c.x) - (0.418688 * c.y)) - (0.081312 * c.z)));
-}
-
 vec3 ycc2rgb(vec3 y) {
     return vec3((y.x + (1.402 * y.z)), ((y.x - (0.344136 * y.y)) - (0.714136 * y.z)), (y.x + (1.772 * y.y)));
 }
@@ -380,10 +356,6 @@ vec4 vfxTexelFetch(highp sampler2D s, ivec2 p, int lod) { return texelFetch(s, i
 uniform highp sampler2D src;
 
 layout(location = 0) out vec4 _fs2p_location0;
-
-float cc(int k) {
-    return ((k == 0) ? 0.70710677 : 1.0);
-}
 
 vec3 rgb2ycc(vec3 c) {
     return vec3((((0.299 * c.x) + (0.587 * c.y)) + (0.114 * c.z)), (((-0.168736 * c.x) - (0.331264 * c.y)) + (0.5 * c.z)), (((0.5 * c.x) - (0.418688 * c.y)) - (0.081312 * c.z)));

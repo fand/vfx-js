@@ -1,6 +1,6 @@
 // Generated from lens-distortion.wgsl.ts by packages/vfx-js/scripts/gen-glsl.mjs. Do not edit.
 // GLSL ES 3.00 for the WebGL2 backend, made by naga and patched to read top-left.
-export const hash = "9fc94a1e7974227b";
+export const hash = "f190006e11f17bfc";
 
 export const glsl = {
     lensDistortion: `#version 300 es

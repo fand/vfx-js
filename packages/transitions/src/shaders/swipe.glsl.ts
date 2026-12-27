@@ -1,6 +1,6 @@
 // Generated from swipe.wgsl.ts by packages/vfx-js/scripts/gen-glsl.mjs. Do not edit.
 // GLSL ES 3.00 for the WebGL2 backend, made by naga and patched to read top-left.
-export const hash = "c0b0c48e18d02d19";
+export const hash = "90d86e643d1a8253";
 
 export const glsl = {
     swipe: `#version 300 es

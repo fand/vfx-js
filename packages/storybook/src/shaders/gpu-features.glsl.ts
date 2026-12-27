@@ -1,6 +1,6 @@
 // Generated from gpu-features.wgsl.ts by packages/vfx-js/scripts/gen-glsl.mjs. Do not edit.
 // GLSL ES 3.00 for the WebGL2 backend, made by naga and patched to read top-left.
-export const hash = "a32a6041789e153b";
+export const hash = "98c09256627bf3a3";
 
 export const glsl = {
     bars: { vert: `#version 300 es
@@ -89,18 +89,6 @@ struct VertexOut {
 smooth in vec3 _vs2fs_location0;
 smooth in float _vs2fs_location1;
 layout(location = 0) out vec4 _fs2p_location0;
-
-mat3x3 rotateX(float a) {
-    float c = cos(a);
-    float s = sin(a);
-    return mat3x3(vec3(1.0, 0.0, 0.0), vec3(0.0, c, s), vec3(0.0, -(s), c));
-}
-
-mat3x3 rotateY(float a_1) {
-    float c_1 = cos(a_1);
-    float s_1 = sin(a_1);
-    return mat3x3(vec3(c_1, 0.0, -(s_1)), vec3(0.0, 1.0, 0.0), vec3(s_1, 0.0, c_1));
-}
 
 void main() {
     VertexOut in_ = VertexOut(vfxFragCoord(), _vs2fs_location0, _vs2fs_location1);

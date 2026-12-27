@@ -1,6 +1,6 @@
 // Generated from distort-fade.wgsl.ts by packages/vfx-js/scripts/gen-glsl.mjs. Do not edit.
 // GLSL ES 3.00 for the WebGL2 backend, made by naga and patched to read top-left.
-export const hash = "11b2ee851d9838ea";
+export const hash = "0446b903be5b2aaa";
 
 export const glsl = {
     distortFade: `#version 300 es

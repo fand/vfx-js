@@ -1,6 +1,6 @@
 // Generated from rainbow.wgsl.ts by packages/vfx-js/scripts/gen-glsl.mjs. Do not edit.
 // GLSL ES 3.00 for the WebGL2 backend, made by naga and patched to read top-left.
-export const hash = "daecf9ae7ee85017";
+export const hash = "6297e6701919088f";
 
 export const glsl = {
     rainbow: `#version 300 es
@@ -65,10 +65,6 @@ vec4 readTex(vec2 uv_1) {
     }
     vec4 _e25 = sampleSrc(uv_1);
     return _e25;
-}
-
-float floorMod(float x, float y) {
-    return (x - (y * floor((x / y))));
 }
 
 vec3 hsv2rgb(vec3 c) {

@@ -1,6 +1,6 @@
 // Generated from fluid.wgsl.ts by packages/vfx-js/scripts/gen-glsl.mjs. Do not edit.
 // GLSL ES 3.00 for the WebGL2 backend, made by naga and patched to read top-left.
-export const hash = "87ca3fb604101eee";
+export const hash = "916923b887d8c586";
 
 export const glsl = {
     curl: `#version 300 es

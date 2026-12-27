@@ -1,6 +1,6 @@
 // Generated from slice-shift.wgsl.ts by packages/vfx-js/scripts/gen-glsl.mjs. Do not edit.
 // GLSL ES 3.00 for the WebGL2 backend, made by naga and patched to read top-left.
-export const hash = "1b335a6fa2389796";
+export const hash = "b3674dac57c619d1";
 
 export const glsl = {
     sliceShift: `#version 300 es

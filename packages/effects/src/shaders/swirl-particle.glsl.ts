@@ -1,6 +1,6 @@
 // Generated from swirl-particle.wgsl.ts by packages/vfx-js/scripts/gen-glsl.mjs. Do not edit.
 // GLSL ES 3.00 for the WebGL2 backend, made by naga and patched to read top-left.
-export const hash = "d7780a4e80188b33";
+export const hash = "c9f07b062874a310";
 
 export const glsl = {
     sim: `#version 300 es
@@ -1163,27 +1163,6 @@ smooth in vec2 _vs2fs_location1;
 smooth in vec2 _vs2fs_location2;
 layout(location = 0) out vec4 _fs2p_location0;
 
-uint pcg(uint v) {
-    uint s = ((v * 747796405u) + 2891336453u);
-    uint w = (((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u);
-    return ((w >> 22u) ^ w);
-}
-
-float rnd(uint v_1) {
-    uint _e1 = pcg(v_1);
-    return (float(_e1) * 2.3283064e-10);
-}
-
-VertexOut culled() {
-    VertexOut out_1 = VertexOut(vec4(0.0), vec3(0.0), vec2(0.0), vec2(0.0));
-    out_1.position = vec4(2.0, 2.0, 2.0, 1.0);
-    out_1.color = vec3(0.0);
-    out_1.local = vec2(0.0);
-    out_1.shape = vec2(0.0);
-    VertexOut _e16 = out_1;
-    return _e16;
-}
-
 void main() {
     FragmentIn in_ = FragmentIn(_vs2fs_location0, _vs2fs_location1, _vs2fs_location2);
     float r = (in_.local.y / max(in_.shape.y, 0.001));
@@ -1561,27 +1540,6 @@ smooth in vec2 _vs2fs_location1;
 smooth in vec2 _vs2fs_location2;
 layout(location = 0) out vec4 _fs2p_location0;
 
-uint pcg(uint v) {
-    uint s = ((v * 747796405u) + 2891336453u);
-    uint w = (((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u);
-    return ((w >> 22u) ^ w);
-}
-
-float rnd(uint v_1) {
-    uint _e1 = pcg(v_1);
-    return (float(_e1) * 2.3283064e-10);
-}
-
-VertexOut culled() {
-    VertexOut out_1 = VertexOut(vec4(0.0), vec3(0.0), vec2(0.0), vec2(0.0));
-    out_1.position = vec4(2.0, 2.0, 2.0, 1.0);
-    out_1.color = vec3(0.0);
-    out_1.local = vec2(0.0);
-    out_1.shape = vec2(0.0);
-    VertexOut _e16 = out_1;
-    return _e16;
-}
-
 void main() {
     FragmentIn in_ = FragmentIn(_vs2fs_location0, _vs2fs_location1, _vs2fs_location2);
     vec2 q_1 = vec2(max((abs(in_.local.x) - in_.shape.x), 0.0), in_.local.y);
@@ -1816,27 +1774,6 @@ smooth in vec2 _vs2fs_location1;
 smooth in vec2 _vs2fs_location2;
 layout(location = 0) out vec4 _fs2p_location0;
 
-uint pcg(uint v) {
-    uint s = ((v * 747796405u) + 2891336453u);
-    uint w = (((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u);
-    return ((w >> 22u) ^ w);
-}
-
-float rnd(uint v_1) {
-    uint _e1 = pcg(v_1);
-    return (float(_e1) * 2.3283064e-10);
-}
-
-VertexOut culled() {
-    VertexOut out_1 = VertexOut(vec4(0.0), vec3(0.0), vec2(0.0), vec2(0.0));
-    out_1.position = vec4(2.0, 2.0, 2.0, 1.0);
-    out_1.color = vec3(0.0);
-    out_1.local = vec2(0.0);
-    out_1.shape = vec2(0.0);
-    VertexOut _e16 = out_1;
-    return _e16;
-}
-
 void main() {
     FragmentIn in_ = FragmentIn(_vs2fs_location0, _vs2fs_location1, _vs2fs_location2);
     vec2 c = ((in_.local * 2.0) - vec2(1.0));
@@ -1910,24 +1847,12 @@ void main() {
     vec2 uv = _vs2fs_location0;
     float sum = 0.0;
     float wsum = 1.0;
-    int i = 1;
     float _e3 = _group_0_binding_0_fs.sigma;
     float _e6 = _group_0_binding_0_fs.sigma;
     float k = (-0.5 / (_e3 * _e6));
     vec4 _e13 = vfxTextureLod(srcTex, vec2(uv), 0.0);
     sum = _e13.x;
-    bool loop_init = true;
-    while(true) {
-        if (!loop_init) {
-            int _e67 = i;
-            i = (_e67 + 1);
-        }
-        loop_init = false;
-        int _e20 = i;
-        if ((_e20 <= 24)) {
-        } else {
-            break;
-        }
+    for (int i = 1; i <= 24; i++) {
         {
             int _e23 = i;
             int _e26 = _group_0_binding_0_fs.radius;

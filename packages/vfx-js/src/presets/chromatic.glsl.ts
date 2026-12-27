@@ -1,6 +1,6 @@
 // Generated from chromatic.wgsl.ts by packages/vfx-js/scripts/gen-glsl.mjs. Do not edit.
 // GLSL ES 3.00 for the WebGL2 backend, made by naga and patched to read top-left.
-export const hash = "cafb7cb46bcbe3d6";
+export const hash = "11b15b4c967d9170";
 
 export const glsl = {
     chromatic: `#version 300 es
@@ -45,33 +45,6 @@ vec2 uvAt(vec4 position_2) {
 vec4 sampleSrc(vec2 uv) {
     vec4 _e9 = vfxTextureLod(src, vec2(vec2(uv.x, (1.0 - uv.y))), 0.0);
     return _e9;
-}
-
-vec4 readTex(vec2 uv_1) {
-    bool local = false;
-    bool local_1 = false;
-    if (!(any(lessThan(uv_1, vec2(0.0))))) {
-        local = any(greaterThan(uv_1, vec2(1.0)));
-    } else {
-        local = true;
-    }
-    bool outside = local;
-    uint _e16 = _group_0_binding_0_fs.autoCrop;
-    if ((_e16 != 0u)) {
-        local_1 = outside;
-    } else {
-        local_1 = false;
-    }
-    bool _e22 = local_1;
-    if (_e22) {
-        return vec4(0.0);
-    }
-    vec4 _e25 = sampleSrc(uv_1);
-    return _e25;
-}
-
-float floorMod(float x, float y) {
-    return (x - (y * floor((x / y))));
 }
 
 vec4 mirrorTex(vec2 uv_2) {

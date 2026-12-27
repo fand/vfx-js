@@ -1,6 +1,6 @@
 // Generated from pattern-refraction.wgsl.ts by packages/vfx-js/scripts/gen-glsl.mjs. Do not edit.
 // GLSL ES 3.00 for the WebGL2 backend, made by naga and patched to read top-left.
-export const hash = "dcc6de1c25d734df";
+export const hash = "17ff8bfb63973c17";
 
 export const glsl = {
     patternRefraction: `#version 300 es

@@ -1,6 +1,6 @@
 // Generated from pixelate.wgsl.ts by packages/vfx-js/scripts/gen-glsl.mjs. Do not edit.
 // GLSL ES 3.00 for the WebGL2 backend, made by naga and patched to read top-left.
-export const hash = "5099726a85513058";
+export const hash = "171b147726456ac7";
 
 export const glsl = {
     pixelate: `#version 300 es
@@ -65,10 +65,6 @@ vec4 readTex(vec2 uv_2) {
     }
     vec4 _e25 = sampleSrc(uv_2);
     return _e25;
-}
-
-float floorMod(float x, float y) {
-    return (x - (y * floor((x / y))));
 }
 
 void main() {

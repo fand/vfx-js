@@ -1,6 +1,6 @@
 // Generated from bubble.wgsl.ts by packages/vfx-js/scripts/gen-glsl.mjs. Do not edit.
 // GLSL ES 3.00 for the WebGL2 backend, made by naga and patched to read top-left.
-export const hash = "3b750dc3f23889c2";
+export const hash = "7c7778d5f7b6f2f7";
 export const glsl = `#version 300 es
 
 precision highp float;
@@ -1139,7 +1139,6 @@ void sphereFilm(int i_5, float t_4, bool entering_1, float cover_1) {
 void segmentFilms(float t0_1, float t1_1, float cone, int layers, bool first) {
     int own_2 = 0;
     float lo = 0.0;
-    int i_6 = 1;
     bool local_18 = false;
     bool local_19 = false;
     float g0_ = 0.0;
@@ -1151,7 +1150,6 @@ void segmentFilms(float t0_1, float t1_1, float cone, int layers, bool first) {
     bool local_22 = false;
     float ts = 0.0;
     int next = 0;
-    int j_2 = 0;
     bool local_23 = false;
     bool local_24 = false;
     bool local_25 = false;
@@ -1164,18 +1162,7 @@ void segmentFilms(float t0_1, float t1_1, float cone, int layers, bool first) {
     float _e12 = candBK[0].x;
     float _e17 = candBK[0].y;
     lo = ((_e12 * t0_1) + _e17);
-    bool loop_init_3 = true;
-    while(true) {
-        if (!loop_init_3) {
-            int _e65 = i_6;
-            i_6 = (_e65 + 1);
-        }
-        loop_init_3 = false;
-        int _e22 = i_6;
-        if ((_e22 < 24)) {
-        } else {
-            break;
-        }
+    for (int i_6 = 1; i_6 < 24; i_6++) {
         {
             int _e25 = i_6;
             if ((_e25 >= n_6)) {
@@ -1284,19 +1271,7 @@ void segmentFilms(float t0_1, float t1_1, float cone, int layers, bool first) {
             vec2 bo = candBK[_e148];
             ts = 1e30;
             next = -1;
-            j_2 = 0;
-            bool loop_init_5 = true;
-            while(true) {
-                if (!loop_init_5) {
-                    int _e182 = j_2;
-                    j_2 = (_e182 + 1);
-                }
-                loop_init_5 = false;
-                int _e157 = j_2;
-                if ((_e157 < 24)) {
-                } else {
-                    break;
-                }
+            for (int j_2 = 0; j_2 < 24; j_2++) {
                 {
                     int _e160 = j_2;
                     if ((_e160 >= n_6)) {
@@ -1439,7 +1414,6 @@ void sphereSegment(float t0_2, float t1_2, float cone_1, int layers_1, bool firs
     float ta_1 = 0.0;
     int k = 0;
     float tn = 0.0;
-    int c_3 = 0;
     bool local_32 = false;
     bool local_33 = false;
     bool local_34 = false;
@@ -1486,19 +1460,7 @@ void sphereSegment(float t0_2, float t1_2, float cone_1, int layers_1, bool firs
                 float _e61 = fillT0_;
                 float _e64 = fillDt;
                 tn = min(t1_2, (_e56 + (_e58 * (floor((((_e59 - _e61) / _e64) + 0.001)) + 1.0))));
-                c_3 = 0;
-                bool loop_init_7 = true;
-                while(true) {
-                    if (!loop_init_7) {
-                        int _e96 = c_3;
-                        c_3 = (_e96 + 1);
-                    }
-                    loop_init_7 = false;
-                    int _e76 = c_3;
-                    if ((_e76 < 3)) {
-                    } else {
-                        break;
-                    }
+                for (int c_3 = 0; c_3 < 3; c_3++) {
                     {
                         int _e79 = c_3;
                         float _e81 = ta_1;
@@ -1669,7 +1631,6 @@ void walkGrid(float a, float b, float cone_2, int layers_2) {
 
 void shellWalk(float ta_2, float tb_1, float cone_3, int layers_3) {
     float bp[3] = float[3](0.0, 0.0, 0.0);
-    int i_8 = 0;
     int j_3 = 0;
     float t0_3 = 0.0;
     int i_9 = 0;
@@ -1702,18 +1663,7 @@ void shellWalk(float ta_2, float tb_1, float cone_3, int layers_3) {
     float _e83 = rd.z;
     float _e87 = rd.z;
     bp[2] = ((abs(_e87) > 1e-6) ? ((-(_e75) - _e79) / _e83) : 1e30);
-    bool loop_init_9 = true;
-    while(true) {
-        if (!loop_init_9) {
-            int _e132 = i_8;
-            i_8 = (_e132 + 1);
-        }
-        loop_init_9 = false;
-        int _e95 = i_8;
-        if ((_e95 < 2)) {
-        } else {
-            break;
-        }
+    for (int i_8 = 0; i_8 < 2; i_8++) {
         {
             j_3 = 0;
             bool loop_init_10 = true;

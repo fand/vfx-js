@@ -1,6 +1,6 @@
 // Generated from halftone.wgsl.ts by packages/vfx-js/scripts/gen-glsl.mjs. Do not edit.
 // GLSL ES 3.00 for the WebGL2 backend, made by naga and patched to read top-left.
-export const hash = "667a81bcb1950ebe";
+export const hash = "d7f6fdef0a77cc05";
 
 export const glsl = {
     halftone: `#version 300 es
@@ -68,10 +68,6 @@ vec4 readTex(vec2 uv_1) {
     }
     vec4 _e25 = sampleSrc(uv_1);
     return _e25;
-}
-
-float floorMod(float x, float y) {
-    return (x - (y * floor((x / y))));
 }
 
 float dotCoverage(vec2 fragCoord, vec2 dotLoc, int channel, float radiusScale) {

@@ -1,6 +1,6 @@
 // Generated from ascii.wgsl.ts by packages/vfx-js/scripts/gen-glsl.mjs. Do not edit.
 // GLSL ES 3.00 for the WebGL2 backend, made by naga and patched to read top-left.
-export const hash = "3905912482f0ec2c";
+export const hash = "f2f9c767b9c7a26c";
 
 export const glsl = {
     ascii: `#version 300 es

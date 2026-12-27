@@ -1,6 +1,6 @@
 // Generated from holo.wgsl.ts by packages/vfx-js/scripts/gen-glsl.mjs. Do not edit.
 // GLSL ES 3.00 for the WebGL2 backend, made by naga and patched to read top-left.
-export const hash = "607b6a66b3190435";
+export const hash = "7420113f62cb96da";
 
 export const glsl = {
     zero: `#version 300 es
@@ -164,19 +164,7 @@ float envPanel(vec3 d, float th, float ph, float hu, float hw, inout vec2 ang) {
 
 float envCameraSide(vec3 d_1) {
     float B = 0.0;
-    int k = 0;
-    bool loop_init = true;
-    while(true) {
-        if (!loop_init) {
-            int _e33 = k;
-            k = (_e33 + 1);
-        }
-        loop_init = false;
-        int _e5 = k;
-        if ((_e5 < 5)) {
-        } else {
-            break;
-        }
+    for (int k = 0; k < 5; k++) {
         {
             int _e10 = k;
             vec4 _e12 = _group_0_binding_0_fs.uBlobs[_e10];
@@ -250,13 +238,6 @@ float envStudio(vec3 d_2) {
     float front = (_e99 + ((_e102 * mix(1.0, _e103, _e106)) * max((1.0 - _e110), 0.0)));
     float _e119 = _group_0_binding_0_fs.uBehind;
     return mix(_e119, front, smoothstep(-0.002, 0.002, d_2.z));
-}
-
-vec2 octEncode(vec3 d_in) {
-    vec3 d_3 = (d_in / vec3(((abs(d_in.x) + abs(d_in.y)) + abs(d_in.z))));
-    vec2 s_1 = vec2(((d_3.x >= 0.0) ? 1.0 : -1.0), ((d_3.y >= 0.0) ? 1.0 : -1.0));
-    vec2 e = ((d_3.z >= 0.0) ? d_3.xy : ((vec2(1.0) - abs(d_3.yx)) * s_1));
-    return ((e * 0.5) + vec2(0.5));
 }
 
 vec3 octDecode(vec2 uv) {
@@ -383,14 +364,6 @@ layout(std140) uniform Uniforms_block_0Vertex { Uniforms _group_0_binding_0_vs; 
 layout(location = 0) in vec2 _p2vs_location0;
 smooth out vec2 _vs2fs_location0;
 
-vec2 upUv(vec2 uv) {
-    return vec2(uv.x, (1.0 - uv.y));
-}
-
-vec2 upGrad(vec2 g) {
-    return vec2(g.x, -(g.y));
-}
-
 void vfxVertexMain() {
     vec2 position = _p2vs_location0;
     BaseOut o = BaseOut(vec4(0.0), vec2(0.0));
@@ -446,10 +419,6 @@ layout(location = 0) out vec4 _fs2p_location0;
 
 vec2 upUv(vec2 uv) {
     return vec2(uv.x, (1.0 - uv.y));
-}
-
-vec2 upGrad(vec2 g) {
-    return vec2(g.x, -(g.y));
 }
 
 void main() {
@@ -737,10 +706,6 @@ vec2 upUv(vec2 uv) {
     return vec2(uv.x, (1.0 - uv.y));
 }
 
-vec2 upGrad(vec2 g) {
-    return vec2(g.x, -(g.y));
-}
-
 vec3 tapSrc(vec2 uv_1) {
     vec2 _e5 = _group_0_binding_0_fs.uSrcMin;
     vec2 _e8 = _group_0_binding_0_fs.uSrcMax;
@@ -799,10 +764,6 @@ layout(location = 0) out vec4 _fs2p_location0;
 
 vec2 upUv(vec2 uv) {
     return vec2(uv.x, (1.0 - uv.y));
-}
-
-vec2 upGrad(vec2 g) {
-    return vec2(g.x, -(g.y));
 }
 
 vec3 tapSrc(vec2 uv_1) {
@@ -887,10 +848,6 @@ layout(location = 0) out vec4 _fs2p_location0;
 
 vec2 upUv(vec2 uv_1) {
     return vec2(uv_1.x, (1.0 - uv_1.y));
-}
-
-vec2 upGrad(vec2 g) {
-    return vec2(g.x, -(g.y));
 }
 
 float max3_(vec3 c_1) {
@@ -1039,10 +996,6 @@ vec3 toDisplay(vec3 c_in) {
     vec3 _e46 = neutralTM(_e45);
     int _e49 = _group_0_binding_0_fs.uTone;
     return clamp(((_e49 == 0) ? _e46 : _e44), vec3(0.0), vec3(1.0));
-}
-
-float min3Bg(vec3 c_4) {
-    return min(min(c_4.x, c_4.y), c_4.z);
 }
 
 vec3 srgbOETF(vec3 x_in) {

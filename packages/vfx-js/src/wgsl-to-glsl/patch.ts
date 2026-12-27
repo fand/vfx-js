@@ -6,6 +6,8 @@
  * Runs only in `scripts/gen-glsl.mjs`; it never ships.
  */
 
+import { forLoops, pruneFunctions } from "./optimize.js";
+
 /** Uniform the WebGL backend sets to the target's height in px. */
 export const TARGET_HEIGHT_UNIFORM = "vfxTargetHeight";
 
@@ -316,7 +318,7 @@ export function patchFragment(glsl: string, wgsl: string): string {
     checkCommon(glsl);
     checkInterface(glsl, hasVertexEntry(wgsl));
     const used = new Set<Helper>();
-    let out = patchReads(glsl, used);
+    let out = patchReads(forLoops(pruneFunctions(glsl)), used);
     out = renameTextures(out, textureBindings(wgsl), "fs");
     return withHelpers(out, used);
 }
@@ -330,7 +332,7 @@ export function patchFragment(glsl: string, wgsl: string): string {
 export function patchVertex(glsl: string, wgsl: string): string {
     checkCommon(glsl);
     const used = new Set<Helper>();
-    let out = patchReads(glsl, used);
+    let out = patchReads(forLoops(pruneFunctions(glsl)), used);
     if (used.has("vfxFragCoord") || used.has("vfxDFdy")) {
         fail("unexpected fragment builtin in the vertex stage");
     }

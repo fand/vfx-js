@@ -1,6 +1,6 @@
 // Generated from scene3d.wgsl.ts by packages/vfx-js/scripts/gen-glsl.mjs. Do not edit.
 // GLSL ES 3.00 for the WebGL2 backend, made by naga and patched to read top-left.
-export const hash = "d42a7c6930283993";
+export const hash = "11514e3a8443c67b";
 
 export const glsl = {
     composite: `#version 300 es

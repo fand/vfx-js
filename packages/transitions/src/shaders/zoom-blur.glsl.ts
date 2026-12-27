@@ -1,6 +1,6 @@
 // Generated from zoom-blur.wgsl.ts by packages/vfx-js/scripts/gen-glsl.mjs. Do not edit.
 // GLSL ES 3.00 for the WebGL2 backend, made by naga and patched to read top-left.
-export const hash = "28968577e5d1fecf";
+export const hash = "b0b0c2c2fb31aea7";
 
 export const glsl = {
     zoomBlur: `#version 300 es

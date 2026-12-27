@@ -1,6 +1,6 @@
 // Generated from particle.wgsl.ts by packages/vfx-js/scripts/gen-glsl.mjs. Do not edit.
 // GLSL ES 3.00 for the WebGL2 backend, made by naga and patched to read top-left.
-export const hash = "a90abe1424f608be";
+export const hash = "484d469666c6ecb9";
 
 export const glsl = {
     initPos: `#version 300 es
@@ -753,15 +753,6 @@ struct VertexOut {
 smooth in vec2 _vs2fs_location0;
 smooth in vec4 _vs2fs_location1;
 layout(location = 0) out vec4 _fs2p_location0;
-
-VertexOut culled() {
-    VertexOut out_1 = VertexOut(vec4(0.0), vec2(0.0), vec4(0.0));
-    out_1.position = vec4(2.0, 2.0, 2.0, 1.0);
-    out_1.corner = vec2(0.0);
-    out_1.color = vec4(0.0);
-    VertexOut _e13 = out_1;
-    return _e13;
-}
 
 void main() {
     VertexOut in_ = VertexOut(vfxFragCoord(), _vs2fs_location0, _vs2fs_location1);

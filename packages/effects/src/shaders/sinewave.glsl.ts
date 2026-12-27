@@ -1,6 +1,6 @@
 // Generated from sinewave.wgsl.ts by packages/vfx-js/scripts/gen-glsl.mjs. Do not edit.
 // GLSL ES 3.00 for the WebGL2 backend, made by naga and patched to read top-left.
-export const hash = "2786cb2942774484";
+export const hash = "0cb3200029ab49db";
 
 export const glsl = {
     sinewave: `#version 300 es

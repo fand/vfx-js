@@ -80,6 +80,7 @@ A built-in effect has one shader source in WGSL. The build makes the GLSL for th
   Don't put a `matCx2` in the uniform struct.
   A module may have a `@vertex` entry point (draw it with `geometry`); the GLSL is then `{ vert, frag }`.
   Upload CPU data with `ctx.createDataTexture()`, not raw `ctx.gl`.
+  On WebGL, a `for` loop with a constant count (`i < 4`, `i < MAX_N`) and no calls to your own functions gets unrolled; other loops don't.
 - Make the GLSL and commit it with the WGSL:
 
   ```sh

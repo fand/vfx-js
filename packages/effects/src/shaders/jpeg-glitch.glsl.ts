@@ -1,6 +1,6 @@
 // Generated from jpeg-glitch.wgsl.ts by packages/vfx-js/scripts/gen-glsl.mjs. Do not edit.
 // GLSL ES 3.00 for the WebGL2 backend, made by naga and patched to read top-left.
-export const hash = "b82d18f8b6f632f9";
+export const hash = "ac5291255d9169c9";
 
 export const glsl = {
     passthrough: `#version 300 es

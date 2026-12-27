@@ -1,6 +1,6 @@
 // Generated from invert.wgsl.ts by packages/vfx-js/scripts/gen-glsl.mjs. Do not edit.
 // GLSL ES 3.00 for the WebGL2 backend, made by naga and patched to read top-left.
-export const hash = "2e1a74c3b59e3614";
+export const hash = "6eda5ad0d58f24fc";
 
 export const glsl = {
     invert: `#version 300 es
@@ -65,10 +65,6 @@ vec4 readTex(vec2 uv_1) {
     }
     vec4 _e25 = sampleSrc(uv_1);
     return _e25;
-}
-
-float floorMod(float x, float y) {
-    return (x - (y * floor((x / y))));
 }
 
 void main() {

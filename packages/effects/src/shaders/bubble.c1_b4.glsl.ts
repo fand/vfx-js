@@ -1,6 +1,6 @@
 // Generated from bubble.wgsl.ts by packages/vfx-js/scripts/gen-glsl.mjs. Do not edit.
 // GLSL ES 3.00 for the WebGL2 backend, made by naga and patched to read top-left.
-export const hash = "3b750dc3f23889c2";
+export const hash = "7c7778d5f7b6f2f7";
 export const glsl = `#version 300 es
 
 precision highp float;
@@ -1156,7 +1156,6 @@ void sphereFilm(int i_6, float t_5, bool entering_2, float cover_1) {
 void segmentFilms(float t0_1, float t1_1, float cone, int layers, bool first) {
     int own_2 = 0;
     float lo = 0.0;
-    int i_7 = 1;
     bool local_18 = false;
     bool local_19 = false;
     float g0_ = 0.0;
@@ -1167,7 +1166,6 @@ void segmentFilms(float t0_1, float t1_1, float cone, int layers, bool first) {
     bool local_21 = false;
     float ts = 0.0;
     int next = 0;
-    int j_2 = 0;
     bool local_22 = false;
     bool local_23 = false;
     bool local_24 = false;
@@ -1180,18 +1178,7 @@ void segmentFilms(float t0_1, float t1_1, float cone, int layers, bool first) {
     float _e12 = candBK[0].x;
     float _e17 = candBK[0].y;
     lo = ((_e12 * t0_1) + _e17);
-    bool loop_init_3 = true;
-    while(true) {
-        if (!loop_init_3) {
-            int _e65 = i_7;
-            i_7 = (_e65 + 1);
-        }
-        loop_init_3 = false;
-        int _e22 = i_7;
-        if ((_e22 < 24)) {
-        } else {
-            break;
-        }
+    for (int i_7 = 1; i_7 < 24; i_7++) {
         {
             int _e25 = i_7;
             if ((_e25 >= n_6)) {
@@ -1287,19 +1274,7 @@ void segmentFilms(float t0_1, float t1_1, float cone, int layers, bool first) {
             vec2 bo = candBK[_e122];
             ts = 1e30;
             next = -1;
-            j_2 = 0;
-            bool loop_init_5 = true;
-            while(true) {
-                if (!loop_init_5) {
-                    int _e156 = j_2;
-                    j_2 = (_e156 + 1);
-                }
-                loop_init_5 = false;
-                int _e131 = j_2;
-                if ((_e131 < 24)) {
-                } else {
-                    break;
-                }
+            for (int j_2 = 0; j_2 < 24; j_2++) {
                 {
                     int _e134 = j_2;
                     if ((_e134 >= n_6)) {
@@ -1442,7 +1417,6 @@ void sphereSegment(float t0_2, float t1_2, float cone_1, int layers_1, bool firs
     float ta_1 = 0.0;
     int k = 0;
     float tn = 0.0;
-    int c_3 = 0;
     bool local_31 = false;
     bool local_32 = false;
     bool local_33 = false;
@@ -1489,19 +1463,7 @@ void sphereSegment(float t0_2, float t1_2, float cone_1, int layers_1, bool firs
                 float _e61 = fillT0_;
                 float _e64 = fillDt;
                 tn = min(t1_2, (_e56 + (_e58 * (floor((((_e59 - _e61) / _e64) + 0.001)) + 1.0))));
-                c_3 = 0;
-                bool loop_init_7 = true;
-                while(true) {
-                    if (!loop_init_7) {
-                        int _e96 = c_3;
-                        c_3 = (_e96 + 1);
-                    }
-                    loop_init_7 = false;
-                    int _e76 = c_3;
-                    if ((_e76 < 3)) {
-                    } else {
-                        break;
-                    }
+                for (int c_3 = 0; c_3 < 3; c_3++) {
                     {
                         int _e79 = c_3;
                         float _e81 = ta_1;
