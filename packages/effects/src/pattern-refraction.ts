@@ -3,140 +3,13 @@
 // "Pattern refraction" shader effect (Lenticular / Waves / Circular).
 // Zero-runtime-dep effect — imports ONLY types from @vfx-js/core.
 import type { Effect, EffectContext } from "@vfx-js/core";
-import { GLSL_COMMON } from "./_figma-common.js";
+import { wgslModules } from "./_wgsl-module.js";
+import { wgsl } from "./shaders/pattern-refraction.wgsl.js";
 
-const FRAG_PATTERN_REFRACTION = `#version 300 es
-precision highp float;
-#define TAU 6.28318530718
-in vec2 uvContent;
-out vec4 outColor;
-uniform sampler2D src;
-uniform vec4 srcRectUv;
-uniform vec2 center;
-uniform int pattern;
-uniform int edgeWrap;
-uniform float strength;
-uniform float smoothness;
-uniform float frost;
-uniform float dispersion;
-uniform float stripWidth;
-uniform float angle;
-uniform float aspect;
-${GLSL_COMMON}
-
-float hash12(vec2 p) {
-    vec3 p3 = fract(vec3(p.xyx) * 0.1031);
-    p3 += dot(p3, p3.yzx + 33.33);
-    return fract((p3.x + p3.y) * p3.z);
-}
-
-// Smooth value noise: bilinear-interpolated lattice hash.
-float valueNoise(vec2 p) {
-    vec2 i = floor(p);
-    vec2 f = fract(p);
-    vec2 u = f * f * (3.0 - 2.0 * f);
-    return mix(
-        mix(hash12(i), hash12(i + vec2(1.0, 0.0)), u.x),
-        mix(hash12(i + vec2(0.0, 1.0)), hash12(i + vec2(1.0, 1.0)), u.x),
-        u.y
-    );
-}
-
-// Edge sampling for out-of-range coordinates.
-vec4 readTexWrap(vec2 uv) {
-    if (edgeWrap == 0) {
-        if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0)
-            return vec4(0.0);
-    } else if (edgeWrap == 1) {
-        uv = clamp(uv, 0.0, 1.0);
-    } else if (edgeWrap == 2) {
-        uv = fract(uv);
-    } else {
-        vec2 m = mod(uv, 2.0);
-        uv = mix(m, 2.0 - m, step(1.0, m));
-    }
-    return texture(src, srcRectUv.xy + uv * srcRectUv.zw);
-}
-
-// Sample coordinate after the pattern displacement. stGrid fixes the pattern
-// geometry (same for every channel); stDisp scales the displacement and is
-// varied per channel to get dispersion, so RGB shifts within a strip while the
-// strip boundaries stay aligned.
-vec2 patternSample(vec2 uv, float stGrid, float stDisp) {
-    vec2 q = rot2d(-radians(angle)) * (uv - center);
-    float count = 1.0 / stripWidth;
-
-    if (pattern == 2) {
-        // Circular: shrink the content inside each grid circle toward the
-        // circle's own center. aspect keeps the cells square so circles stay
-        // round on any element shape.
-        vec2 qa = vec2(q.x * aspect, q.y);
-        vec2 g = qa * count;
-        vec2 cl = fract(g) - 0.5;
-        float r = length(cl);
-        float edge = r * 2.0;
-        float taper = smoothness > 0.0
-            ? smoothstep(1.0, 1.0 - smoothness, edge)
-            : step(edge, 1.0);
-        float mask = r < 0.5 ? taper : 0.0;
-        // Push the sample out from the circle center so a wider area maps in.
-        vec2 offset = vec2(cl.x / aspect, cl.y) / count;
-        q += offset * stDisp * mask;
-        return rot2d(radians(angle)) * q + center;
-    }
-
-    // Lenticular: displace each strip's sample by its position within the
-    // strip. n runs -1..1 across the strip. smoothness=0 keeps the interior
-    // flat and spikes at the boundary (a jump, drawn as a tail); smoothness=1
-    // is a sine: zero at the boundary, smooth wave that folds at the edges.
-    float gx = q.x;
-    float bendPhase = (q.y + 0.5) * TAU / (5.0 * stripWidth);
-    if (pattern == 1) {
-        // Waves: bend the lens grid along y. Frequency scales with 1/stripWidth.
-        gx += sin(bendPhase) * stGrid * 0.5 * stripWidth;
-    }
-    float n = fract(gx * count) * 2.0 - 1.0;
-    float sharp = sign(n) * pow(abs(n), 8.0);
-    float soft = sin(n * TAU * 0.5);
-    // Waves: keep the bend near the strip boundary so the interior stays flat
-    // and adjacent strips join up; raising smoothness widens the connection.
-    if (pattern == 1) soft *= n * n;
-    float shape = mix(sharp, soft, smoothness);
-    float disp = 0.3 * stripWidth * stDisp * shape;
-    q.x += disp;
-    if (pattern == 1) {
-        // Refraction follows the bent grid: y shift = x shift times the grid's
-        // slope along y, so where the bend rises the sample tilts up-right.
-        q.y += disp * cos(bendPhase) * stGrid * 0.5 * TAU / 5.0;
-    }
-    return rot2d(radians(angle)) * q + center;
-}
-
-void main(void) {
-    vec2 uvR = patternSample(uvContent, strength, strength * (1.0 + dispersion));
-    vec2 uvG = patternSample(uvContent, strength, strength);
-    vec2 uvB = patternSample(uvContent, strength, strength * (1.0 - dispersion));
-
-    if (frost > 0.0) {
-        // Frost: jitter the sample with value noise for a frosted-glass blur.
-        vec2 j = (vec2(
-            valueNoise(uvContent * 1024.0),
-            valueNoise(uvContent * 1024.0 + 19.0)
-        ) - 0.5) * frost * 0.05;
-        uvR += j;
-        uvG += j;
-        uvB += j;
-    }
-
-    vec4 cg = readTexWrap(uvG);
-    outColor = vec4(
-        readTexWrap(uvR).r,
-        cg.g,
-        readTexWrap(uvB).b,
-        cg.a
-    );
-}
-`;
+const SHADERS = wgslModules(
+    wgsl,
+    () => import("./shaders/pattern-refraction.glsl.js"),
+);
 
 export type RefractionPattern = "lenticular" | "waves" | "circular";
 
@@ -202,11 +75,15 @@ export class PatternRefractionEffect implements Effect {
         Object.assign(this.params, updates);
     }
 
+    init(ctx: EffectContext): void {
+        ctx.prepare({ wgsl: SHADERS.patternRefraction });
+    }
+
     render(ctx: EffectContext): void {
         const p = this.params;
         const [w, h] = ctx.dims.element;
         ctx.draw({
-            frag: FRAG_PATTERN_REFRACTION,
+            wgsl: SHADERS.patternRefraction,
             uniforms: {
                 src: ctx.src,
                 center: [p.centerX, p.centerY],

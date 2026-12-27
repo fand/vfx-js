@@ -3,53 +3,13 @@
 // Zero-runtime-dep effect — imports ONLY types from @vfx-js/core.
 import type { Effect, EffectContext } from "@vfx-js/core";
 import { parseHexColor } from "./_figma-common.js";
+import { wgslModules } from "./_wgsl-module.js";
+import { wgsl } from "./shaders/colored-edges.wgsl.js";
 
-const FRAG_COLORED_EDGES = `#version 300 es
-precision highp float;
-in vec2 uvContent;
-out vec4 outColor;
-uniform sampler2D src;
-uniform vec4 srcRectUv;
-uniform vec2 resolution;
-uniform float threshold;
-uniform float thickness;
-uniform float intensity;
-uniform float opacity;
-uniform vec4 color1;
-uniform vec4 color2;
-uniform vec4 background;
-
-vec3 sampleSrc(vec2 uv) {
-    return texture(src, srcRectUv.xy + uv * srcRectUv.zw).rgb;
-}
-
-float lum(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
-
-void main(void) {
-    vec2 d = thickness / resolution;
-    // Sobel gradient on luminance.
-    float tl = lum(sampleSrc(uvContent + vec2(-d.x, d.y)));
-    float tc = lum(sampleSrc(uvContent + vec2(0.0, d.y)));
-    float tr = lum(sampleSrc(uvContent + vec2(d.x, d.y)));
-    float ml = lum(sampleSrc(uvContent + vec2(-d.x, 0.0)));
-    float mr = lum(sampleSrc(uvContent + vec2(d.x, 0.0)));
-    float bl = lum(sampleSrc(uvContent + vec2(-d.x, -d.y)));
-    float bc = lum(sampleSrc(uvContent + vec2(0.0, -d.y)));
-    float br = lum(sampleSrc(uvContent + vec2(d.x, -d.y)));
-
-    float gx = (tr + 2.0 * mr + br) - (tl + 2.0 * ml + bl);
-    float gy = (tl + 2.0 * tc + tr) - (bl + 2.0 * bc + br);
-    float g = length(vec2(gx, gy));
-
-    float e = clamp(g * intensity - threshold, 0.0, 1.0);
-    vec3 edgeCol = mix(color1.rgb, color2.rgb, clamp(g, 0.0, 1.0));
-    vec3 base = mix(background.rgb, edgeCol, e);
-
-    // Opacity blends the untouched source back in over the edge render.
-    vec3 orig = sampleSrc(uvContent);
-    outColor = vec4(mix(base, orig, opacity), 1.0);
-}
-`;
+const SHADERS = wgslModules(
+    wgsl,
+    () => import("./shaders/colored-edges.glsl.js"),
+);
 
 export type ColoredEdgesParams = {
     /** Edge detection threshold, in [0, 1]. */
@@ -89,11 +49,15 @@ export class ColoredEdgesEffect implements Effect {
         Object.assign(this.params, updates);
     }
 
+    init(ctx: EffectContext): void {
+        ctx.prepare({ wgsl: SHADERS.coloredEdges });
+    }
+
     render(ctx: EffectContext): void {
         const p = this.params;
         const [w, h] = ctx.dims.elementPixel;
         ctx.draw({
-            frag: FRAG_COLORED_EDGES,
+            wgsl: SHADERS.coloredEdges,
             uniforms: {
                 src: ctx.src,
                 resolution: [Math.max(1, w), Math.max(1, h)],

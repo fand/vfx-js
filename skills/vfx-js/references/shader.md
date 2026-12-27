@@ -240,5 +240,6 @@ fn main(@builtin(position) pos: vec4f) -> @location(0) vec4f {
 - Uniforms: one struct bound with `var<uniform>` at group 0. Fields are filled by name from the built-in uniforms and your `uniforms`. Missing fields read 0. Use `f32`/`i32`/`u32`, vectors, matrices, and `array<vec4f, N>`; no `bool` (pass `autoCrop` as `f32`).
 - Textures: `var <name>: texture_2d<f32>` reads `src`, `backbuffer` or a pass target. Pair it with `var <name>Sampler: sampler`; wrap and filter come from the texture.
 - Output is the same as GLSL: straight (not premultiplied) alpha on elements.
-- Everything stays group 0. Custom `vert`, shader presets, effects, transitions and `capture()` need the WebGL backend for now and throw on WebGPU.
+- Everything stays group 0. Custom `vert`, transitions and `capture()` need the WebGL backend for now and throw on WebGPU.
+- Shader presets (`shader: "glitch"`, `postEffect: { shader: "invert" }`) run on both backends. Each preset's shader loads on first use; the element shows as HTML until then.
 - Device creation is async: `add()` waits for it, and rejects when no GPU device is available. While an element's shaders compile, the original element stays visible.

@@ -66,6 +66,13 @@ export function makePane(title: string, expanded = true): Pane {
 export const isChromatic = (): boolean =>
     typeof navigator !== "undefined" && /Chromatic/.test(navigator.userAgent);
 
+// Backend from the toolbar, for stories that don't pick one.
+let globalBackend: VFXOpts["backend"];
+
+export function setGlobalBackend(backend: VFXOpts["backend"]): void {
+    globalBackend = backend;
+}
+
 export function initVFX(opts?: VFXOpts): VFX {
     // biome-ignore lint/suspicious/noExplicitAny: window-bag access
     const w = window as any;
@@ -77,7 +84,11 @@ export function initVFX(opts?: VFXOpts): VFX {
         w.vfx.destroy();
     }
     disposeAllPanes();
-    const vfx = new VFX(opts);
+    const vfx = new VFX(
+        globalBackend && opts?.backend === undefined
+            ? { ...opts, backend: globalBackend }
+            : opts,
+    );
     w.vfx = vfx;
 
     return vfx;

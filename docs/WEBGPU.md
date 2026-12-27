@@ -306,9 +306,28 @@ Measured (M4 Max, Chrome headless on Metal, 1000×700 px at pixel ratio 2, the l
 - Pictures: the same as before on WebGL apart from refraction speckle and a few caustic edges (up to 0.25 % of the pixels over 16/255 at pixel ratio 1). WebGPU against the new WebGL: up to 0.8 % at pixel ratio 1 on the sharp patterns, fine speckle all over the glass, and 0.006 % at pixel ratio 2. The same after a lost device.
 - App bundle (esbuild, minified): the entry chunk with `BubbleEffect` grows by 2.5 KB (0.8 KB gzipped), with `GlassEffect` by 0.6 KB (0.4 KB): the WGSL templates replace the GLSL ones. On WebGL a page loads the scene passes (4 KB), the capture copy (1 KB) and the variant it draws.
 
+Effect API, step 4a: the remaining fullscreen effects and the shader presets in WGSL (done).
+
+- Converted, hand-written GLSL deleted: `AsciiEffect`, `BadJpegEffect`, `ColoredEdgesEffect`, `DatamoshEffect`, `GlitchEffect`, `HueShiftEffect`, `MatrixEffect`, `PatternRefractionEffect`, `PixelStretchEffect`, `PixelSortEffect`, `RainbowEffect`, `RgbGlitchEffect`, `ScanlineEffect`, `SinewaveEffect`, `SliceShiftEffect`, `TritoneEffect`, `VignetteEffect`, `WarpEffect`.
+  - Where the look depends on absolute y (noise rows, slices, scanlines, 8×8 blocks, sort direction, Bayer dither), the WGSL works bottom-up, so the WebGL picture stays.
+  - Params measured from the bottom stay so: `centerY` and `angle` of `PixelStretchEffect`, `PatternRefractionEffect`, `SliceShiftEffect` and `WarpEffect`.
+  - Effects that draw into targets made in `render()` (`DatamoshEffect`, `PixelSortEffect`, `BadJpegEffect`) prepare those pipelines in `init()` on 1×1 stand-in targets of the same formats, since a pipeline is keyed on the format.
+- Shader presets: one WGSL source per preset in `packages/vfx-js/src/presets/`, GLSL made by the same generator (`pnpm --filter @vfx-js/core gen:glsl`).
+  - The presets work in uv with y = 0 at the bottom, as the GLSL did. Every preset draws today's picture on WebGL.
+  - `preset-shaders.ts` loads each preset on first use: WebGPU loads its WGSL, WebGL its WGSL (for the uniform layout) and GLSL. `add()` waits for it, so the element shows as HTML until then. A preset post effect starts once it has loaded; until then the scene draws straight to the canvas.
+  - Text elements have a ceiled rect while `resolution` is not. GLSL measured uv from the rect's bottom edge, so the player passes `vfxOffsetHeight` (the rect height `offset` belongs to) and the presets measure from there.
+  - The `shaders` export (preset GLSL strings) is gone.
+- `DatamoshEffect` and `PixelSortEffect` prepare only the shaders their current params draw, and prepare others when the params change, keeping the old variant until they are ready. Preparing every variant in `init()` made WebGL compile them all in one frame (Datamosh: 11 programs, 0.5 s).
+  After `enable()`, `DatamoshEffect` passes its input through (`ctx.blit`) until its shaders are ready.
+- Measured (M4 Max, Chrome headless on Metal, 600×600, pixel ratio 1 and 2):
+  - WebGL before and after: every converted effect and preset draws the same picture up to float rounding (max 1–3/255), apart from knife edges: a few pixels in the `halftone` preset (14–16 px, also between WebGPU and the old GLSL), single pixel rows where a cell edge falls on a pixel centre at pixel ratio 2 (`PixelSortEffect`), and a few cells of the rotated sort.
+  - WebGPU and WebGL after: the same, plus knife-edge rows (`MatrixEffect` and `ScanlineEffect` at pixel ratio 2, `PixelSortEffect` on the element's edge row) and `DatamoshEffect`'s feedback loop, where ties in the motion search flip (up to 500 px).
+  - Time-dependent effects and presets match at three clock values. Every other story draws the same as before on WebGL.
+  - WebGL compile and link, generated vs hand-written GLSL (salted, new browser, median of 3): 0.95–1.08 times for single-shader effects and presets.
+  - App bundle (esbuild, minified): the entry chunk shrinks from 163.3 KB to 147.4 KB (50.0 to 47.0 KB gzipped). A page with `shader: "rgbShift"` loads 6.0 KB more on WebGL (2.5 KB gzipped: the preset's WGSL and GLSL and the shared preset code) and 2.8 KB on WebGPU (1.4 KB).
+
 Then the rest:
 
-- Shader presets and the other effects.
 - Effects that call `ctx.gl` directly need a rewrite: particle, swirl-particle, jpeg-glitch, glass, `_holo`. The API they need is in place (step 3).
 - Move simulations to compute shaders.
   Each compute effect needs a WebGL2 answer: keep the old code, do nothing, or throw.

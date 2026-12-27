@@ -191,11 +191,46 @@ describe("VFXPlayer on an async backend", () => {
         expect(el.style.opacity).toBe("0");
     });
 
-    test("rejects shader presets and GLSL with a clear error", async () => {
+    test("runs shader presets from their WGSL", async () => {
+        const backend = makeBackend({ ready: () => true });
+        const player = makePlayer();
+        pendingBackend.resolve(backend);
+        await player.addElement(makeElement(), { shader: "rainbow" });
+        await player.addElement(makeElement(), { shader: "warpTransition" });
+        const rainbow = await import("./presets/rainbow.wgsl.js");
+        const warp = await import("./presets/warp-reveal.wgsl.js");
+        expect(backend.createProgram).toHaveBeenCalledWith({
+            language: "wgsl",
+            frag: rainbow.wgsl.rainbow,
+        });
+        expect(backend.createProgram).toHaveBeenCalledWith({
+            language: "wgsl",
+            frag: warp.wgsl.warpReveal,
+        });
+    });
+
+    test("runs shader presets on WebGL from the GLSL made from their WGSL", async () => {
+        const backend = {
+            ...makeBackend({ ready: () => true }),
+            shaderLanguage: "glsl",
+        } as unknown as ReturnType<typeof makeBackend>;
+        const player = makePlayer();
+        pendingBackend.resolve(backend);
+        await player.addElement(makeElement(), { shader: "rainbow" });
+        const { wgsl } = await import("./presets/rainbow.wgsl.js");
+        const { glsl } = await import("./presets/rainbow.glsl.js");
+        expect(backend.createProgram).toHaveBeenCalledWith({
+            language: "glsl-from-wgsl",
+            frag: glsl.rainbow,
+            wgsl: wgsl.rainbow,
+        });
+    });
+
+    test("rejects GLSL with a clear error", async () => {
         const player = makePlayer();
         pendingBackend.resolve(makeBackend({ ready: () => true }));
         await expect(
-            player.addElement(makeElement(), { shader: "rainbow" }),
+            player.addElement(makeElement(), { shader: "void main() {}" }),
         ).rejects.toThrow(/\[VFX-JS\].*WebGPU/);
         await expect(
             player.addElement(makeElement(), { shader: [{ frag: "x" }] }),
@@ -266,6 +301,27 @@ describe("VFXPlayer on WebGPU: routing and device loss", () => {
             ["element", "target"],
             ["post", "canvas"],
         ]);
+    });
+
+    test("a preset post effect takes over once it has loaded", async () => {
+        const backend = makeBackend({ ready: () => true });
+        const player = makePlayer({
+            scrollPadding: false,
+            postEffect: { shader: "invert" },
+        });
+        const added = player.addElement(makeElement(), {
+            shader: [{ wgsl: WGSL }],
+        });
+        pendingBackend.resolve(backend);
+        await added;
+        const { wgsl } = await import("./presets/invert.wgsl.js");
+        await vi.waitFor(() => {
+            backend.draw.mockClear();
+            player.render();
+            const last = backend.draw.mock.calls.at(-1)?.[0];
+            expect(last.program.code).toBe(wgsl.invert);
+            expect(last.target).toBe(null);
+        });
     });
 
     test("the element and the post effect share the canvas format", async () => {

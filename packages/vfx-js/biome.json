@@ -3,6 +3,10 @@
     "$schema": "../../node_modules/@biomejs/biome/configuration_schema.json",
     "extends": ["../../biome.json"],
     "files": {
-        "includes": ["**/src/**/*.ts", "!**/src/gifuct-js"]
+        "includes": [
+            "**/src/**/*.ts",
+            "!**/src/gifuct-js",
+            "!**/src/presets/*.glsl.ts"
+        ]
     }
 }

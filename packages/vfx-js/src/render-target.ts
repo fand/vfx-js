@@ -75,6 +75,8 @@ export function createPassMaterial(
     opts: {
         vertexShader?: string;
         fragmentShader: string;
+        /** WGSL that `fragmentShader` was made from by the build (presets). */
+        generatedFrom?: string;
         uniforms: Uniforms;
 
         /** True when this pass renders into an intermediate RT. */
@@ -101,6 +103,18 @@ export function createPassMaterial(
         return createPass(
             backend,
             { language: "wgsl", frag: opts.fragmentShader },
+            opts.uniforms,
+            blend,
+        );
+    }
+    if (opts.generatedFrom !== undefined) {
+        return createPass(
+            backend,
+            {
+                language: "glsl-from-wgsl",
+                frag: opts.fragmentShader,
+                wgsl: opts.generatedFrom,
+            },
             opts.uniforms,
             blend,
         );

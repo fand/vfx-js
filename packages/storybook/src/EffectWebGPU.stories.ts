@@ -10,10 +10,8 @@ import {
     HalftoneEffect,
     PixelateEffect,
     RgbShiftEffect,
-    SliceShiftEffect,
     TilePixelateEffect,
     VoronoiEffect,
-    WarpEffect,
 } from "@vfx-js/effects";
 import Jellyfish from "./assets/jellyfish.webp";
 import { initVFX, isChromatic } from "./utils";
@@ -297,14 +295,37 @@ export const Pixelate: Story = {
     },
 };
 
-// WebGL only: Warp and SliceShift have GLSL only. Generated GLSL and
+// Hand-written GLSL, so the Mixed stories chain it with generated GLSL.
+// Rows sway more towards the top of the image, so a flip shows.
+const ROW_SWAY = `#version 300 es
+precision highp float;
+in vec2 uvSrc;
+out vec4 outColor;
+uniform sampler2D src;
+void main() {
+    float shift = sin(uvSrc.y * 40.0) * 0.03 * uvSrc.y;
+    outColor = texture(src, vec2(uvSrc.x + shift, uvSrc.y));
+}
+`;
+
+class RowSwayGlsl implements Effect {
+    render(ctx: EffectContext): void {
+        ctx.draw({
+            frag: ROW_SWAY,
+            uniforms: { src: ctx.src },
+            target: ctx.target,
+        });
+    }
+}
+
+// WebGL only: the GLSL effect has no WGSL. Generated GLSL and
 // hand-written GLSL share one orientation, so they chain in any order.
 export const MixedGlslFirst: Story = {
     render: (args) => {
         const img = addImage();
         vfxFor(args).add(img, {
             effect: [
-                new WarpEffect(),
+                new RowSwayGlsl(),
                 new DuotoneEffect({ color1: [0.1, 0, 0.3, 1] }),
                 new HalftoneEffect({ angle: 10 }),
             ],
@@ -322,7 +343,7 @@ export const MixedGlslLast: Story = {
             effect: [
                 new RgbShiftEffect({ amount: 30 }),
                 new PixelateEffect({ size: 9 }),
-                new SliceShiftEffect(),
+                new RowSwayGlsl(),
             ],
         });
         return img;

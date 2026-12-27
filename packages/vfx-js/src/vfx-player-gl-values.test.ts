@@ -16,6 +16,7 @@ type Draw = {
     uniforms: Record<string, number[] | number>;
     /** What WGSL reads: the top-left values as the player hands them over. */
     raw: Record<string, number[] | number>;
+    offsetHeight: unknown;
 };
 
 function pick(uniforms: Uniforms): Draw["uniforms"] {
@@ -85,6 +86,7 @@ function makeBackend(canvas: HTMLCanvasElement): Backend {
                 viewport: flipRect(cmd.viewport, height),
                 uniforms: pick(toBottomLeft(cmd.uniforms)),
                 raw: pick(cmd.uniforms),
+                offsetHeight: cmd.uniforms["vfxOffsetHeight"]?.value,
             });
         },
     } as unknown as Backend;
@@ -212,6 +214,8 @@ describe.each([
                 viewport: [200, ELEMENT_BOTTOM_Y, 400, 200],
             });
             expect(draw.raw.mouse).toEqual(RAW_MOUSE);
+            // Presets put their bottom-up uv where GLSL's offset puts it.
+            expect(draw.offsetHeight).toBe(200);
         });
 
         test("backbuffer with overflow", async () => {

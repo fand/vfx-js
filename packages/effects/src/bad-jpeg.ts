@@ -1,138 +1,10 @@
 import type { Effect, EffectContext, EffectRenderTarget } from "@vfx-js/core";
+import { wgslModules } from "./_wgsl-module.js";
+import { wgsl } from "./shaders/bad-jpeg.wgsl.js";
 
-// The 2D 8x8 DCT is separable: a rows pass then a columns pass, 8 taps each.
 // All passes run premultiplied so transparent texels don't bleed into the DCT
 // or chroma subsampling; alpha rides along as a 4th plane using the luma table.
-
-const HEADER = `#version 300 es
-precision highp float;
-in vec2 uvSrc;
-out vec4 outColor;
-uniform sampler2D src;
-`;
-
-const DCT = `
-const float PI = 3.141592653589793;
-float cc(int k){ return k == 0 ? 0.7071067811865476 : 1.0; }
-`;
-
-const YCC = `
-vec3 rgb2ycc(vec3 c){
-  return vec3(
-     0.299*c.r + 0.587*c.g + 0.114*c.b,
-    -0.168736*c.r - 0.331264*c.g + 0.5*c.b,
-     0.5*c.r - 0.418688*c.g - 0.081312*c.b);
-}
-vec3 ycc2rgb(vec3 y){
-  return vec3(
-    y.x + 1.402   * y.z,
-    y.x - 0.344136* y.y - 0.714136 * y.z,
-    y.x + 1.772   * y.y);
-}
-`;
-
-// b = 8x8 block origin, l = position within the block
-const BLOCK = `
-  ivec2 res = textureSize(src, 0);
-  ivec2 p   = ivec2(uvSrc * vec2(res));
-  ivec2 b   = (p / 8) * 8;
-  ivec2 l   = p - b;
-`;
-
-/* premultiplied capture -> low-res raster */
-const PRE = `${HEADER}
-void main(){
-  outColor = texture(src, uvSrc);
-}`;
-
-/* forward DCT, rows: RGB->YCbCr, level-shift, 1D DCT across x */
-const FWDH = `${HEADER}${DCT}${YCC}
-void main(){
-${BLOCK}
-  vec4 sum = vec4(0.0);
-  for (int x = 0; x < 8; x++) {
-    vec4 t = texelFetch(src, clamp(b + ivec2(x, l.y), ivec2(0), res - 1), 0);
-    vec4 f = (vec4(rgb2ycc(t.rgb), t.a) - vec4(0.5, 0.0, 0.0, 0.5)) * 255.0;
-    sum += f * cos(float(2*x+1) * float(l.x) * PI / 16.0);
-  }
-  outColor = sum * 0.5 * cc(l.x);
-}`;
-
-/* forward DCT, columns: 1D DCT across y -> full DCT coefficients */
-const FWDV = `${HEADER}${DCT}
-void main(){
-${BLOCK}
-  vec4 sum = vec4(0.0);
-  for (int y = 0; y < 8; y++)
-    sum += texelFetch(src, clamp(b + ivec2(l.x, y), ivec2(0), res - 1), 0)
-         * cos(float(2*y+1) * float(l.y) * PI / 16.0);
-  outColor = sum * 0.5 * cc(l.y);
-}`;
-
-/* inverse pass 1: quantize each coeff, 1D iDCT across columns */
-const INVV = `${HEADER}${DCT}
-uniform float uS;                              // libjpeg quality scale
-const float LQ[64] = float[64](
-  16.,11.,10.,16.,24.,40.,51.,61., 12.,12.,14.,19.,26.,58.,60.,55.,
-  14.,13.,16.,24.,40.,57.,69.,56., 14.,17.,22.,29.,51.,87.,80.,62.,
-  18.,22.,37.,56.,68.,109.,103.,77., 24.,35.,55.,64.,81.,104.,113.,92.,
-  49.,64.,78.,87.,103.,121.,120.,101., 72.,92.,95.,98.,112.,100.,103.,99.);
-const float CQ[64] = float[64](
-  17.,18.,24.,47.,99.,99.,99.,99., 18.,21.,26.,66.,99.,99.,99.,99.,
-  24.,26.,56.,99.,99.,99.,99.,99., 47.,66.,99.,99.,99.,99.,99.,99.,
-  99.,99.,99.,99.,99.,99.,99.,99., 99.,99.,99.,99.,99.,99.,99.,99.,
-  99.,99.,99.,99.,99.,99.,99.,99., 99.,99.,99.,99.,99.,99.,99.,99.);
-float qstep(float base){ return clamp(floor((base * uS + 50.0) / 100.0), 1.0, 255.0); }
-void main(){
-${BLOCK}
-  vec4 sum = vec4(0.0);
-  for (int v = 0; v < 8; v++) {
-    int idx = v * 8 + l.x;
-    vec4 F  = texelFetch(src, clamp(b + ivec2(l.x, v), ivec2(0), res - 1), 0);
-    vec4 q  = vec4(qstep(LQ[idx]), qstep(CQ[idx]), qstep(CQ[idx]), qstep(LQ[idx]));
-    sum += cc(v) * round(F / q) * q * cos(float(2*l.y+1) * float(v) * PI / 16.0);
-  }
-  outColor = sum * 0.5;
-}`;
-
-/* inverse pass 2: 1D iDCT across rows, un-shift, YCbCr->RGB (still premultiplied) */
-const INVH = `${HEADER}${DCT}${YCC}
-void main(){
-${BLOCK}
-  vec4 sum = vec4(0.0);
-  for (int u = 0; u < 8; u++)
-    sum += cc(u) * texelFetch(src, clamp(b + ivec2(u, l.y), ivec2(0), res - 1), 0)
-         * cos(float(2*l.x+1) * float(u) * PI / 16.0);
-  sum = sum * 0.5 / 255.0 + vec4(0.5, 0.0, 0.0, 0.5);
-  outColor = clamp(vec4(ycc2rgb(sum.xyz), sum.w), 0.0, 1.0);
-}`;
-
-/* 4:2:0 chroma subsample: box-downsample Cb/Cr to half res, bilinear upsample.
-   Not a fixed point — chroma blurs further each pass, so the loop accumulates. */
-const SUB = `${HEADER}${YCC}
-vec2 cellChroma(ivec2 res, ivec2 cell){
-  vec2 s = vec2(0.0);
-  for (int j = 0; j < 2; j++)
-  for (int i = 0; i < 2; i++) {
-    ivec2 ip = clamp(cell * 2 + ivec2(i, j), ivec2(0), res - 1);
-    s += rgb2ycc(texelFetch(src, ip, 0).rgb).yz;
-  }
-  return s * 0.25;
-}
-void main(){
-  ivec2 res = textureSize(src, 0);
-  ivec2 p   = ivec2(uvSrc * vec2(res));
-  vec4 c0   = texelFetch(src, clamp(p, ivec2(0), res - 1), 0);
-  float Y   = rgb2ycc(c0.rgb).x;               // luma stays full-res
-  vec2 gpos = (vec2(p) + 0.5) * 0.5 - 0.5;     // position on the half-res chroma grid
-  vec2 gi   = floor(gpos);
-  vec2 f    = gpos - gi;
-  ivec2 c   = ivec2(gi);
-  vec2 cb = mix(
-    mix(cellChroma(res, c + ivec2(0,0)), cellChroma(res, c + ivec2(1,0)), f.x),
-    mix(cellChroma(res, c + ivec2(0,1)), cellChroma(res, c + ivec2(1,1)), f.x), f.y);
-  outColor = vec4(clamp(ycc2rgb(vec3(Y, cb)), 0.0, 1.0), c0.a);
-}`;
+const SHADERS = wgslModules(wgsl, () => import("./shaders/bad-jpeg.glsl.js"));
 
 export type BadJpegEffectOptions = {
     quality?: number;
@@ -174,6 +46,29 @@ export class BadJpegEffect implements Effect {
         this.quality = quality;
         this.iterations = iterations;
         this.downscale = downscale;
+    }
+
+    init(ctx: EffectContext) {
+        // Pipelines depend on the target format, so prepare them on
+        // stand-in targets; the real ones depend on the element size.
+        const rgba8 = ctx.createRenderTarget({ size: [1, 1] });
+        const float = ctx.createRenderTarget({ size: [1, 1], float: true });
+        for (const shader of [
+            SHADERS.pre,
+            SHADERS.subsample,
+            SHADERS.inverseRows,
+        ]) {
+            ctx.prepare({ wgsl: shader, target: rgba8 });
+        }
+        for (const shader of [
+            SHADERS.forwardRows,
+            SHADERS.forwardColumns,
+            SHADERS.inverseColumns,
+        ]) {
+            ctx.prepare({ wgsl: shader, target: float });
+        }
+        rgba8.dispose();
+        float.dispose();
     }
 
     // Low-res RT set sized floor(element * downscale); reallocated when dims change.
@@ -221,34 +116,38 @@ export class BadJpegEffect implements Effect {
         const lowRes = this.ensureLowRes(ctx, lw, lh);
 
         // shrink source onto the low-res raster
-        ctx.draw({ frag: PRE, uniforms: { src: ctx.src }, target: lowRes.a });
+        ctx.draw({
+            wgsl: SHADERS.pre,
+            uniforms: { src: ctx.src },
+            target: lowRes.a,
+        });
         let input: EffectRenderTarget = lowRes.a;
 
         // JPEG-degrade loop, entirely at low res
         for (let k = 0; k < N; k++) {
             ctx.draw({
-                frag: SUB,
+                wgsl: SHADERS.subsample,
                 uniforms: { src: input },
                 target: lowRes.sub,
             });
             ctx.draw({
-                frag: FWDH,
+                wgsl: SHADERS.forwardRows,
                 uniforms: { src: lowRes.sub },
                 target: lowRes.tmp,
             });
             ctx.draw({
-                frag: FWDV,
+                wgsl: SHADERS.forwardColumns,
                 uniforms: { src: lowRes.tmp },
                 target: lowRes.coeff,
             });
             ctx.draw({
-                frag: INVV,
-                uniforms: { src: lowRes.coeff, uS: S },
+                wgsl: SHADERS.inverseColumns,
+                uniforms: { src: lowRes.coeff, qualityScale: S },
                 target: lowRes.tmp,
             });
             const out = k % 2 === 0 ? lowRes.b : lowRes.a;
             ctx.draw({
-                frag: INVH,
+                wgsl: SHADERS.inverseRows,
                 uniforms: { src: lowRes.tmp },
                 target: out,
             });

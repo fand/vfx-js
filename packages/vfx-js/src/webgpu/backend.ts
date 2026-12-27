@@ -134,6 +134,7 @@ const BUILTIN_UNIFORMS = new Set([
     "passIndex",
     "contentRectUv",
     "srcRectUv",
+    "vfxOffsetHeight",
 ]);
 
 function isFloat32(format: TargetFormat): boolean {

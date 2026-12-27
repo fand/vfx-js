@@ -17,7 +17,7 @@ import {
     rectToCanvasRect,
 } from "./canvas-rect.js";
 import { type CaptureEntry, createCapture } from "./capture.js";
-import { shaders } from "./constants.js";
+import type { ShaderPreset } from "./constants.js";
 import { CopyPass } from "./copy-pass.js";
 import { createBackend } from "./create-backend.js";
 import dom2canvas from "./dom-to-canvas.js";
@@ -38,6 +38,11 @@ import {
 } from "./intersection-state.js";
 import { createLiveTexture, type LiveTexture } from "./live-capture.js";
 import { PostEffectPass } from "./post-effect-pass.js";
+import {
+    isShaderPreset,
+    loadPreset,
+    type PresetShader,
+} from "./preset-shaders.js";
 import { ProgramCache } from "./program-cache.js";
 import {
     createMargin,
@@ -282,7 +287,32 @@ export class VFXPlayer {
         this.#copyPass = new CopyPass(this.#backend);
         // Start building it now: post-effect chains fall back to it.
         this.#prepare(this.#copyPass.pass, "canvas");
-        this.#initPostEffects(this.#opts.postEffects);
+
+        const postEffects = this.#opts.postEffects;
+        const names = new Set<ShaderPreset>();
+        for (const pe of postEffects) {
+            if (!isPass(pe) && pe.shader && isShaderPreset(pe.shader)) {
+                names.add(pe.shader);
+            }
+        }
+        if (names.size === 0) {
+            this.#initPostEffects(postEffects, new Map());
+            return;
+        }
+        // Until the presets load, the scene draws straight to the canvas.
+        const language = this.#backend.shaderLanguage;
+        Promise.all(
+            [...names].map(
+                async (name) =>
+                    [name, await loadPreset(name, language)] as const,
+            ),
+        )
+            .then((presets) => {
+                if (!this.#destroyed) {
+                    this.#initPostEffects(postEffects, new Map(presets));
+                }
+            })
+            .catch((err) => console.error(err));
     }
 
     get #isWebGPU(): boolean {
@@ -519,7 +549,7 @@ export class VFXPlayer {
         }
 
         // Normalize shader input to VFXPass array
-        const inputPasses = this.#normalizePasses(opts);
+        const inputPasses = await this.#normalizePasses(opts);
 
         const domRect = element.getBoundingClientRect();
         const rect = isTextPathElement(element)
@@ -731,6 +761,7 @@ export class VFXPlayer {
             const pass = createPassMaterial(this.#backend, {
                 vertexShader: p.vert,
                 fragmentShader: frag,
+                generatedFrom: p.generatedFrom,
                 uniforms: passUniforms,
                 renderingToBuffer: p.target !== undefined,
                 glslVersion: p.glslVersion,
@@ -1025,7 +1056,7 @@ export class VFXPlayer {
      * Normalize shader input to a VFXPass array.
      * Per-pass `glslVersion` wins; otherwise `opts.glslVersion` is inherited.
      */
-    #normalizePasses(opts: VFXProps): VFXPass[] {
+    async #normalizePasses(opts: VFXProps): Promise<InputPass[]> {
         const inherit = (p: VFXPass): VFXPass =>
             p.glslVersion === undefined && opts.glslVersion !== undefined
                 ? { ...p, glslVersion: opts.glslVersion }
@@ -1033,13 +1064,21 @@ export class VFXPlayer {
         if (Array.isArray(opts.shader)) {
             return opts.shader.map(inherit);
         }
+        const shader = opts.shader || "uvGradient";
+        if (isShaderPreset(shader)) {
+            // The element shows as HTML until the preset has loaded.
+            return [
+                presetPass(
+                    await loadPreset(shader, this.#backend.shaderLanguage),
+                ),
+            ];
+        }
         if (this.#isWebGPU) {
             throw new Error(
-                "[VFX-JS] On the WebGPU backend, pass WGSL as `shader: [{ wgsl }]`. Shader presets and GLSL need the WebGL backend.",
+                "[VFX-JS] On the WebGPU backend, pass WGSL as `shader: [{ wgsl }]` or a preset name. GLSL needs the WebGL backend.",
             );
         }
-        const shaderCode = this.#getShader(opts.shader || "uvGradient");
-        return [inherit({ frag: shaderCode })];
+        return [inherit({ frag: shader })];
     }
 
     /**
@@ -1995,14 +2034,6 @@ export class VFXPlayer {
         };
     }
 
-    #getShader(shaderNameOrCode: string): string {
-        if (shaderNameOrCode in shaders) {
-            return shaders[shaderNameOrCode as keyof typeof shaders];
-        } else {
-            return shaderNameOrCode;
-        }
-    }
-
     #render(
         pass: Pass,
         target: BackendRenderTarget | null,
@@ -2050,6 +2081,7 @@ export class VFXPlayer {
         // covers the same pixel rows after the backend flips it.
         const targetPxH = target ? target.height : this.#canvas.height;
         anchorToTarget(pass.uniforms, targetPxH);
+        setOffsetHeight(pass.uniforms);
         const h = Math.round(ch * pr);
         const bottom = Math.round((targetCssH - cy2) * pr);
 
@@ -2090,7 +2122,10 @@ export class VFXPlayer {
         });
     }
 
-    #initPostEffects(postEffects: (VFXPostEffect | VFXPass)[]) {
+    #initPostEffects(
+        postEffects: (VFXPostEffect | VFXPass)[],
+        presets: ReadonlyMap<string, PresetShader>,
+    ) {
         // Effect-path post-effect: a single-slot VFXPostEffect whose
         // `effect` field is set. See plan.md task 4-4.
         const pe =
@@ -2141,12 +2176,14 @@ export class VFXPlayer {
                         "VFXPostEffect requires `shader` (the `effect` path is not implemented yet).",
                     );
                 }
-                if (this.#isWebGPU) {
+                const preset = presets.get(pe.shader);
+                if (!preset && this.#isWebGPU) {
                     throw new Error(
-                        "[VFX-JS] On the WebGPU backend, pass the post effect as `VFXPass[]` with `wgsl`.",
+                        "[VFX-JS] On the WebGPU backend, pass the post effect as `VFXPass[]` with `wgsl`, or a preset name.",
                     );
                 }
-                frag = this.#getShader(pe.shader);
+                const p = preset ? presetPass(preset) : { frag: pe.shader };
+                frag = passCode(p, this.#backend.shaderLanguage);
                 pass = new PostEffectPass(
                     this.#backend,
                     frag,
@@ -2155,7 +2192,8 @@ export class VFXPlayer {
                     pe.float ?? false,
                     undefined,
                     false,
-                    pe.glslVersion,
+                    preset ? undefined : pe.glslVersion,
+                    p.generatedFrom,
                 );
                 if (pe.persistent) {
                     pass.registerBufferUniform("backbuffer");
@@ -2651,6 +2689,24 @@ function anchorToTarget(uniforms: Uniforms, targetHeight: number): void {
     }
 }
 
+/**
+ * Height of the rect whose top-left corner is `offset`, as GLSL measures its
+ * bottom edge. Text elements have it ceiled while `resolution` is not, so
+ * presets read it to put their bottom-up uv where the GLSL put it.
+ */
+function setOffsetHeight(uniforms: Uniforms): void {
+    const size = uniforms["offset"]?.glFlip?.size;
+    if (size === undefined) {
+        return;
+    }
+    const u = uniforms["vfxOffsetHeight"];
+    if (u) {
+        u.value = size;
+    } else {
+        uniforms["vfxOffsetHeight"] = { value: size };
+    }
+}
+
 /** Set a top-left Vec2 uniform, and how GLSL gets it bottom-left. */
 function setTopLeft(u: Uniform, x: number, y: number, gl: GlFlip): void {
     (u.value as Vec2).set(x, y);
@@ -2814,6 +2870,15 @@ function isTextPathElement(element: HTMLElement): boolean {
         element instanceof HTMLVideoElement ||
         element instanceof HTMLCanvasElement
     );
+}
+
+/** A pass; `generatedFrom` marks `frag` as GLSL the build made from that WGSL. */
+type InputPass = VFXPass & { generatedFrom?: string };
+
+function presetPass(preset: PresetShader): InputPass {
+    return preset.glsl === undefined
+        ? { wgsl: preset.wgsl }
+        : { wgsl: preset.wgsl, frag: preset.glsl, generatedFrom: preset.wgsl };
 }
 
 function isPass(pe: VFXPostEffect | VFXPass): pe is VFXPass {

@@ -3,6 +3,10 @@
 // lookup table — rendered from a real font into a glyph atlas at init.
 // Zero-runtime-dep effect — imports ONLY types from @vfx-js/core.
 import type { Effect, EffectContext, EffectTexture } from "@vfx-js/core";
+import { wgslModules } from "./_wgsl-module.js";
+import { wgsl } from "./shaders/ascii.wgsl.js";
+
+const SHADERS = wgslModules(wgsl, () => import("./shaders/ascii.glsl.js"));
 
 /** RGBA colour, each channel in [0, 1]. */
 export type AsciiColor = [number, number, number, number];
@@ -54,141 +58,6 @@ export const ASCII_PRESETS: Record<AsciiPresetName, string> = {
     detailed:
         " .'`^\",:;Il!i><~+_-?][}{1)(|\\/tfjrxnuvczXYUJCLQ0OZmwqpdbkhao*#MW&8%B@$",
 };
-
-const FRAG_ASCII = `#version 300 es
-precision highp float;
-
-in vec2 uvContent;
-out vec4 outColor;
-
-uniform sampler2D src;
-uniform sampler2D atlas;
-uniform vec4 srcRectUv;
-uniform vec2 elementPx;     // element size, physical px
-uniform vec2 cellPx;        // cell size, physical px
-uniform float cols;         // atlas columns
-uniform float rows;         // atlas rows
-uniform float charCount;    // number of glyphs in the ramp
-uniform vec4 color;         // fixed glyph colour (when colorFromSource == 0)
-uniform vec4 background;     // cell backdrop, non-premultiplied
-uniform int colorFromSource; // 1 = tint glyph with the cell's avg colour
-uniform int invert;          // 1 = flip the luminance → glyph mapping
-uniform float glyphAspect;   // font's character box aspect (advance / em)
-uniform int tileColor;       // 1 = use the atlas tile's own RGBA (image tiles)
-uniform float dither;        // ordered-dither amount in index units (0 = off)
-uniform vec2 atlasCellPx;    // atlas cell size in texels (for edge inset)
-
-// Box-average TAPS x TAPS samples per cell. A single centre tap throws
-// away most of the cell; this keeps the glyph choice representative. 3x3
-// keeps the luminance stable enough for the discrete glyph mapping while
-// costing far fewer fetches than a 4x4 grid.
-const int TAPS = 3;
-
-vec4 readSrc(vec2 contentUv) {
-    vec2 p = clamp(contentUv, 0.0, 1.0);
-    return texture(src, srcRectUv.xy + p * srcRectUv.zw);
-}
-
-// 4x4 ordered (Bayer) dither threshold in (0, 1), keyed by cell index so
-// the offset is constant across a cell (one character per cell).
-float bayer4x4(vec2 cell) {
-    int x = int(mod(cell.x, 4.0));
-    int y = int(mod(cell.y, 4.0));
-    float m[16] = float[16](
-        0.0, 8.0, 2.0, 10.0,
-        12.0, 4.0, 14.0, 6.0,
-        3.0, 11.0, 1.0, 9.0,
-        15.0, 7.0, 13.0, 5.0
-    );
-    return (m[y * 4 + x] + 0.5) / 16.0;
-}
-
-void main() {
-    if (uvContent.x < 0.0 || uvContent.x > 1.0 ||
-        uvContent.y < 0.0 || uvContent.y > 1.0) {
-        outColor = vec4(0.0);
-        return;
-    }
-
-    // Anchor the grid at the element (srcRect) centre so cells are
-    // symmetric about the middle instead of growing from the bottom-left
-    // corner — any partial cells split evenly between opposite edges.
-    vec2 fragPx = uvContent * elementPx;
-    vec2 gridOrigin = elementPx * 0.5;
-    vec2 rel = fragPx - gridOrigin;
-    vec2 cellIdx = floor(rel / cellPx);
-    vec2 cellOriginPx = gridOrigin + cellIdx * cellPx;
-
-    vec4 acc = vec4(0.0);
-    for (int y = 0; y < TAPS; ++y) {
-        for (int x = 0; x < TAPS; ++x) {
-            vec2 o = (vec2(float(x), float(y)) + 0.5) / float(TAPS);
-            vec2 samplePx = cellOriginPx + o * cellPx;
-            acc += readSrc(samplePx / elementPx);
-        }
-    }
-    acc /= float(TAPS * TAPS);
-
-    float lum = dot(acc.rgb, vec3(0.299, 0.587, 0.114));
-    if (invert == 1) {
-        lum = 1.0 - lum;
-    }
-
-    // Pick the glyph and its cell in the atlas (top-row origin in canvas
-    // space; the texture is uploaded Y-flipped, hence the 1.0 - ... on v).
-    // Ordered dither perturbs the continuous index by up to ±0.5 cell
-    // (at dither == 1), so neighbouring cells round to different glyphs
-    // and short ramps gain apparent tonal steps without banding.
-    float li = lum * charCount;
-    if (dither > 0.0) {
-        li += (bayer4x4(cellIdx) - 0.5) * dither;
-    }
-    float idx = clamp(floor(li), 0.0, charCount - 1.0);
-    float col = mod(idx, cols);
-    float rowTop = floor(idx / cols);
-
-    // Fit the glyph's character box into the cell with its native
-    // aspect preserved (contain): scale by the limiting axis and centre,
-    // so a wide cell letterboxes left/right and a tall cell top/bottom
-    // instead of stretching the glyph to the cell's aspect.
-    vec2 local = fract(rel / cellPx);
-    float cellAspect = cellPx.x / cellPx.y;
-    vec2 frac = min(vec2(1.0), vec2(glyphAspect / cellAspect, cellAspect / glyphAspect));
-    vec2 gloc = (local - 0.5) / frac + 0.5;
-
-    vec4 tile = vec4(0.0);
-    if (gloc.x >= 0.0 && gloc.x <= 1.0 && gloc.y >= 0.0 && gloc.y <= 1.0) {
-        // Image tiles can fill the cell edge-to-edge, so linear filtering
-        // would bleed a neighbouring tile's colour across the shared
-        // border — inset the sample by half a texel to stop it. Glyphs
-        // have transparent side bearings, so they need no inset.
-        vec2 inset = tileColor == 1 ? 0.5 / atlasCellPx : vec2(0.0);
-        vec2 g2 = mix(inset, 1.0 - inset, gloc);
-        float u = (col + g2.x) / cols;
-        float v = 1.0 - (rowTop + 1.0 - g2.y) / rows;
-        tile = texture(atlas, vec2(u, v));
-    }
-
-    // Image tiles keep their own RGBA; glyph tiles are a coverage mask in
-    // .a, tinted by color (or the cell's average colour). The alpha is the
-    // same either way: tile coverage x color.a (global opacity) x the
-    // cell's source alpha, so transparent regions (e.g. text captures)
-    // fall back to the background.
-    // acc is premultiplied. Un-premultiply it, since fgA applies the alpha below.
-    vec3 srcRgb = acc.a > 0.0 ? acc.rgb / acc.a : vec3(0.0);
-    vec3 fg;
-    if (tileColor == 1) {
-        fg = tile.rgb;
-    } else {
-        fg = colorFromSource == 1 ? srcRgb : color.rgb;
-    }
-    float fgA = tile.a * color.a * acc.a;
-
-    float outA = fgA + background.a * (1.0 - fgA);
-    vec3 premul = fg * fgA + background.rgb * background.a * (1.0 - fgA);
-    outColor = vec4(premul, outA);
-}
-`;
 
 export type AsciiParams = {
     /**
@@ -538,6 +407,7 @@ export class AsciiEffect implements Effect {
             return;
         }
         this.#ctx = ctx;
+        ctx.prepare({ wgsl: SHADERS.ascii });
         await this.#build(ctx);
     }
 
@@ -618,7 +488,7 @@ export class AsciiEffect implements Effect {
             Math.max(1, gy) * ctx.pixelRatio,
         ];
         ctx.draw({
-            frag: FRAG_ASCII,
+            wgsl: SHADERS.ascii,
             uniforms: {
                 src: ctx.src,
                 atlas: this.#atlas,
