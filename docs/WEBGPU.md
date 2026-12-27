@@ -257,6 +257,7 @@ Rule for shaders:
   None of the converted effects needed it.
   Chrome's WGSL compiler also takes them after a loop that breaks on pixel data, and inside a loop whose bounds and breaks are uniform; not inside an `if` on pixel data.
 - `textureSample` needs uniform control flow too. Sample before the branch and `select`, or use `textureSampleLevel(..., 0.0)` where there are no mips.
+- On WebGPU, give hot loops a constant bound and `break` on the real count, and keep divisions and calls out of `select()` arms (see `CONTRIBUTING.md`).
 
 Effect API, step 3b: `BubbleEffect` and `GlassEffect` in WGSL (done).
 
@@ -361,8 +362,38 @@ Effect API, step 4b: the last effects in WGSL (done). Every effect in `@vfx-js/e
 
   - `HoloEffect` on WebGL was 15–37 % slower than its hand-written GLSL. The cause: naga writes each `for` loop as `while(true)` with a `loop_init` flag, so ANGLE can't tell that it ends and adds a volatile store to each iteration; Metal then no longer unrolls the loop or keeps the arrays it indexes in registers. `besselJ` alone cost 0.43 ms of the 0.72 ms gap in prism medium. The patch now turns loops with a constant count and no calls to module functions back into `for (int i = a; i < N; i++)`. Turning every loop back makes sparkle high 0.2–0.4 ms slower (unrolled large bodies), so loops that call functions keep naga's form.
   - After (same method, median of 3 new browsers): WebGL default 2.17 ms (old 1.97–2.28), prism medium 2.21 (old 2.01), sparkle high 4.87 (4.76), nebula medium 4.06 (3.96), shatter high 4.60 (4.34); WebGPU is unchanged.
-  - Open: on WebGL, generated GLSL reads uniforms from a uniform block, which ANGLE on Metal binds through an argument buffer. Sparkle high with the hand-written GLSL text runs 0.4–0.7 ms slower through the block than through default-block uniforms. Fixing that means the WebGL backend sets generated uniforms one by one instead of filling a block.
-  - Open: on WebGPU, nebula medium (5.03 ms) and sparkle high (5.00 ms) are slower than the old WebGL (3.96, 4.76).
+  - Uniform block against plain uniforms on WebGL (measured, not applied). A patch variant turned naga's block into plain uniforms named after the WGSL fields, and the backend set them by name, skipping unchanged values. Block / plain, median of 3–5 new browsers in one session: sparkle high 4.87 / 4.69 ms, nebula medium 4.06 / 4.11, shatter high 4.61 / 4.70. Every other Holo material, Bubble, Glass, Duotone, Halftone, Bloom and the `rgbShift` preset moved by 0.02 ms or less.
+    Keeping arrays and matrices in the block and the rest plain made sparkle high 1.1 ms slower. No rule was never slower, so the block stays.
+    Plain uniforms would also lower the guaranteed limit: WebGL2 promises 224 fragment uniform vectors, a block 16 KB (1024 vectors); sparkle declares up to 216 (this Mac allows 1024). CPU time per `render()` did not change (0.065 ms for Holo default).
+  - WebGPU was slower than the old WebGL in nebula (5.03 ms against 3.96) and sparkle high (5.00 against 4.76). Timestamp queries put all of it in the card pass (4.66 of 5.17 ms in nebula medium); the passes and formats match the WebGL ones.
+    Chrome's WGSL compiler adds a guard (a 64-bit counter and an extra exit) to each loop whose bound is not a constant. That hit the glitter cell loops (`j < nC`), the order loops (`m <= uMaxOrder`), the wave loop, the wear loop (`let NC = 3`) and the layer loops whose bound had `+ min(uMaxOrder, 0)` to stop unrolling.
+    `floorDivPos` also ran both of its integer divisions, since `select()` computes both arms; ANGLE turns naga's ternary into a branch.
+    The WGSL now uses constant bounds with a `break` on the real count, `const NC` and one division. Card pass: nebula medium 4.66 → 4.06 ms, sparkle high 4.60 → 4.28.
+    Not changed, because they got slower: constant bounds on the glitter bin loops (`b < K`, `j < nCell`: +0.05–0.11 ms in nebula), on the IBL loop (+0.9 ms in sparkle high, unrolled), on the Voronoi loop in shatter, and on the guarded march loops of Bubble and Glass (Glass no change, Bubble up to +0.14 ms).
+    Bounds checks are not the cost: `disable_robustness` saved 1 %.
+  - Frame time (same method, 3 new browsers per cell, all columns interleaved in one session; "old" is the hand-written GLSL: 7bd1b1bf for Holo, 4020dd36 for Bubble and Glass, a6f47a5b for Duotone, Halftone and Bloom, 2f85826e for the preset; ms):
+
+    | Case | old WebGL | WebGL before / after | WebGPU before / after |
+    | --- | --- | --- | --- |
+    | Holo default | 2.01 | 2.17 / 2.09 | 1.77 / 1.67 |
+    | prism medium | 2.01 | 2.22 / 2.14 | 2.08 / 1.68 |
+    | sparkle high | 4.77 | 4.87 / 4.79 | 4.99 / 4.69 |
+    | nebula medium | 3.96 | 4.06 / 4.06 | 5.03 / 4.43 |
+    | shatter high | 4.34 | 4.62 / 4.35 | 4.26 / 3.89 |
+    | prism, default tier | 1.65 | 1.81 / 1.83 | 1.42 / 1.43 |
+    | sparkle, default tier | 4.77 | 4.85 / 4.77 | 5.03 / 4.73 |
+    | nebula, default tier | 3.96 | 4.06 / 4.07 | 5.04 / 4.43 |
+    | shatter, default tier | 3.94 | 4.20 / 3.95 | 3.48 / 3.56 |
+    | vortex, default tier | 1.67 | 1.86 / 1.83 | 1.42 / 1.37 |
+    | emboss, default tier | 1.95 | 2.27 / 2.18 | 1.59 / 1.53 |
+    | Bubble, containment 0 / 0.5 / 1 | 1.70 / 3.62 / 2.57 | 1.85 / 3.95 / 2.84 → 1.82 / 3.94 / 2.83 | 0.99 / 2.80 / 1.82 → 0.99 / 2.80 / 1.84 |
+    | Glass, stripes / flow | 0.76 / 0.99 | 0.72 / 0.87 → 0.71 / 0.88 | 0.65 / 0.88 → 0.64 / 0.88 |
+    | Duotone / Halftone / Bloom | 0.11 / 0.12 / 0.34 | 0.12 / 0.13 / 0.36 | 0.11 / 0.17 / 0.33 |
+
+    Holo rows other than "default" use the card look (emboss: the image look) and a still pointer; "default tier" is what the effect picks on this GPU. Holo default and prism medium run at two speeds from one browser launch to the next (2.1 or 2.4 ms on WebGL), so a median of 3 can land on either.
+  - Open: nebula on WebGPU is still 12 % slower than the old WebGL (4.43 ms against 3.96). Holo on WebGL is 0–12 % slower than the old GLSL (prism and emboss at the default tier +11–12 %), Bubble 7–10 %. Halftone on WebGPU takes 0.17 ms against 0.12 on WebGL.
+  - Compile cost did not change: WebGL compile and link 546–619 ms for Holo (default, sparkle high, nebula medium), 218 ms Bubble 0.5, 200 ms Glass, 45–49 ms Duotone, first-draw stall within 10 ms of before; switch from prism medium to sparkle high 322 ms compile, 403 ms longest frame. WebGPU pipeline build 503–735 ms for Holo, 2 % shorter than before.
+  - Pictures: every Holo material above, grain off and a still pointer, draws exactly the same as before on both backends (0 px differ); WebGPU against WebGL differs in at most 8 px, as before. The full story set on WebGL is the same as before apart from `capture--hide` and `effect-webgpu--fluid`, which differ between two runs of the old build too. A lost WebGL context or WebGPU device still recovers for Holo, Bubble, Glass and Duotone.
   - On WebGPU no effect drops a frame at start (max rAF gap 20–40 ms); the element shows as HTML while the pipelines build (up to 175 ms; Holo 540 ms).
   - Generated GLSL: the patch drops functions `main` doesn't reach (naga writes every function of the module into each stage). Holo is 90–136 KB per material and tier, down from 148–245 KB (vertex stage 54–79 KB to 4–6 KB); all of `@vfx-js/effects` goes from 5.5 MB to 4.0 MB (1.35 to 0.96 MB gzipped).
 - Compute shaders would help the `ParticleEffect` advect and spawn scatter, the `ParticleExplodeEffect` position update, and the `SwirlParticleEffect` sim, attribute, history and shadow-blur passes.

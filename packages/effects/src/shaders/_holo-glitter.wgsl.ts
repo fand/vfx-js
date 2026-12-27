@@ -167,7 +167,7 @@ fn glitterA(p: vec2f, F: Footprint, fF: mat3x3f, V: vec3f, Vp: vec3f, ScCard: ma
   o.ord = vec3f(0.0); o.mir = vec3f(0.0); o.env = vec3f(0.0); o.kept = 0.0; o.cover = 0.0; o.coverS = 0.0;
   let sP: f32 = sqrt(0.5 * (F.S[0][0] + F.S[1][1]));
   let kF: CovK = glitterCovK(F, uni.uFlakeD, uni.uFlakeArea);
-  for (var lay: i32 = -1; lay < (GLITTER_MAX_LAYERS + min(uni.uMaxOrder, 0)); lay++) {
+  for (var lay: i32 = -1; lay < GLITTER_MAX_LAYERS; lay++) {
     if (lay >= uni.uLayers || 1.0 - o.cover < 0.02) { break; }
     let star: bool = lay < 0;
     if (star && uni.uStarOcc <= 0.0) { continue; }
@@ -183,7 +183,7 @@ fn glitterA(p: vec2f, F: Footprint, fF: mat3x3f, V: vec3f, Vp: vec3f, ScCard: ma
     let vis: f32 = 1.0 - o.cover;
     var lo: vec3f = vec3f(0.0); var lm: vec3f = vec3f(0.0); var le: vec3f = vec3f(0.0);
     var lw: f32 = 0.0; var lc: f32 = 0.0;
-    for (var j: i32 = 0; j < nC; j++) { for (var i: i32 = 0; i < nC; i++) {
+    for (var j: i32 = 0; j < 3; j++) { if (j >= nC) { break; } for (var i: i32 = 0; i < 3; i++) { if (i >= nC) { break; }
       let cell: vec2i = c0 + vec2i(i, j);
       let f: Flake = makeFlake(cell, latticeCell(La, cell), salt, La.G, off, select(uni.uTiltRMS, 0.5 * uni.uTiltRMS, star));
       var D: f32 = uni.uFlakeD; var keep: f32 = 1.0;

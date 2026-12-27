@@ -1,6 +1,6 @@
 // Generated from holo-prism.wgsl.ts by packages/vfx-js/scripts/gen-glsl.mjs. Do not edit.
 // GLSL ES 3.00 for the WebGL2 backend, made by naga and patched to read top-left.
-export const hash = "a14c5e00985b3f68";
+export const hash = "e9764ee1621b3c0f";
 export const glsl = { vert: `#version 300 es
 
 precision highp float;
@@ -136,6 +136,7 @@ struct Print {
 };
 const int NSPD = 5;
 const int MAX_LIGHTS = 4;
+const int MAX_ORDER = 3;
 const int NB = 6;
 const int IBL_ORDERS = 1;
 const int DISCRETE_LIGHTS = 4;
@@ -342,6 +343,7 @@ struct Print {
 };
 const int NSPD = 5;
 const int MAX_LIGHTS = 4;
+const int MAX_ORDER = 3;
 const int NB = 6;
 const int IBL_ORDERS = 1;
 const int DISCRETE_LIGHTS = 4;
@@ -1157,7 +1159,7 @@ Lattice latticeOf(mat2x2 E, float pitch) {
 }
 
 int floorDivPos(int a_1, int b_1) {
-    return ((a_1 >= 0) ? (a_1 / b_1) : -((((b_1 - 1) - a_1) / b_1)));
+    return ((a_1 - ((a_1 < 0) ? (b_1 - 1) : 0)) / b_1);
 }
 
 ivec2 latticeCell(Lattice L_1, ivec2 k_10) {
@@ -1270,26 +1272,30 @@ void wavesSlope(ivec2 range, vec2 p_2, Footprint F_3, inout vec2 slope, inout ma
     bool loop_init_10 = true;
     while(true) {
         if (!loop_init_10) {
-            int _e63 = k_11;
-            k_11 = (_e63 + 1);
+            int _e66 = k_11;
+            k_11 = (_e66 + 1);
         }
         loop_init_10 = false;
         int _e19 = k_11;
-        if ((_e19 < n_2)) {
+        if ((_e19 < 32)) {
         } else {
             break;
         }
         {
-            int _e24 = k_11;
-            vec4 w_2 = _group_0_binding_0_fs.uWave[(range.x + _e24)];
+            int _e22 = k_11;
+            if ((_e22 >= n_2)) {
+                break;
+            }
+            int _e27 = k_11;
+            vec4 w_2 = _group_0_binding_0_fs.uWave[(range.x + _e27)];
             float G = exp((-19.739208 * dot(w_2.xy, (F_3.S * w_2.xy))));
             vec2 gA = ((TAU * w_2.z) * w_2.xy);
             float ph = fract((dot(w_2.xy, p_2) + w_2.w));
-            vec2 _e46 = slope;
-            slope = (_e46 + ((G * gA) * cos((TAU * ph))));
-            mat2x2 _e53 = sig;
-            mat2x2 _e59 = outer2_(gA, gA);
-            sig = (_e53 + ((0.5 * (1.0 - (G * G))) * _e59));
+            vec2 _e49 = slope;
+            slope = (_e49 + ((G * gA) * cos((TAU * ph))));
+            mat2x2 _e56 = sig;
+            mat2x2 _e62 = outer2_(gA, gA);
+            sig = (_e56 + ((0.5 * (1.0 - (G * G))) * _e62));
         }
     }
     return;
@@ -1899,45 +1905,49 @@ vec3 elemOrders(GLight g_4, vec3 Lp, vec3 Vp, Elem e_3, mat2x2 ScCard_1, vec3 T_
     bool loop_init_17 = true;
     while(true) {
         if (!loop_init_17) {
-            int _e175 = m_7;
-            m_7 = (_e175 + 1);
+            int _e178 = m_7;
+            m_7 = (_e178 + 1);
         }
         loop_init_17 = false;
         int _e104 = m_7;
-        int _e107 = _group_0_binding_0_fs.uMaxOrder;
-        if ((_e104 <= _e107)) {
+        if ((_e104 <= MAX_ORDER)) {
         } else {
             break;
         }
         {
-            int _e109 = m_7;
-            float _e112 = sq(e_3.fanQ);
-            float stt = max((stt0_ + (float(_e109) * _e112)), 1e-10);
+            int _e107 = m_7;
+            int _e110 = _group_0_binding_0_fs.uMaxOrder;
+            if ((_e107 > _e110)) {
+                break;
+            }
+            int _e112 = m_7;
+            float _e115 = sq(e_3.fanQ);
+            float stt = max((stt0_ + (float(_e112) * _e115)), 1e-10);
             float qgc = (qg - ((sgt / stt) * qt));
             float sgc = sqrt(max((sgg - ((sgt * sgt) / stt)), 1e-10));
-            int _e128 = m_7;
-            float lam_9 = ((d_8 * abs(qgc)) / float(_e128));
-            int _e132 = m_7;
-            float sigL_5 = clamp(((d_8 * sgc) / float(_e132)), 0.5, 512.0);
+            int _e131 = m_7;
+            float lam_9 = ((d_8 * abs(qgc)) / float(_e131));
+            int _e135 = m_7;
+            float sigL_5 = clamp(((d_8 * sgc) / float(_e135)), 0.5, 512.0);
             if (!(((lam_9 + (3.0 * sigL_5)) < 360.0))) {
                 local_13 = ((lam_9 - (3.0 * sigL_5)) > 830.0);
             } else {
                 local_13 = true;
             }
-            bool _e152 = local_13;
-            if (_e152) {
+            bool _e155 = local_13;
+            if (_e155) {
                 continue;
             }
             float n1_ = (exp((((-0.5 * qt) * qt) / stt)) * inversesqrt((TAU * stt)));
-            vec3 _e162 = acc_1;
-            int _e163 = m_7;
-            int _e167 = m_7;
-            vec3 _e171 = lobeColour(_e167, lam_9, sigL_5, e_3.hNm, e_3.nc, ciIn_4, coIn_4, eta_1, g_4.spd);
-            acc_1 = (_e162 + ((n1_ * (d_8 / float(_e163))) * _e171));
+            vec3 _e165 = acc_1;
+            int _e166 = m_7;
+            int _e170 = m_7;
+            vec3 _e174 = lobeColour(_e170, lam_9, sigL_5, e_3.hNm, e_3.nc, ciIn_4, coIn_4, eta_1, g_4.spd);
+            acc_1 = (_e165 + ((n1_ * (d_8 / float(_e166))) * _e174));
         }
     }
-    vec3 _e183 = acc_1;
-    return ((((g_4.rad * g_4.A) * Tc) * e_3.w) * _e183);
+    vec3 _e186 = acc_1;
+    return ((((g_4.rad * g_4.A) * Tc) * e_3.w) * _e186);
 }
 
 vec3 elemMirror(GLight g_5, vec3 Lp_1, vec3 Vp_1, Elem e_4, mat2x2 ScCard_2, vec3 T_3, vec3 B_3, float Tc_1, vec3 mirRgb) {
@@ -2091,50 +2101,54 @@ vec3 elemOrdersRect(GLight g_7, vec3 V_11, Elem e_6, mat2x2 ScCard_4, vec3 T_4, 
         bool loop_init_21 = true;
         while(true) {
             if (!loop_init_21) {
-                int _e383 = m_8;
-                m_8 = (_e383 + 1);
+                int _e386 = m_8;
+                m_8 = (_e386 + 1);
             }
             loop_init_21 = false;
             int _e207 = m_8;
-            int _e210 = _group_0_binding_0_fs.uMaxOrder;
-            if ((_e207 <= _e210)) {
+            if ((_e207 <= MAX_ORDER)) {
             } else {
                 break;
             }
             {
-                int _e212 = m_8;
-                float _e215 = sq(e_6.fanQ);
-                float st = sqrt(max((st0_ + (float(_e212) * _e215)), 1e-8));
-                int _e222 = m_8;
-                float sigL_6 = clamp(((d_9 * sg) / float(_e222)), 0.5, 512.0);
+                int _e210 = m_8;
+                int _e213 = _group_0_binding_0_fs.uMaxOrder;
+                if ((_e210 > _e213)) {
+                    break;
+                }
+                int _e215 = m_8;
+                float _e218 = sq(e_6.fanQ);
+                float st = sqrt(max((st0_ + (float(_e215) * _e218)), 1e-8));
+                int _e225 = m_8;
+                float sigL_6 = clamp(((d_9 * sg) / float(_e225)), 0.5, 512.0);
                 s_6 = -1;
                 bool loop_init_22 = true;
                 while(true) {
                     if (!loop_init_22) {
-                        int _e379 = s_6;
-                        s_6 = (_e379 + 2);
+                        int _e382 = s_6;
+                        s_6 = (_e382 + 2);
                     }
                     loop_init_22 = false;
-                    int _e230 = s_6;
-                    if ((_e230 <= 1)) {
+                    int _e233 = s_6;
+                    if ((_e233 <= 1)) {
                     } else {
                         break;
                     }
                     {
-                        int _e233 = s_6;
-                        int _e234 = m_8;
-                        float k_23 = (float((_e233 * _e234)) * e_6.invD);
-                        float _e240 = lo2_.x;
-                        float la = ((_e240 + v_2.x) / k_23);
-                        float _e245 = hi2_.x;
-                        float lb = ((_e245 + v_2.x) / k_23);
+                        int _e236 = s_6;
+                        int _e237 = m_8;
+                        float k_23 = (float((_e236 * _e237)) * e_6.invD);
+                        float _e243 = lo2_.x;
+                        float la = ((_e243 + v_2.x) / k_23);
+                        float _e248 = hi2_.x;
+                        float lb = ((_e248 + v_2.x) / k_23);
                         if (!((max(la, lb) < CMF_L0_))) {
                             local_19 = (min(la, lb) > 1324.0);
                         } else {
                             local_19 = true;
                         }
-                        bool _e259 = local_19;
-                        if (_e259) {
+                        bool _e262 = local_19;
+                        if (_e262) {
                             continue;
                         }
                         float lc_1 = clamp(((cen.x + v_2.x) / k_23), 380.0, 780.0);
@@ -2143,74 +2157,74 @@ vec3 elemOrdersRect(GLight g_7, vec3 V_11, Elem e_6, mat2x2 ScCard_4, vec3 T_4, 
                         bool loop_init_23 = true;
                         while(true) {
                             if (!loop_init_23) {
-                                int _e367 = j_1;
-                                j_1 = (_e367 + 1);
+                                int _e370 = j_1;
+                                j_1 = (_e370 + 1);
                             }
                             loop_init_23 = false;
-                            int _e272 = j_1;
-                            if ((_e272 < 5)) {
+                            int _e275 = j_1;
+                            if ((_e275 < 5)) {
                             } else {
                                 break;
                             }
                             {
-                                int _e275 = j_1;
-                                if ((_e275 >= g_7.nP)) {
+                                int _e278 = j_1;
+                                if ((_e278 >= g_7.nP)) {
                                     break;
                                 }
-                                int _e278 = j_1;
-                                vec2 a_13 = P_3[_e278];
                                 int _e281 = j_1;
+                                vec2 a_13 = P_3[_e281];
                                 int _e284 = j_1;
-                                vec2 b_10 = P_3[(((_e284 + 1) < g_7.nP) ? (_e281 + 1) : 0)];
+                                int _e287 = j_1;
+                                vec2 b_10 = P_3[(((_e287 + 1) < g_7.nP) ? (_e284 + 1) : 0)];
                                 float dt = (b_10.y - a_13.y);
                                 if ((abs(dt) < 1e-7)) {
                                     continue;
                                 }
                                 float ua = ((min(a_13.y, b_10.y) - t0_) / st);
                                 float ub = ((max(a_13.y, b_10.y) - t0_) / st);
-                                float _e309 = gaussCdf(ub);
-                                float _e310 = gaussCdf(ua);
-                                float Pe = (_e309 - _e310);
+                                float _e312 = gaussCdf(ub);
+                                float _e313 = gaussCdf(ua);
+                                float Pe = (_e312 - _e313);
                                 if ((Pe < 1e-6)) {
                                     continue;
                                 }
-                                float _e314 = gaussPdf(ua);
-                                float _e315 = gaussPdf(ub);
-                                float mu = ((st * (_e314 - _e315)) / Pe);
-                                float _e328 = sq(((_e314 - _e315) / Pe));
-                                float var = ((st * st) * max(((1.0 + (((ua * _e314) - (ub * _e315)) / Pe)) - _e328), 0.0));
+                                float _e317 = gaussPdf(ua);
+                                float _e318 = gaussPdf(ub);
+                                float mu = ((st * (_e317 - _e318)) / Pe);
+                                float _e331 = sq(((_e317 - _e318) / Pe));
+                                float var = ((st * st) * max(((1.0 + (((ua * _e317) - (ub * _e318)) / Pe)) - _e331), 0.0));
                                 float dgdt = ((b_10.x - a_13.x) / dt);
                                 float lam_10 = (((a_13.x + (((t0_ + mu) - a_13.y) * dgdt)) + v_2.x) / k_23);
-                                float _e348 = sq((dgdt / k_23));
-                                float sc = clamp(sqrt(((sigL_6 * sigL_6) + (_e348 * var))), 0.5, 512.0);
-                                vec3 _e355 = sum;
-                                int _e358 = s_6;
-                                vec3 _e363 = cmfCumExt(lam_10, sc, g_7.spd);
-                                sum = (_e355 + ((((orient * sign(dt)) * float(_e358)) * Pe) * _e363));
+                                float _e351 = sq((dgdt / k_23));
+                                float sc = clamp(sqrt(((sigL_6 * sigL_6) + (_e351 * var))), 0.5, 512.0);
+                                vec3 _e358 = sum;
+                                int _e361 = s_6;
+                                vec3 _e366 = cmfCumExt(lam_10, sc, g_7.spd);
+                                sum = (_e358 + ((((orient * sign(dt)) * float(_e361)) * Pe) * _e366));
                             }
                         }
-                        vec3 _e369 = acc_2;
-                        int _e370 = m_8;
-                        float _e373 = orderEff(_e370, lc_1, e_6.hNm, e_6.nc, _e165, _e167);
-                        float _e374 = etaAt(eta_2, lc_1);
-                        vec3 _e376 = sum;
-                        acc_2 = (_e369 + ((_e373 * _e374) * _e376));
+                        vec3 _e372 = acc_2;
+                        int _e373 = m_8;
+                        float _e376 = orderEff(_e373, lc_1, e_6.hNm, e_6.nc, _e165, _e167);
+                        float _e377 = etaAt(eta_2, lc_1);
+                        vec3 _e379 = sum;
+                        acc_2 = (_e372 + ((_e376 * _e377) * _e379));
                     }
                 }
             }
         }
-        vec3 _e385 = acc_2;
-        acc_2 = (_e385 * ((g_7.rad * Tc_3) * e_6.w));
+        vec3 _e388 = acc_2;
+        acc_2 = (_e388 * ((g_7.rad * Tc_3) * e_6.w));
     }
     if ((wChord_1 < 1.0)) {
-        vec3 _e396 = refractIn(g_7.L, e_6.n, e_6.nc);
-        vec3 _e399 = refractIn(V_11, e_6.n, e_6.nc);
-        vec3 _e400 = elemOrders(g_7, _e396, _e399, e_6, ScCard_4, T_4, B_4, Tc_3, eta_2);
-        vec3 _e401 = acc_2;
-        acc_2 = mix(_e400, _e401, wChord_1);
+        vec3 _e399 = refractIn(g_7.L, e_6.n, e_6.nc);
+        vec3 _e402 = refractIn(V_11, e_6.n, e_6.nc);
+        vec3 _e403 = elemOrders(g_7, _e399, _e402, e_6, ScCard_4, T_4, B_4, Tc_3, eta_2);
+        vec3 _e404 = acc_2;
+        acc_2 = mix(_e403, _e404, wChord_1);
     }
-    vec3 _e403 = acc_2;
-    return _e403;
+    vec3 _e406 = acc_2;
+    return _e406;
 }
 
 vec3 envOctLod(vec3 d_1, float lod_1) {

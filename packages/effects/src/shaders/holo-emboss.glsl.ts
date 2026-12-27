@@ -1,6 +1,6 @@
 // Generated from holo-emboss.wgsl.ts by packages/vfx-js/scripts/gen-glsl.mjs. Do not edit.
 // GLSL ES 3.00 for the WebGL2 backend, made by naga and patched to read top-left.
-export const hash = "cf73e20297fba4a6";
+export const hash = "dc1d0fb41e6eb4a5";
 
 export const glsl = {
     high: () => import("./holo-emboss.high.glsl.js").then((m) => m.glsl),

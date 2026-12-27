@@ -417,7 +417,8 @@ fn latticeOf(E: mat2x2f, pitch: f32) -> Lattice {
   L.ku = iu; L.kv = select(-iv, iv, det > 0); L.det = select(-det, det, det > 0); L.wrap = true;
   return L;
 }
-fn floorDivPos(a: i32, b: i32) -> i32 { return select(-((b - 1 - a) / b), a / b, a >= 0); }
+// One division: select() would run both.
+fn floorDivPos(a: i32, b: i32) -> i32 { return (a - select(0, b - 1, a < 0)) / b; }
 fn latticeCell(L: Lattice, k: vec2i) -> vec2i {
   if (!L.wrap) { return k; }
   let zx: i32 = floorDivPos(L.kv.y * k.x - L.kv.x * k.y, L.det);
@@ -466,7 +467,8 @@ fn bowSlope(p: vec2f) -> vec2f {
 fn wavesSlope(range: vec2i, p: vec2f, F: Footprint, slope: ptr<function, vec2f>, sig: ptr<function, mat2x2f>) {
   (*slope) = vec2f(0.0); (*sig) = mat2Diag(0.0);
   let n: i32 = min(range.y, 32 - clamp(range.x, 0, 32));
-  for (var k: i32 = 0; k < n; k++) {
+  for (var k: i32 = 0; k < 32; k++) {
+    if (k >= n) { break; }
     let w: vec4f = uni.uWave[range.x + k];
     let G: f32 = exp(-19.7392088 * dot(w.xy, F.S * w.xy));
     let gA: vec2f = TAU * w.z * w.xy;
@@ -600,10 +602,10 @@ fn scratchLobe(g: GLight, V: vec3f, fC: mat3x3f, p: vec2f, F: Footprint, ScCard:
 ${
     f.wearCells >= 3
         ? /* wgsl */ `
-  let NC: i32 = 3; let c0: vec2i = vec2i(floor(cf)) - 1;
+  const NC: i32 = 3; let c0: vec2i = vec2i(floor(cf)) - 1;
 `
         : /* wgsl */ `
-  let NC: i32 = 2; let c0: vec2i = vec2i(floor(cf - 0.5));
+  const NC: i32 = 2; let c0: vec2i = vec2i(floor(cf - 0.5));
 `
 }
   var acc: f32 = 0.0;
@@ -714,7 +716,8 @@ fn elemOrders(g: GLight, Lp: vec3f, Vp: vec3f, e: Elem, ScCard: mat2x2f, T: vec3
   let sgt: f32 = Sx[0][1];
   let d: f32 = 1.0 / max(e.invD, 1e-6);
   var acc: vec3f = vec3f(0.0);
-  for (var m: i32 = 1; m <= uni.uMaxOrder; m++) {
+  for (var m: i32 = 1; m <= MAX_ORDER; m++) {
+    if (m > uni.uMaxOrder) { break; }
     let stt: f32 = max(stt0 + f32(m) * sq(e.fanQ), 1e-10);
     let qgc: f32 = qg - (sgt / stt) * qt;
     let sgc: f32 = sqrt(max(sgg - sgt * sgt / stt, 1e-10));
@@ -777,7 +780,8 @@ fn elemOrdersRect(g: GLight, V: vec3f, e: Elem, ScCard: mat2x2f, T: vec3f, B: ve
     let sg: f32 = sqrt(max(Sx[0][0] + iso2 + sq(rho * e.sigFrel), 0.0));
     let st0: f32 = Sx[1][1] + iso2 + sq(rho * e.sigTheta);
     let t0: f32 = -v.y; let d: f32 = 1.0 / max(e.invD, 1e-6);
-    for (var m: i32 = 1; m <= uni.uMaxOrder; m++) {
+    for (var m: i32 = 1; m <= MAX_ORDER; m++) {
+      if (m > uni.uMaxOrder) { break; }
       let st: f32 = sqrt(max(st0 + f32(m) * sq(e.fanQ), 1e-8)); let sigL: f32 = clamp(d * sg / f32(m), 0.5, 512.0);
       for (var s: i32 = -1; s <= 1; s += 2) {
         let k: f32 = f32(s * m) * e.invD;
@@ -823,7 +827,8 @@ fn ringKernel(g: GLight, Lp: vec3f, Vp: vec3f, N: vec3f, T: vec3f, B: vec3f, inv
   let sr: f32 = sqrt(sigQ * sigQ + sT * sT + 0.5 * (g.S[0][0] + g.S[1][1]) + sq(rho * sigFrel));
   let d: f32 = 1.0 / max(invDm, 1e-6);
   var acc: vec3f = vec3f(0.0);
-  for (var k: i32 = 1; k <= uni.uMaxOrder; k++) {
+  for (var k: i32 = 1; k <= MAX_ORDER; k++) {
+    if (k > uni.uMaxOrder) { break; }
     let lam: f32 = d * rho / f32(k); let sigL: f32 = clamp(d * sr / f32(k), 0.5, 512.0);
     if (lam + 3.0 * sigL < 360.0 || lam - 3.0 * sigL > 830.0) { continue; }
     acc += (d / (PI * f32(k) * rho)) * lobeColour(k, lam, sigL, hNm, nc, ciIn, coIn, eta, g.spd);
@@ -1120,6 +1125,8 @@ export function cardModule(f: HoloFlags, m: CardMaterial): string {
     return /* wgsl */ `
 const NSPD: i32 = 5;
 const MAX_LIGHTS: i32 = 4;
+// The highest uMaxOrder of any tier.
+const MAX_ORDER: i32 = 3;
 const NB: i32 = ${f.nb};
 const IBL_ORDERS: i32 = ${f.iblOrders};
 const DISCRETE_LIGHTS: i32 = ${f.lights};

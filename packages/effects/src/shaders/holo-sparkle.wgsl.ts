@@ -256,7 +256,7 @@ fn sparkleA(p: vec2f, F: Footprint, fF: mat3x3f, V: vec3f, Vp: vec3f, ScCard: ma
   let kD: CovK = glitterCovK(F, uni.uDotD, uni.uDotAreaMean);
   let kS: CovK = glitterCovK(F, uni.uSpeckScale * uni.uDotD, uni.uSpeckAreaMean);
   let rej: f32 = SPARKLE_REJECT * F.sMaj;
-  for (var lay: i32 = 0; lay < (SPARKLE_LAYERS + min(uni.uMaxOrder, 0)); lay++) {
+  for (var lay: i32 = 0; lay < SPARKLE_LAYERS; lay++) {
     if (1.0 - o.cover < 0.02) { break; }
     let La: Lattice = latticeOf(glitterAxes(lay), uni.uDotCell);
     let off: vec2f = glitterOffset(lay);
@@ -265,7 +265,7 @@ fn sparkleA(p: vec2f, F: Footprint, fF: mat3x3f, V: vec3f, Vp: vec3f, ScCard: ma
     let vis: f32 = 1.0 - o.cover;
     var lo: vec3f = vec3f(0.0); var lm: vec3f = vec3f(0.0); var le: vec3f = vec3f(0.0);
     var lw: f32 = 0.0; var lwS: f32 = 0.0; var lc: f32 = 0.0; var ls: f32 = 0.0;
-    for (var j: i32 = 0; j < nC; j++) { for (var i: i32 = 0; i < nC; i++) {
+    for (var j: i32 = 0; j < 5; j++) { if (j >= nC) { break; } for (var i: i32 = 0; i < 5; i++) { if (i >= nC) { break; }
       let cell: vec2i = c0 + vec2i(i, j); let hc: vec2i = latticeCell(La, cell);
       let k: DotCore = dotCore(cell, hc, salt, La.G, off);
       let dl: vec2f = p - k.c;

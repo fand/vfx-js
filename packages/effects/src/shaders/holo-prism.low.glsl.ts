@@ -1,6 +1,6 @@
 // Generated from holo-prism.wgsl.ts by packages/vfx-js/scripts/gen-glsl.mjs. Do not edit.
 // GLSL ES 3.00 for the WebGL2 backend, made by naga and patched to read top-left.
-export const hash = "a14c5e00985b3f68";
+export const hash = "e9764ee1621b3c0f";
 export const glsl = { vert: `#version 300 es
 
 precision highp float;
@@ -136,6 +136,7 @@ struct Print {
 };
 const int NSPD = 5;
 const int MAX_LIGHTS = 4;
+const int MAX_ORDER = 3;
 const int NB = 0;
 const int IBL_ORDERS = 0;
 const int DISCRETE_LIGHTS = 2;
@@ -342,6 +343,7 @@ struct Print {
 };
 const int NSPD = 5;
 const int MAX_LIGHTS = 4;
+const int MAX_ORDER = 3;
 const int NB = 0;
 const int IBL_ORDERS = 0;
 const int DISCRETE_LIGHTS = 2;
@@ -1019,7 +1021,7 @@ Lattice latticeOf(mat2x2 E, float pitch) {
 }
 
 int floorDivPos(int a_1, int b_1) {
-    return ((a_1 >= 0) ? (a_1 / b_1) : -((((b_1 - 1) - a_1) / b_1)));
+    return ((a_1 - ((a_1 < 0) ? (b_1 - 1) : 0)) / b_1);
 }
 
 ivec2 latticeCell(Lattice L_1, ivec2 k_10) {
@@ -1132,26 +1134,30 @@ void wavesSlope(ivec2 range, vec2 p_2, Footprint F_3, inout vec2 slope, inout ma
     bool loop_init_10 = true;
     while(true) {
         if (!loop_init_10) {
-            int _e63 = k_11;
-            k_11 = (_e63 + 1);
+            int _e66 = k_11;
+            k_11 = (_e66 + 1);
         }
         loop_init_10 = false;
         int _e19 = k_11;
-        if ((_e19 < n_2)) {
+        if ((_e19 < 32)) {
         } else {
             break;
         }
         {
-            int _e24 = k_11;
-            vec4 w_2 = _group_0_binding_0_fs.uWave[(range.x + _e24)];
+            int _e22 = k_11;
+            if ((_e22 >= n_2)) {
+                break;
+            }
+            int _e27 = k_11;
+            vec4 w_2 = _group_0_binding_0_fs.uWave[(range.x + _e27)];
             float G = exp((-19.739208 * dot(w_2.xy, (F_3.S * w_2.xy))));
             vec2 gA = ((TAU * w_2.z) * w_2.xy);
             float ph = fract((dot(w_2.xy, p_2) + w_2.w));
-            vec2 _e46 = slope;
-            slope = (_e46 + ((G * gA) * cos((TAU * ph))));
-            mat2x2 _e53 = sig;
-            mat2x2 _e59 = outer2_(gA, gA);
-            sig = (_e53 + ((0.5 * (1.0 - (G * G))) * _e59));
+            vec2 _e49 = slope;
+            slope = (_e49 + ((G * gA) * cos((TAU * ph))));
+            mat2x2 _e56 = sig;
+            mat2x2 _e62 = outer2_(gA, gA);
+            sig = (_e56 + ((0.5 * (1.0 - (G * G))) * _e62));
         }
     }
     return;
@@ -1750,45 +1756,49 @@ vec3 elemOrders(GLight g_4, vec3 Lp, vec3 Vp, Elem e_3, mat2x2 ScCard_1, vec3 T_
     bool loop_init_17 = true;
     while(true) {
         if (!loop_init_17) {
-            int _e175 = m_7;
-            m_7 = (_e175 + 1);
+            int _e178 = m_7;
+            m_7 = (_e178 + 1);
         }
         loop_init_17 = false;
         int _e104 = m_7;
-        int _e107 = _group_0_binding_0_fs.uMaxOrder;
-        if ((_e104 <= _e107)) {
+        if ((_e104 <= MAX_ORDER)) {
         } else {
             break;
         }
         {
-            int _e109 = m_7;
-            float _e112 = sq(e_3.fanQ);
-            float stt = max((stt0_ + (float(_e109) * _e112)), 1e-10);
+            int _e107 = m_7;
+            int _e110 = _group_0_binding_0_fs.uMaxOrder;
+            if ((_e107 > _e110)) {
+                break;
+            }
+            int _e112 = m_7;
+            float _e115 = sq(e_3.fanQ);
+            float stt = max((stt0_ + (float(_e112) * _e115)), 1e-10);
             float qgc = (qg - ((sgt / stt) * qt));
             float sgc = sqrt(max((sgg - ((sgt * sgt) / stt)), 1e-10));
-            int _e128 = m_7;
-            float lam_9 = ((d_8 * abs(qgc)) / float(_e128));
-            int _e132 = m_7;
-            float sigL_5 = clamp(((d_8 * sgc) / float(_e132)), 0.5, 512.0);
+            int _e131 = m_7;
+            float lam_9 = ((d_8 * abs(qgc)) / float(_e131));
+            int _e135 = m_7;
+            float sigL_5 = clamp(((d_8 * sgc) / float(_e135)), 0.5, 512.0);
             if (!(((lam_9 + (3.0 * sigL_5)) < 360.0))) {
                 local_13 = ((lam_9 - (3.0 * sigL_5)) > 830.0);
             } else {
                 local_13 = true;
             }
-            bool _e152 = local_13;
-            if (_e152) {
+            bool _e155 = local_13;
+            if (_e155) {
                 continue;
             }
             float n1_ = (exp((((-0.5 * qt) * qt) / stt)) * inversesqrt((TAU * stt)));
-            vec3 _e162 = acc_1;
-            int _e163 = m_7;
-            int _e167 = m_7;
-            vec3 _e171 = lobeColour(_e167, lam_9, sigL_5, e_3.hNm, e_3.nc, ciIn_4, coIn_4, eta_1, g_4.spd);
-            acc_1 = (_e162 + ((n1_ * (d_8 / float(_e163))) * _e171));
+            vec3 _e165 = acc_1;
+            int _e166 = m_7;
+            int _e170 = m_7;
+            vec3 _e174 = lobeColour(_e170, lam_9, sigL_5, e_3.hNm, e_3.nc, ciIn_4, coIn_4, eta_1, g_4.spd);
+            acc_1 = (_e165 + ((n1_ * (d_8 / float(_e166))) * _e174));
         }
     }
-    vec3 _e183 = acc_1;
-    return ((((g_4.rad * g_4.A) * Tc) * e_3.w) * _e183);
+    vec3 _e186 = acc_1;
+    return ((((g_4.rad * g_4.A) * Tc) * e_3.w) * _e186);
 }
 
 vec3 elemMirror(GLight g_5, vec3 Lp_1, vec3 Vp_1, Elem e_4, mat2x2 ScCard_2, vec3 T_3, vec3 B_3, float Tc_1, vec3 mirRgb) {

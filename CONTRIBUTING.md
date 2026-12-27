@@ -81,6 +81,11 @@ A built-in effect has one shader source in WGSL. The build makes the GLSL for th
   A module may have a `@vertex` entry point (draw it with `geometry`); the GLSL is then `{ vert, frag }`.
   Upload CPU data with `ctx.createDataTexture()`, not raw `ctx.gl`.
   On WebGL, a `for` loop with a constant count (`i < 4`, `i < MAX_N`) and no calls to your own functions gets unrolled; other loops don't.
+  On WebGPU, Chrome adds a guard (a counter and an extra exit) to each loop whose bound is not a constant: `i < n` with a `let` or uniform `n`, `i < N && ok`, `i < N + min(u, 0)`.
+  In hot loops, use a `const` bound and break on the real count: `for (var i = 0; i < MAX_N; i++) { if (i >= n) { break; } ... }`.
+  Keep a dynamic bound on a large loop nest that should not be unrolled.
+  `select(a, b, cond)` computes both `a` and `b`; don't put divisions or calls in both arms.
+  Measure both backends after such a change: the same edit can make one shader faster and another slower.
 - Make the GLSL and commit it with the WGSL:
 
   ```sh

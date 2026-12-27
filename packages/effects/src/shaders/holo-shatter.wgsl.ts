@@ -233,7 +233,7 @@ fn holoMain() {
   let coIn: f32 = dot(fF[2], Vp);
   var nbits: vec4u = vec4u(S.nb);
   if (edge && S.kind == 0) {
-    for (var n: i32 = 0; n < nGh; n++) {
+    for (var n: i32 = 0; n < 4; n++) { if (n >= nGh) { break; }
       var xn: f32; var wn: f32; ghNode(n,&xn,&wn);
       if (S.d + xn * sE < 0.0) { nbits[n] = chordBits(S.nid, S.cNb, p - xn * sE * S.e); }
     }
@@ -252,7 +252,7 @@ fn holoMain() {
     let kTilt: f32 = uni.uNc * (ciIn + coIn) / max(dot(fF[2], g.L + V), 1e-3);
     var ord: vec3f = vec3f(0.0); var zer: vec3f = vec3f(0.0);
     if (edge && k < DISCRETE_LIGHTS) {
-      for (var n: i32 = 0; n < nGh; n++) {
+      for (var n: i32 = 0; n < 4; n++) { if (n >= nGh) { break; }
         var wn: f32; var own: bool;
         let en: Elem = nodeElem(S, n, sE, nbits[n], p, fF, wr.mottle,&wn,&own);
         ord += wn * shardOrders(g, Lp, Vp, en, ScCard, fF, Ti, etaOrdFor(i, en.fam));
@@ -276,7 +276,7 @@ fn holoMain() {
   let P1e: vec3f = specProject(mirrorF1(uni.uDepthNm, uni.uNc, coIn, coIn, uni.uEtaEnv), 0);
   if (edge) {
     var wOwn: f32 = 0.0;
-    for (var n: i32 = 0; n < nGh; n++) {
+    for (var n: i32 = 0; n < 4; n++) { if (n >= nGh) { break; }
       var wn: f32; var own: bool;
       let en: Elem = nodeElem(S, n, sE, nbits[n], p, fF, wr.mottle,&wn,&own);
       Lz += wn * envMirror(V, Vp, en, fF[2], ScCard, mix(P0e, P1e, en.w));
