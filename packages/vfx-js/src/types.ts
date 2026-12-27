@@ -112,10 +112,10 @@ export type VFXPass = {
  */
 export type VFXOpts = {
     /**
-     * The pixelRatio of the WebGL rendering context.
+     * The pixelRatio of the canvas.
      *
      * VFX-JS renders the output with `window.devicePixelRatio` by default.
-     * This means the resolution of the WebGL canvas gets larger in high-DPI display devices (e.g. iPhone).
+     * This means the resolution of the canvas gets larger in high-DPI display devices (e.g. iPhone).
      *
      * However, you might find VFX-JS not being rendered smoothly, especially in low-end devices.
      * In such case, you can pass lower values to `pixelRatio` so VFX-JS can render in lower resolutions.
@@ -127,7 +127,7 @@ export type VFXOpts = {
     pixelRatio?: number;
 
     /**
-     * `z-index` for the WebGL canvas.
+     * `z-index` for the canvas.
      * This is useful if you want to place the canvas behind other DOM element, or vice versa.
      */
     zIndex?: number;
@@ -155,7 +155,7 @@ export type VFXOpts = {
     scrollPadding?: number | [number, number] | false;
 
     /**
-     * A wrapper element to append the WebGL canvas to instead of `document.body`.
+     * A wrapper element to append the canvas to instead of `document.body`.
      * Prevents scroll overflow caused by the canvas extending beyond the page.
      *
      * The wrapper must have `position: relative` and `overflow: hidden`,
@@ -179,6 +179,7 @@ export type VFXOpts = {
 
     /**
      * Keep the WebGL drawing buffer across frames (Default: `false`).
+     * Ignored on the `"webgpu"` backend.
      *
      * Enable this to read the canvas (via `VFX.canvas`) outside the frame
      * it was rendered in — e.g. to composite the output into another
@@ -207,9 +208,10 @@ export type VFXOpts = {
     /**
      * GPU API to render with. (Default: `"webgl"`)
      *
-     * `"webgpu"` is experimental. It runs element shaders and post
-     * effects written in WGSL (`VFXPass.wgsl`). Effects, shader presets,
-     * transitions and `capture()` need `"webgl"` for now.
+     * `"webgpu"` is experimental. Shader presets, `@vfx-js/effects`,
+     * `@vfx-js/transitions` and `capture()` run on it. Your own shaders,
+     * effects and transitions need WGSL there (`VFXPass.wgsl`,
+     * `EffectDrawOpts.wgsl`, `transitionWgsl`); GLSL throws.
      * It throws when WebGPU is missing, and `add()` rejects when no GPU
      * device can be created.
      *
@@ -693,7 +695,7 @@ export type VFXCapture = {
  * A handle to a GPU texture.
  *
  * Effect APIs (`ctx.src`, `ctx.wrapTexture()`) returns
- * `EffectTexture` as the handle of raw WebGL texture.
+ * `EffectTexture` as the handle of a GPU texture.
  * To use these textures, you need to pass this handle as `uniform`.
  *
  * `width` / `height` are physical pixels of the source's native size
@@ -727,7 +729,7 @@ export type EffectTexture = {
  * A handle to an offscreen render target.
  *
  * `ctx.createRenderTarget(...)` returns `EffectRenderTarget` as
- * the handle of the raw WebGL framebuffer.
+ * the handle of a GPU render target.
  * You can use it as a draw target (`ctx.draw({ target: rt })`) and
  * as a `sampler2D` uniform to read it back in a later pass.
  *
@@ -760,8 +762,9 @@ export type EffectRenderTarget = {
      * filtering. Convert them to linear depth in your shader if needed.
      * In WGSL, declare it as `texture_2d<f32>` with no sampler and read it
      * with `textureLoad`; WebGPU can't filter depth.
-     * A `@vertex` stage that writes clip z in 0..1 (WebGPU's range) stores
-     * the same depth on both backends.
+     * A WGSL `@vertex` stage writes clip z in 0..1 (WebGPU's range). The GLSL
+     * that `@vfx-js/effects` builds from it maps z to GL's range, so both
+     * backends store the same depth.
      * Don't sample a target, or its depth, while drawing into it.
      * To read the previous frame, use `persistent: true`.
      */
@@ -1369,9 +1372,10 @@ export type EffectContext = {
      * once in `init()` and reuse the result across frames.
      *
      * - DOM sources: dimensions are read automatically, and the texture
-     *   is restored after WebGL context loss.
+     *   is restored after a lost WebGL context or WebGPU device.
      * - `WebGLTexture`: you must pass `opts.size`, and you must re-wrap
      *   the texture yourself from `onContextRestored(cb)`.
+     *   It throws on the `"webgpu"` backend.
      *
      * `autoUpdate` defaults to `true` for `HTMLVideoElement`,
      * `HTMLCanvasElement`, and `OffscreenCanvas`, and `false` for

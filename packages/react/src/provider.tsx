@@ -7,7 +7,7 @@ import type { VFXConfig } from "./store.js";
 export interface VFXProviderProps extends VFXConfig {
     children?: React.ReactNode;
     /**
-     * Wrapper element that the WebGL canvas will be appended to.
+     * Wrapper element that the canvas will be appended to.
      * The wrapper element should have `position: relative` and `overflow: hidden`.
      * @see {@link @vfx-js/core!VFXOpts.wrapper} for details.
      */

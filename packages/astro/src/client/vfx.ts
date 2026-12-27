@@ -7,7 +7,7 @@ let failed = false;
 
 /**
  * The page's VFX, made on first use with the options from `registerVFX`.
- * Null when WebGL is unavailable.
+ * Null when WebGL (or WebGPU, with `backend: "webgpu"`) is unavailable.
  */
 export function getVFX(): VFX | null {
     if (!instance && !failed) {

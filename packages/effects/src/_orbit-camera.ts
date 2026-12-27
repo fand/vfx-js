@@ -211,7 +211,7 @@ export type OrbitCameraView = {
     unitPx: number;
     /** `camDist * unitPx`: the focal length, output px. */
     focalPx: number;
-    /** Where the shape's centre (the element's centre) is drawn, output px from the bottom-left, as GLSL reads it. */
+    /** Where the shape's centre (the element's centre) is drawn, output px from the bottom-left, as the shader reads it. */
     centerPx: [number, number];
     /** The eye in view space (y up): x, y (0 with `"element"`) and `camDist`. */
     eye: [number, number, number];

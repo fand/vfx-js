@@ -171,6 +171,7 @@ t.run(cb, { transition: Cube, params: { persp: 0.5 } });
 
 Their `t` is linear; each shader eases itself.
 Shaders that need extra textures (`LumaWipe`, `DisplacementMap`) throw.
+They are GLSL, so they run on the WebGL backend only.
 
 ## Custom transition: `ShaderTransition`
 

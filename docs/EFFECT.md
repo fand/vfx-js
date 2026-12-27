@@ -246,7 +246,7 @@ If one of these rules breaks, the draw warns once and is skipped:
 
 - All targets have the same size and the same `samples`.
 - No `null`, no `ctx.target`, and no target twice.
-- At most `MAX_DRAW_BUFFERS` targets (4 or more on every WebGL2 GPU).
+- At most `ctx.capabilities.maxDrawTargets` targets (4 or more on every GPU).
 - The shader is GLSL 300 es (or WGSL).
 
 ### `ctx.prepare(opts)`
@@ -402,6 +402,10 @@ WGSL shaders:
   texture `<name>` is read with the sampler `<name>Sampler`. A texture
   with no sampler is read with `textureLoad`: data textures and
   `rt.depthTexture`. Group 1 belongs to VFX-JS.
+- Group 0 takes only one `var<uniform>` struct, `texture_2d<f32>` and
+  `sampler`. Struct fields are `f32` / `i32` / `u32`, their vectors,
+  `f32` matrices, or arrays with a 16-byte stride (use `vec4f` elements);
+  no field attributes. Other bindings throw.
 - Rects and `ctx.mouse` are top-left like WGSL, so they pass as they
   are. GLSL needs y flipped: branch on `ctx.backend`.
 - Call `fwidth`, `dpdx` and `dpdy` only outside branches and loops.
@@ -441,8 +445,8 @@ ctx.draw({
 
 - Return clip space as WebGPU defines it: y up, z from 0 (near) to 1
   (far), front faces counter-clockwise. VFX-JS maps it to the draw's
-  viewport. On WebGL the build turns z into GL's range, so both backends
-  store the same depth.
+  viewport. GLSL made by the `@vfx-js/effects` build maps z to GL's
+  range, so both backends store the same depth.
 - The stage reads the same uniforms and textures as the fragment stage.
   Add `contentRectUv` / `srcRectUv` to the struct to get the rects.
 - Without indices, the vertex count comes from the `position` attribute
@@ -473,9 +477,9 @@ element shows as HTML until then. Its GLSL follows conventions of that
 build, so don't write one by hand.
 
 Not on WebGPU; these throw a `[VFX-JS]` error: `vert` (GLSL; use
-`@vertex` in `wgsl`), `ctx.gl`, `wrapTexture(WebGLTexture)`,
-transitions and `capture()`. Use `ctx.createDataTexture()` and
-`ctx.capabilities` instead of raw `ctx.gl` uploads and queries.
+`@vertex` in `wgsl`), `ctx.gl`, and `wrapTexture(WebGLTexture)`.
+Use `ctx.createDataTexture()` and `ctx.capabilities` instead of raw
+`ctx.gl` uploads and queries.
 Every effect in `@vfx-js/effects` runs on WebGPU; none uses `ctx.gl`.
 
 ## Gotchas

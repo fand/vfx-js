@@ -29,6 +29,8 @@ const parts = files.map((file) => {
         const name = path.replace("references/", "");
         text = text.replaceAll(`(${path})`, `(${anchor})`);
         text = text.replaceAll(`(${name})`, `(${anchor})`);
+        text = text.replaceAll(`(${path}#`, "(#");
+        text = text.replaceAll(`(${name}#`, "(#");
     }
     return text.trim();
 });

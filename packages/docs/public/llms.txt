@@ -11,14 +11,14 @@ const vfx = new VFX();
 await vfx.add(document.querySelector("img")!, { shader: "glitch", overflow: 100 });
 ```
 
-VFX-JS runs in the browser only and needs WebGL. Create the `VFX` instance in client code and reuse one instance per page.
+VFX-JS runs in the browser only and needs WebGL. `new VFX({ backend: "webgpu" })` renders with WebGPU instead (experimental; your own shaders need WGSL there). Create the `VFX` instance in client code and reuse one instance per page.
 
 ## Docs
 
 - [Full guide for AI agents](https://amagi.dev/vfx-js/llms-full.txt): every file below in one file
 - [Overview](https://raw.githubusercontent.com/fand/vfx-js/main/skills/vfx-js/SKILL.md): packages, presets, options, React, pitfalls
-- [Custom shaders](https://raw.githubusercontent.com/fand/vfx-js/main/skills/vfx-js/references/shader.md): GLSL template, built-in uniforms, overflow, multipass, post effects
-- [Effects](https://raw.githubusercontent.com/fand/vfx-js/main/skills/vfx-js/references/effects.md): prebuilt effects and the Effect API
+- [Custom shaders](https://raw.githubusercontent.com/fand/vfx-js/main/skills/vfx-js/references/shader.md): GLSL template, built-in uniforms, overflow, multipass, post effects, WGSL on WebGPU
+- [Effects](https://raw.githubusercontent.com/fand/vfx-js/main/skills/vfx-js/references/effects.md): prebuilt effects, the Effect API, WGSL on WebGPU
 - [Transitions](https://raw.githubusercontent.com/fand/vfx-js/main/skills/vfx-js/references/transitions.md): `addTransition`, presets, custom transitions, React, Next.js, Vue, Nuxt and SvelteKit
 
 ## Guides

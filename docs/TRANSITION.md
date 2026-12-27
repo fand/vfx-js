@@ -578,6 +578,7 @@ t.run(cb, { transition: Cube, params: { persp: 0.5 } });
   itself. Setting `ease: "smoothstep"` on the spec eases it twice.
 - Shaders that need extra textures (`LumaWipe`, `DisplacementMap`)
   throw.
+- They are GLSL, so they run on the WebGL backend only.
 - A param named like a core uniform (e.g. `reverse` in `BowTie`) is
   renamed to `glParam_<name>` in the shader. Pass it by its own name in
   `params`.

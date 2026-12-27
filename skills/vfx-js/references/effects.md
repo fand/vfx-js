@@ -182,13 +182,13 @@ interface Effect {
 
 ### Default varyings
 
-The default vertex shader gives three varyings, all 0..1:
+The default vertex shader gives three varyings, all 0..1, y = 0 at the bottom (GL convention; WGSL inputs have y = 0 at the top):
 
 - `uvSrc` — over the source texture. Use it to read `ctx.src`.
 - `uvContent` — over the element. Outside 0..1 is the padding from `outputRect`.
 - `uv` — over the whole destination buffer.
 
-Always declare `#version 300 es` in `ctx.draw` shaders.
+Always declare `#version 300 es` in GLSL `ctx.draw` shaders.
 
 ### Context
 
@@ -330,8 +330,8 @@ render(ctx) {
 - These rules apply. If one breaks, the draw warns once and is skipped:
   - All targets have the same size and the same `samples`.
   - No `null`, no `ctx.target`, and no target twice.
-  - At most `MAX_DRAW_BUFFERS` targets. Every WebGL2 GPU takes at least 4.
-  - The shader is GLSL 300 es.
+  - At most `ctx.capabilities.maxDrawTargets` targets. Every GPU takes at least 4.
+  - The shader is GLSL 300 es or WGSL.
 
 ### Drawing outside the element
 
@@ -395,7 +395,7 @@ page.dispose();      // free it and restore the element
 - Effect path only: with `shader`, a texture uniform is ignored with a warning.
 - Post effect `uniforms` can't take it (the capture needs the `VFX` first). Set the capture on the post effect instance after `await vfx.capture()`.
 - One capture per element, across all `VFX` instances. `capture` rejects for an element `addHTML` or a transition wraps, and the other way round. It also excludes `add` on the same element (both ways, even before `add` resolves), except for an `<img>` / `<video>` / `<canvas>` captured without `hide`.
-- An HTML element needs a width and height when captured; an empty one rejects. So does a source with no pixels, one larger than `vfx.maxTextureSize`, or one WebGL can't read (a cross-origin image without CORS).
+- An HTML element needs a width and height when captured; an empty one rejects. So does a source with no pixels, one larger than `vfx.maxTextureSize`, or one the GPU can't read (a cross-origin image without CORS).
 - `capture` rejects `<html>`, `<body>` and any element that contains a VFX canvas.
 - The texture belongs to its `VFX`; drawing it in another instance throws.
 - For a `position: fixed` target (e.g. a minimap), draw it with its own `new VFX({ scrollPadding: false })`. With scroll padding the canvas moves with the page and a fixed drawing lags on scroll. Capture the source in that instance too: capture draws nothing, and the texture only works in its own instance.
@@ -442,13 +442,14 @@ class DesaturateEffect implements Effect {
 - WGSL is a complete module with one `@fragment` entry point. Without a `@vertex` entry point, VFX-JS supplies the vertex stage.
 - Inputs, all 0..1 with y = 0 at the top: `@location(0) uv`, `@location(1) uvContent`, `@location(2) uvSrc`. `@builtin(position)` is in target px from the top.
 - Uniforms: one struct as `var<uniform>` at group 0, filled by field name (`contentRectUv` and `srcRectUv` too). A texture `<name>` is sampled with `<name>Sampler`; a texture with no sampler is read with `textureLoad` (data and depth textures). Group 1 is reserved.
+- Group 0 takes only one `var<uniform>` struct, `texture_2d<f32>` and `sampler`. Struct fields: `f32` / `i32` / `u32`, their vectors, `f32` matrices, arrays with a 16-byte stride (`array<vec4f, N>`); no `bool`, no field attributes. Other bindings throw.
 - A `@vertex` entry point in the same module replaces VFX-JS's vertex stage; the draw then needs `geometry`, whose attribute names match the `@location` inputs. It returns WebGPU clip space (y up, z 0..1, CCW front faces) and reads the same uniforms and textures as the fragment stage. Points are 1 px; draw instanced quads for bigger ones.
 - Several targets: return a struct with `@location(0)` .. `@location(n - 1)`. `rt.depthTexture` is read with `textureLoad` (no sampler).
 - Top-left everywhere: pass `ctx.mouse[1] / dims.elementPixel[1]` to WGSL, `1 - ...` to GLSL. Branch on `ctx.backend`.
 - Call `fwidth`, `dpdx`, `dpdy` only outside branches and loops.
 - Pipelines build in the background, so the page never freezes. Until the effect can draw a whole frame, the element shows as plain HTML. A frame where any draw is not ready is dropped whole.
 - Prepare every pipeline in `init` with `ctx.prepare()`: the effect then appears with all of them. To switch shaders later without a blink, keep drawing the old one until `ctx.prepare(next)` returns `true`.
-- Not on WebGPU (throws a `[VFX-JS]` error): `vert` (GLSL; use `@vertex` in `wgsl`), `ctx.gl`, `wrapTexture(WebGLTexture)`, transitions, `capture()`.
+- Not on WebGPU (throws a `[VFX-JS]` error): `vert` (GLSL; use `@vertex` in `wgsl`), `ctx.gl`, `wrapTexture(WebGLTexture)`. Transitions and `capture()` work.
 - Every built-in effect runs on WebGPU. None uses `ctx.gl`.
 - `EffectWgslModule` (experimental, for built-in effects): WGSL plus GLSL (`EffectGlsl`: the fragment shader, or `{ vert, frag }` with a `@vertex`) that the `@vfx-js/effects` build makes from it with naga. Pass it as `wgsl` with no `frag`; WebGL loads its GLSL on first use and shows the element as HTML until then. Don't write one by hand: the GLSL follows build conventions that may change. User effects give `frag` and `wgsl` strings.
 

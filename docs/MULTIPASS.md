@@ -301,15 +301,23 @@ To update such shaders, pick one:
 
 ```typescript
 type VFXPass = {
-    frag: string;             // Fragment shader (required)
-    vert?: string;            // Vertex shader (optional)
+    frag?: string;            // GLSL fragment shader, for WebGL
+    wgsl?: string;            // WGSL fragment shader, for WebGPU (experimental)
+    vert?: string;            // GLSL vertex shader (WebGL only)
     target?: string;          // Named buffer to write to
     persistent?: boolean;     // Persist across frames (prev frame = target name)
     float?: boolean;          // 32-bit float render target
     size?: [number, number];  // Fixed render target size in pixels
     uniforms?: VFXUniforms;   // Per-pass uniforms
+    glslVersion?: GlslVersion; // "100" | "300 es"; detected when omitted
 };
 ```
+
+Each backend needs its language on every pass: `frag` on WebGL, `wgsl` on
+`new VFX({ backend: "webgpu" })`. Give both to run on either. A WGSL pass
+reads the same uniforms and buffers by name, with y = 0 at the top. See
+[the skill's shader reference](../skills/vfx-js/references/shader.md#webgpu-experimental)
+for the WGSL rules.
 
 ## Example: Separable Gaussian Blur
 

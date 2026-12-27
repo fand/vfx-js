@@ -68,7 +68,7 @@ NOTE: With SSR, `VFXCanvas` renders a `<div>` first and switches to `<canvas>` a
 
 ### Options
 
-All VFX components outside `<VFXProvider>` share one WebGL canvas.
+All VFX components outside `<VFXProvider>` share one canvas.
 Use `useVFXConfig` to set its options:
 
 ```ts
@@ -80,7 +80,8 @@ export default () => {
 };
 ```
 
-- Options: `pixelRatio`, `zIndex`, `postEffect`.
+- Options: `pixelRatio`, `zIndex`, `postEffect`, `autoplay`, `backend`.
+- `backend: "webgpu"` renders with WebGPU (experimental). The default is `"webgl"`. See `VFXOpts.backend` in `@vfx-js/core`.
 - A change in options recreates the canvas, so memo `postEffect` (e.g. with `useMemo`).
 - Options apply while the component is mounted. Call it once, e.g. in your root layout. If more than one is mounted, the last one wins.
 
@@ -106,7 +107,7 @@ export default () => {
 
 Props:
 
-- `pixelRatio`, `zIndex`, `postEffect`: same as `useVFXConfig`.
+- `pixelRatio`, `zIndex`, `postEffect`, `backend`: same as `useVFXConfig`.
 - `wrapper`: a ref to the element the canvas is appended to. The element should have `position: relative` and `overflow: hidden`.
 - `autoplay` (default `true`): set `false` to drive rendering yourself.
 
@@ -180,11 +181,11 @@ out vec4 outColor;
 
 void main() {
     vec2 uv = (gl_FragCoord.xy - offset) / resolution;
-    outColor = texture2D(src, uv) * step(.5, fract(time));
+    outColor = texture(src, uv) * step(.5, fract(time));
 }
 `;
 
-export default = () => (
+export default () => (
     <VFXSpan shader={blink}></VFXSpan>
 );
 ```

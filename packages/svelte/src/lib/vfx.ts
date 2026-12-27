@@ -111,7 +111,7 @@ function scheduleFlush(): void {
 
 /**
  * Call `attach` with the shared VFX now and after each replace.
- * Returns the release. Nothing attaches when WebGL is unavailable.
+ * Returns the release. Nothing attaches when WebGL (or WebGPU) is unavailable.
  */
 export function attachVFX(attach: Attach): () => void {
     const consumer: Consumer = { attach, detach: null };

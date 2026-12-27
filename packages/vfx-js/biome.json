@@ -6,7 +6,8 @@
         "includes": [
             "**/src/**/*.ts",
             "!**/src/gifuct-js",
-            "!**/src/presets/*.glsl.ts"
+            "!**/src/presets/*.glsl.ts",
+            "!**/src/transition/shaders/*.glsl.ts"
         ]
     }
 }

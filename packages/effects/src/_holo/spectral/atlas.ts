@@ -3,8 +3,8 @@
 // (512 × 41·5 texels), and both atlases travel as float24 bytes in one canvas image (spectral/float24.ts) that a GPU
 // pass decodes into float render targets.
 //
-// Byte image layout (rows as the GPU sees them, row 0 at the bottom; the canvas is written upside down because
-// textures are uploaded with UNPACK_FLIP_Y): width 3·512 (one value per pixel, x = 3·texel + channel), height 2·41·5
+// Byte image layout (rows as the decoder pass reads them, row 0 at the bottom; the canvas is written upside down
+// because the decoder reads bottom-up texels): width 3·512 (one value per pixel, x = 3·texel + channel), height 2·41·5
 // (conv in rows [0, 205), cum in rows [205, 410)).
 import { SPD_IDS, type SpdId, type TintInputs } from "../types.js";
 import { encodeFloat24 } from "./float24.js";

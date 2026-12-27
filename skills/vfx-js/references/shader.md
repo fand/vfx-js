@@ -144,7 +144,7 @@ vfx.add(el, {
 type VFXPass = {
     frag?: string;            // GLSL fragment shader (WebGL backend)
     wgsl?: string;            // WGSL fragment shader (WebGPU backend, experimental)
-    vert?: string;            // vertex shader
+    vert?: string;            // GLSL vertex shader (WebGL backend only)
     target?: string;          // buffer name; omitted on a middle pass = "pass0", "pass1", ...
     persistent?: boolean;     // keep across frames; read last frame by the target name
     float?: boolean;          // 32-bit float buffer, for data outside 0..1
@@ -241,6 +241,7 @@ fn main(@builtin(position) pos: vec4f) -> @location(0) vec4f {
 - Textures: `var <name>: texture_2d<f32>` reads `src`, `backbuffer` or a pass target. Pair it with `var <name>Sampler: sampler`; wrap and filter come from the texture.
 - Output is the same as GLSL: straight (not premultiplied) alpha on elements.
 - Everything stays group 0. A custom `vert` on a `VFXPass` needs the WebGL backend and throws on WebGPU.
+- On WebGPU, a GLSL string as `shader`, or a pass with no `wgsl`, makes `add()` reject. A post effect needs a preset name or passes with `wgsl` too; a GLSL one fails with a `[VFX-JS]` error. Pass `[{ wgsl }]` (or `[{ frag, wgsl }]`) instead.
 - Transitions, `capture()`, `captureLive()` and `addHTML` work on WebGPU too. A transition written only in GLSL needs `wgsl` there (see [transitions.md](transitions.md)).
 - Each `VFX` gets its own GPU device.
 - Shader presets (`shader: "glitch"`, `postEffect: { shader: "invert" }`) run on both backends. Each preset's shader loads on first use; the element shows as HTML until then.

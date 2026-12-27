@@ -157,6 +157,29 @@ new VFX({ postEffect: [{ frag: passA, target: "a" }, { frag: passB }] });
 // Or use effects from @vfx-js/effects.
 new VFX({ postEffect: { effect: new BloomEffect() } });
 `;
+
+const wgslTemplate = `
+const wgsl = /* wgsl */ \`
+struct Uniforms {
+    resolution: vec2f,
+    offset: vec2f,
+    time: f32,
+};
+@group(0) @binding(0) var<uniform> u: Uniforms;
+@group(0) @binding(1) var src: texture_2d<f32>;
+@group(0) @binding(2) var srcSampler: sampler;
+
+@fragment
+fn main(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+    var uv = (pos.xy - u.offset) / u.resolution; // y = 0 at the top
+    uv.x += sin(uv.y * 20.0 + u.time) * 0.02;
+    return textureSample(src, srcSampler, uv);
+}
+\`;
+
+const vfx = new VFX({ backend: "webgpu" }); // experimental
+await vfx.add(el, { shader: [{ frag: glsl, wgsl }] }); // runs on either backend
+`;
 ---
 
 <Layout
@@ -373,6 +396,39 @@ new VFX({ postEffect: { effect: new BloomEffect() } });
             <li>
                 It only sees what VFX-JS draws, not the rest of the page. There is
                 no live demo here, since it would change every demo on this page.
+            </li>
+        </ul>
+    </section>
+
+    <section id="webgpu">
+        <h2>WebGPU (experimental)</h2>
+        <p>
+            <code>{'new VFX({ backend: "webgpu" })'}</code> renders with WebGPU.
+            It is opt-in, and WebGL stays the default. Presets run on both
+            backends. Your own shaders need WGSL there: pass passes with
+            <code>wgsl</code>, and give <code>frag</code> too to run on either.
+        </p>
+        <CodeBlock code={wgslTemplate} lang="ts" label="main.ts" />
+        <ul>
+            <li>
+                Write one <code>@fragment</code> entry point. VFX-JS supplies the
+                vertex stage. Inputs: <code>@builtin(position)</code> and
+                <code>@location(0) uv</code>.
+            </li>
+            <li>
+                y = 0 is the top in WGSL, unlike GLSL: for the position,
+                <code>uv</code>, and the <code>offset</code>, <code>mouse</code>
+                and <code>viewport</code> uniforms.
+            </li>
+            <li>
+                Put the uniforms in one <code>var&lt;uniform&gt;</code> struct at
+                group 0. Fields are filled by name from the built-in uniforms and
+                yours. Read a texture <code>name</code> with the sampler
+                <code>nameSampler</code>.
+            </li>
+            <li>
+                A GLSL string, a pass without <code>wgsl</code>, or a
+                <code>vert</code> throws on WebGPU.
             </li>
         </ul>
     </section>

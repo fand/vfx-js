@@ -64,13 +64,16 @@ const contextFields = [
     { name: "intersection, enterProgress, leaveProgress, enterTime, leaveTime", text: "Scroll position and timing, like in shaders." },
     { name: "uniforms", text: "The uniforms option of vfx.add, evaluated every frame." },
     { name: "resolution, pixelRatio", text: "Canvas size in physical px, and the pixel ratio." },
-    { name: "gl", text: "The raw WebGL2 context." },
+    { name: "backend", text: "\"webgl\" or \"webgpu\". See WebGPU below." },
+    { name: "capabilities", text: "What the GPU can do: maxTextureSize, maxDrawTargets, float32Filterable, float32Blendable, renderer." },
+    { name: "gl", text: "The raw WebGL2 context. Reading it throws on WebGPU." },
 ];
 
 const drawCode = `
 ctx.draw({
-    frag,                // GLSL ES 3.0 fragment shader
-    vert,                // optional; the default gives uv, uvContent, uvSrc
+    frag,                // GLSL ES 3.0 fragment shader, for WebGL
+    wgsl,                // WGSL module, for WebGPU; give both to run on both
+    vert,                // GLSL only, optional; the default gives uv, uvContent, uvSrc
     uniforms,            // numbers, arrays, textures, render targets
     target,              // ctx.target, a render target, or an array of them
     blend,               // "premultiplied" | "none" | "additive" | "normal"
@@ -216,6 +219,35 @@ const vfx = new VFX({
 new VFX({ postEffect: { effect: [new WaveEffect(), new VignetteEffect()] } });
 `;
 
+const wgslCode = `
+const WGSL = /* wgsl */ \`
+struct Uniforms { strength: f32 };
+@group(0) @binding(0) var<uniform> u: Uniforms;
+@group(0) @binding(1) var src: texture_2d<f32>;
+@group(0) @binding(2) var srcSampler: sampler;
+
+@fragment
+fn main(@location(2) uvSrc: vec2f) -> @location(0) vec4f {
+    let c = textureSample(src, srcSampler, uvSrc);
+    let gray = dot(c.rgb, vec3f(0.299, 0.587, 0.114));
+    return vec4f(mix(c.rgb, vec3f(gray), u.strength), c.a);
+}
+\`;
+
+class DesaturateEffect implements Effect {
+    init(ctx: EffectContext) {
+        // Build the pipeline before the effect shows.
+        ctx.prepare({ frag: FRAG, wgsl: WGSL });
+    }
+
+    render(ctx: EffectContext) {
+        ctx.draw({ frag: FRAG, wgsl: WGSL, uniforms: { src: ctx.src, strength: 1 } });
+    }
+}
+
+const vfx = new VFX({ backend: "webgpu" }); // experimental
+`;
+
 const factoryCode = `
 // One instance per element.
 const makeEffect = () => new WaveEffect({ amount: 0.5 });
@@ -338,7 +370,7 @@ for (const img of document.querySelectorAll("img")) {
         <CodeBlock code={drawCode} lang="ts" label="EffectContext" />
         <p>
             The default vertex shader gives three <code>in vec2</code> values,
-            all 0..1:
+            all 0..1, with y = 0 at the bottom (GL convention):
         </p>
         <div class="TableScroll">
             <table class="DocTable">
@@ -424,7 +456,8 @@ for (const img of document.querySelectorAll("img")) {
             All targets need the same size and the same <code>samples</code>.
             The array can't hold <code>null</code>, <code>ctx.target</code>, or
             the same target twice. Every GPU takes at least 4 targets. The
-            shader must be GLSL ES 3.0. If a rule breaks, the draw warns and is
+            shader must be GLSL ES 3.0 or WGSL. In WGSL, target <code>i</code>
+            gets <code>@location(i)</code> of the output struct. If a rule breaks, the draw warns and is
             skipped. If several targets have depth, the first one's depth is
             used.
         </p>
@@ -505,9 +538,18 @@ for (const img of document.querySelectorAll("img")) {
             </li>
             <li>
                 A <code>WebGLTexture</code> needs <code>size</code>, and
-                <code>update()</code> does nothing for it.
+                <code>update()</code> does nothing for it. It works on WebGL
+                only.
             </li>
         </ul>
+        <p>
+            <code>{"ctx.createDataTexture(data, { size: [w, h] })"}</code> makes a
+            texture from a <code>Uint8Array</code> or <code>Float32Array</code>,
+            4 values per texel. Change the array in place, then call
+            <code>texture.update()</code>. Pass <code>keepData: false</code> for
+            large data that never changes: the texture drops the array after
+            the upload, and <code>update()</code> then throws.
+        </p>
         <p>
             <code>vfx.capture</code> turns another element into a texture,
             without drawing it. Pass <code>capture.texture</code> as a uniform,
@@ -564,6 +606,53 @@ for (const img of document.querySelectorAll("img")) {
             </li>
             <li>
                 No live demo here, since it would change every demo on this page.
+            </li>
+        </ul>
+    </section>
+
+    <section id="webgpu">
+        <h2>WebGPU (experimental)</h2>
+        <p>
+            <code>{'new VFX({ backend: "webgpu" })'}</code> renders with WebGPU.
+            It is opt-in, and WebGL stays the default. An effect runs there when
+            its draws have <code>wgsl</code>. Give both <code>frag</code> and
+            <code>wgsl</code> to run on either backend. Every effect in
+            <code>@vfx-js/effects</code> runs on both.
+        </p>
+        <CodeBlock code={wgslCode} lang="ts" label="desaturate-effect.ts" />
+        <ul>
+            <li>
+                Write one <code>@fragment</code> entry point. Its inputs are
+                <code>@location(0) uv</code>, <code>@location(1) uvContent</code>
+                and <code>@location(2) uvSrc</code>, all 0..1 with y = 0 at the
+                top.
+            </li>
+            <li>
+                Put the uniforms in one <code>var&lt;uniform&gt;</code> struct at
+                group 0; fields are filled by name. Read a texture
+                <code>name</code> with the sampler <code>nameSampler</code>, or
+                with <code>textureLoad</code> when it has no sampler.
+            </li>
+            <li>
+                Rects and <code>ctx.mouse</code> are top-left, like WGSL. GLSL
+                needs y flipped: branch on <code>ctx.backend</code>.
+            </li>
+            <li>
+                Pipelines build in the background. Call
+                <code>ctx.prepare()</code> in <code>init</code> for each draw,
+                so the effect shows with all of them. Until then the element
+                shows as plain HTML.
+            </li>
+            <li>
+                <code>vert</code>, <code>ctx.gl</code> and
+                <code>wrapTexture(WebGLTexture)</code> throw on WebGPU. For a
+                custom vertex stage, put <code>@vertex</code> in the WGSL module
+                and pass <code>geometry</code>. For typed data, use
+                <code>ctx.createDataTexture</code>.
+            </li>
+            <li>
+                The full rules are in
+                <a href="https://github.com/fand/vfx-js/blob/main/docs/EFFECT.md#webgpu" target="_blank" rel="noreferrer">EFFECT.md</a>.
             </li>
         </ul>
     </section>

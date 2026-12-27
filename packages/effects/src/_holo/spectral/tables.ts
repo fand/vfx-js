@@ -42,7 +42,7 @@ export function rowOfSigma(sigmaNm: number): number {
 }
 
 /**
- * CPU twin of the GLSL lookup `cmfConv`/`cmfCum` (bilinear, clamp-to-edge, LOD 0) on a table built by
+ * CPU twin of the WGSL lookup `cmfConv`/`cmfCum` (bilinear, clamp-to-edge, LOD 0) on a table built by
  * `buildCmfLayer`: the value the GPU returns at (λ, σ) up to half-float rounding.
  */
 export function sampleCmfTable(
@@ -418,7 +418,7 @@ export function buildSpecProj(
     return out;
 }
 
-/** CPU twin of GLSL `specProject(f, spd)` = (uSpecProj[spd]·f).rgb for a matrix from `buildSpecProj`. */
+/** CPU twin of WGSL `specProject(f, spd)` = (uSpecProj[spd]·f).rgb for a matrix from `buildSpecProj`. */
 export function specProject(m: ArrayLike<number>, f: ArrayLike<number>): Vec3 {
     const o: [number, number, number] = [0, 0, 0];
     for (let k = 0; k < 4; k++) {

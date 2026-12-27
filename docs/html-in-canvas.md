@@ -153,7 +153,7 @@ The wrapper sizes and places the box, and keeps following media queries and resi
 
 ## How It Works
 
-Under the hood, the element is captured via the browser's `drawElementImage` API and rendered with WebGL shaders — an alternative to the default dom-to-canvas path (SVG foreignObject serialization).
+Under the hood, the element is captured via the browser's `drawElementImage` API and rendered with VFX-JS shaders (WebGL, or WebGPU with `backend: "webgpu"`) — an alternative to the default dom-to-canvas path (SVG foreignObject serialization).
 
 ### Wrapping
 
@@ -184,7 +184,7 @@ Per the [WICG spec](https://github.com/WICG/html-in-canvas), `drawElementImage` 
 ```
 canvas.onpaint → drawElementImage(child) → copy to OffscreenCanvas → clearRect
                                                         ↓
-                                            VFXPlayer uses as WebGL texture
+                                            VFXPlayer uses as GPU texture
 ```
 
 The final `clearRect` empties the canvas so it appears invisible — no `opacity:0` needed.
@@ -271,7 +271,7 @@ child resizes → child RO → set canvas CSS height
 
 The WebGL-level `texElementImage2D` API can bind a DOM element directly as a GPU texture with zero intermediate copies. Three.js's `HTMLTexture` uses this approach. However, it requires the element to be a **child of the WebGL canvas itself** (`layoutsubtree` on the WebGL canvas). VFX-JS's architecture places a separate WebGL overlay canvas over the page, with elements remaining in normal document flow. Moving elements into the WebGL canvas would remove them from flow and make all non-VFX content invisible (since `layoutsubtree` suppresses child painting).
 
-The current approach uses per-element wrapper canvases with `drawElementImage` → OffscreenCanvas → `CanvasTexture`. This preserves document flow at the cost of a GPU→CPU→GPU round-trip per capture.
+The current approach uses per-element wrapper canvases with `drawElementImage` → OffscreenCanvas → GPU texture. This preserves document flow at the cost of a GPU→CPU→GPU round-trip per capture.
 
 ## Limitations
 

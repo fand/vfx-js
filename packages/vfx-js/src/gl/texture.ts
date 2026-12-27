@@ -27,8 +27,7 @@ export type TextureOpts = {
 /**
  * Texture wrapper over a WebGL2 `TEXTURE_2D`.
  *
- * Matches the behaviour of the Three.js texture types previously used
- * by VFX-JS: Y-flipped unpack, non-premultiplied alpha (unless
+ * Defaults: Y-flipped unpack, non-premultiplied alpha (unless
  * {@link premultiplyAlpha}), linear filter,
  * and RGBA format. Use {@link needsUpdate} to re-upload from a live
  * canvas/video source on the next bind.

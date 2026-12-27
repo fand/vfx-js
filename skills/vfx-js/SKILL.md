@@ -94,7 +94,7 @@ vfx.add(el, {
 - `addTransition(el, opts)` → `TransitionHandle`. See [references/transitions.md](references/transitions.md).
 - `play()`, `stop()`, `render()`, `destroy()`, `setTime(t)`, `timeScale`.
 
-`new VFX(opts)` options: `pixelRatio`, `zIndex`, `autoplay`, `scrollPadding`, `wrapper`, `postEffect`, `preserveDrawingBuffer`, `timeScale`, `backend` (`"webgl"` default, or experimental `"webgpu"`: shaders and effects in WGSL, transitions, capture; GLSL strings throw there; see [references/shader.md](references/shader.md#webgpu-experimental)).
+`new VFX(opts)` options: `pixelRatio`, `zIndex`, `autoplay`, `scrollPadding`, `wrapper`, `postEffect`, `preserveDrawingBuffer`, `timeScale`, `backend` (`"webgl"` default, or experimental `"webgpu"`: runs presets, built-in effects, transitions, capture, and your shaders and effects in WGSL; GLSL strings throw there; see [references/shader.md](references/shader.md#webgpu-experimental)).
 
 ## React
 
@@ -188,7 +188,7 @@ import { VFXImg, VFXSpan } from "@vfx-js/astro";
 import { registerVFX } from "@vfx-js/astro/client";
 
 registerVFX({
-    uniforms: { mouse: { mouse: () => [mx, my] } },
+    uniforms: { mouse: { pointer: () => [mx, my] } },
     shaders: { blur: [pass1, pass2] },
     vfx: { pixelRatio: 1 },   // shared canvas options; only before the VFX is made
 });
@@ -200,7 +200,7 @@ registerVFX({
 
 ## Rules and pitfalls
 
-- Browser only. `new VFX()` throws without `window`, and throws when WebGL is not available. Create it in client code (`useEffect`, `onMount`, `"use client"`), and wrap it in `try` / `catch` so the page still works as plain HTML.
+- Browser only. `new VFX()` throws without `window`, and throws when WebGL (or WebGPU, with `backend: "webgpu"`) is not available. Create it in client code (`useEffect`, `onMount`, `"use client"`), and wrap it in `try` / `catch` so the page still works as plain HTML.
 - With `prefers-reduced-motion: reduce`, `VFX` renders nothing. `add` does nothing, and elements stay plain HTML. It is checked once, when `VFX` is created.
 - Make one `VFX` instance per page and reuse it.
 - `add` is async. `await` it before you call `updateEffects` or `remove` on the same element.

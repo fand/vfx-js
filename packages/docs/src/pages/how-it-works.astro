@@ -529,7 +529,8 @@ vfx.play();
         <ul>
             <li>
                 Browser only, and WebGL is required. <code>new VFX()</code> throws
-                without it. <code>VFX.init()</code> returns <code>null</code> instead.
+                without it. The experimental
+                <code>{'backend: "webgpu"'}</code> option needs WebGPU instead. <code>VFX.init()</code> returns <code>null</code> instead.
                 Either way the page stays plain HTML.
             </li>
             <li>
@@ -556,7 +557,8 @@ vfx.play();
                 Call <code>vfx.update(el)</code> after they change.
             </li>
             <li>
-                Each <code>VFX</code> has its own WebGL context. Make one per page
+                Each <code>VFX</code> has its own WebGL context (or WebGPU
+                device). Make one per page
                 and reuse it.
             </li>
             <li>

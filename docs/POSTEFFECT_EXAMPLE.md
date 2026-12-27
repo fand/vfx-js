@@ -78,7 +78,11 @@ The post effect shader automatically receives these uniforms:
 - `vec2 offset`: Element origin inside the render target in physical pixels (0 for post effects)
 - `vec4 viewport`: Render target rect `(x, y, w, h)` in physical pixels
 - `float time`: Time in seconds since VFX started
-- `vec2 mouse`: Mouse position in pixels
+- `vec2 mouse`: Mouse position in physical pixels, in the same space as `gl_FragCoord` (y = 0 at the bottom)
+
+A `shader` string is GLSL, so it runs on the WebGL backend only. With
+`new VFX({ backend: "webgpu" })` (experimental), use a preset name or pass
+`VFXPass[]` with `wgsl` (see [MULTIPASS.md](./MULTIPASS.md#vfxpass-reference)).
 
 You can also define custom uniforms in the `uniforms` object, including dynamic uniforms using functions:
 
