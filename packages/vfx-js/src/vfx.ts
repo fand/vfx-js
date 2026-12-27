@@ -179,6 +179,7 @@ export class VFX {
             }
         }
         this.#adding.add(element);
+        this.#player.reserveOrder(element);
         try {
             if (element instanceof HTMLImageElement) {
                 await this.#addImage(element, opts);

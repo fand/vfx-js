@@ -168,6 +168,11 @@ export class WebGLBackend implements Backend {
         const texture = new Texture(this.#ctx, undefined, { data: desc });
         texture.minFilter = filter;
         texture.magFilter = filter;
+        [texture.wrapS, texture.wrapT] = desc.wrap ?? ["clamp", "clamp"];
+        if (desc.keep === false) {
+            texture.upload(0);
+            texture.data = null;
+        }
         return texture;
     }
 

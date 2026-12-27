@@ -631,8 +631,12 @@ export class WebGPUBackend implements Backend {
         texture.data = desc;
         texture.minFilter = filter;
         texture.magFilter = filter;
+        [texture.wrapS, texture.wrapT] = desc.wrap ?? ["clamp", "clamp"];
         this.#textures.add(texture);
         this.#upload(texture, true);
+        if (desc.keep === false) {
+            texture.data = null;
+        }
         return texture;
     }
 

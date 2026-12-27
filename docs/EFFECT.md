@@ -284,6 +284,7 @@ const tex = ctx.createDataTexture(data, {
     filter,      // "nearest" (default) | "linear"
     wrap,        // "clamp" (default) | "repeat" | "mirror" | [s, t]
     mipmaps,     // optional levels below 0, each half the size, same array type
+    keepData,    // default true; false frees the array after upload
 });
 data[0] = 1;
 tex.update();    // upload the same array again before the next draw
@@ -296,6 +297,12 @@ both backends. GLSL sees it like an image: row 0 at the top
 the array and uploads it again after a lost context. Update it at most
 once per frame, before the draws that read it. Linear `rgba32f` throws
 when `ctx.capabilities.float32Filterable` is false.
+
+For large data that never changes, pass `keepData: false`: the texture
+lets go of the array once it is on the GPU, so it can be garbage
+collected. `tex.update()` then throws. After a lost context or device
+the texture is blank; make it again from `ctx.onContextRestored(cb)`,
+which runs on both backends.
 
 ### `ctx.createRenderTarget(opts?)`
 

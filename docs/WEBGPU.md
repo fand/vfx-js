@@ -226,7 +226,8 @@ Added to the Effect API:
 - MSAA: draws go into a 4-sample texture with the target's texture as `resolveTarget`, so each pass resolves. `rg32f` can't take 4 samples and throws.
 - Mipmaps: targets get a full chain; generation is a blit chain of render passes. The mip filter follows the min filter, as on WebGL.
 - `ctx.readPixels()` on WebGPU: `copyTextureToBuffer` recorded where it is called (in the open batch or frame), then `mapAsync` after the frame's submit. A dropped batch keeps its reads: the copy is recorded again outside the batch. Outside a frame the copy is submitted at once. Rows are top-down already; formats unpack to RGBA (BGRA canvas swapped, halves decoded, missing channels 0, alpha 1). Cancel and settle work as on WebGL, and a lost device rejects pending reads.
-- `ctx.createDataTexture(data, { size, format, filter, wrap, mipmaps })` (`rgba8`, `rgba16f`, `rgba32f`): the texture keeps the array; `update()` uploads it again, and a restore does too. WebGL uploads with `UNPACK_FLIP_Y_WEBGL`, so row 0 is row 0 for `textureLoad` on both backends.
+- `ctx.createDataTexture(data, { size, format, filter, wrap, mipmaps, keepData })` (`rgba8`, `rgba16f`, `rgba32f`): the texture keeps the array; `update()` uploads it again, and a restore does too. WebGL uploads with `UNPACK_FLIP_Y_WEBGL`, so row 0 is row 0 for `textureLoad` on both backends.
+  - `keepData: false` uploads at once (WebGL too) and drops the arrays. `update()` then throws, and a restore leaves the texture blank. `ctx.onContextRestored(cb)` runs after a WebGPU device restore too, so the effect makes it again there.
   - WebGPU uploads with `queue.writeTexture` when the texture is bound, so an update between two draws of one frame reaches both. Update at most once per frame, before the draws that read it.
 - `ctx.capabilities`: `maxTextureSize`, `maxDrawTargets`, `float32Filterable`, `float32Blendable`, `renderer`.
 - Internal passes that build async (mip blits, the depth resolve) drop the frame like a draw whose pipeline is not built, so the element shows as HTML. Their pipelines start building when such a target is made.
@@ -266,19 +267,20 @@ Effect API, step 3b: `BubbleEffect` and `GlassEffect` in WGSL (done).
 - `glslChunks`: the generator writes each key's GLSL to its own file, and `<name>.glsl.ts` maps keys to dynamic imports, so WebGL loads only the variant it draws (one file of all 18 would be 1.2 MB, 274 KB gzipped).
 - Data: the field, the relief, the LUT, the palette (with its mip levels) and the sphere and grid tables are `createDataTexture`s; the drift calls `update()`.
   The arrays did not change: row 0 was row 0 for `texelFetch` before, and is for `textureLoad` now.
-  Data textures restore themselves, so a lost context only restarts a readback in flight. `GlassEffect` no longer reads the element again, but keeps its field arrays.
+  Data textures restore themselves, so for `BubbleEffect` a lost context only restarts a readback in flight.
+  `GlassEffect` makes its field and relief with `keepData: false` (see below), so it lets go of the arrays, and reads the element again after a lost context or device, as before.
 - The backdrop image is copied into its mipmapped target every frame, as videos were: a dropped frame (a pipeline still building, a lost device) loses a copy made in it, and an effect can't tell.
 - Derivatives: the backdrop a film reflects was filtered by `fwidth` of its hit point, called inside the walk's loops.
   The WGSL computes that footprint with ray differentials instead: the film point slides along the film from pixel to pixel, and a round film turns its normal by 1 / radius with it.
   The backdrop seen past the foam keeps `fwidth`, taken at the top of `main`.
-  `GlassEffect` keeps `fwidth` for all its backdrop lookups: it traces each layer inside a branch, then shades both layers on every pixel, outside any branch (only a layer that is there gets light), so `fwidth` of each ray's backdrop point runs in uniform control flow.
-  Where neighbouring pixels agree, the footprints are the ones before.
+  `GlassEffect` keeps `fwidth` for its backdrop lookups: it traces each layer inside a branch, takes `fwidth` of the backdrop point of the reflection and of each path's exit ray on every pixel, outside any branch, then shades the layer inside the branch. Each wavelength blends the footprints of its two paths.
+  Where neighbouring pixels agree, the footprints of the traced paths are the ones before.
   Its spectrum jitter hashes the pixel counted from the bottom (`sceneHeight - y`), as the GLSL did.
 - Variants: the first shader starts building on the first frame, while the bubbles are placed.
   A change of mode or backdrop kind keeps drawing the current shader (with its own kind of backdrop) until `prepare()` of the next returns true.
   On WebGL that is when its GLSL has loaded; the compile itself still blocks.
-- Until the scene shader is ready (or the foam is placed), the element shows as it is: the output passes blit `ctx.src`.
-  Before, the output was transparent until the foam was placed.
+- Until the scene shader is ready and the foam or shape is placed, the output is transparent, as before.
+  On WebGPU the output passes are declared in `init()`, so the element shows as HTML while they build. On WebGL nothing is declared: the element hides at `add()` as before, and the output passes load in `output()`.
 
 Measured (M4 Max, Chrome headless on Metal, 1000×700 px at pixel ratio 2, the logo at 80 vw; a new browser per run and a salt in the shader, 4 runs each; median):
 
@@ -297,13 +299,16 @@ Measured (M4 Max, Chrome headless on Metal, 1000×700 px at pixel ratio 2, the l
 
 | Glass | WebGPU pipeline | WebGPU max rAF gap | WebGL compile+link, now / before | WebGL first-draw stall, now / before | WebGL switch stall, now / before | frame, WebGPU / WebGL now / before |
 | --- | --- | --- | --- | --- | --- | --- |
-| "stripes" | 272 ms | 18 ms | 146 / 125 ms | 151 / 285 ms | 134 / 102 ms | 1.17 / 1.39 / 0.99 ms |
-| "flow" | 294 ms | 18 ms | 150 / 126 ms | 154 / 328 ms | 149 / 114 ms | 1.36 / 1.60 / 1.24 ms |
+| "stripes" | 285 ms | 18 ms | 166 / 135 ms | 174 / 306 ms | 136 / 106 ms | 0.91 / 1.00 / 0.96 ms |
+| "flow" | 310 ms | 18 ms | 166 / 135 ms | 174 / 350 ms | 139 / 106 ms | 1.11 / 1.25 / 1.21 ms |
 
 - The switch is "stripes" to "marble" and back. Generated GLSL is 40–41 KB per variant (10 KB gzipped) against 28 KB (9 KB).
-- The frame takes longer than before, on both backends: every pixel now runs the spectrum loop of both layers for the footprints (cheap, but on the whole target), and naga's code adds some on WebGL.
+- Measured again after the footprint rework (same method, the same session for all columns).
+  Shading both layers on every pixel cost 0.4 ms of a 1.4 ms frame on WebGL: 91 % of the target has no glass, 9 % one layer, 0.1 % two.
+  Taking `fwidth` once per path on every pixel and shading inside the branch costs 3 % (WebGPU) to 6 % (WebGL) more than shading with derivatives inside the branch (`diagnostic(off, derivative_uniformity)`, not used). WebGL is 3–4 % slower than the hand-written GLSL, from naga's code; WebGPU is faster than either.
 - The first WebGPU runs showed one 36 ms gap: the 16-bit upload converted the 4 M floats of the field in a JS loop (26 ms). The backend now converts with `Float16Array` (3.5 ms, the same bits).
-- Pictures: the same as before on WebGL apart from refraction speckle and a few caustic edges (up to 0.25 % of the pixels over 16/255 at pixel ratio 1). WebGPU against the new WebGL: up to 0.8 % at pixel ratio 1 on the sharp patterns, fine speckle all over the glass, and 0.006 % at pixel ratio 2. The same after a lost device.
+- Pictures: the same as before on WebGL apart from refraction speckle and a few caustic edges (up to 0.33 % of the pixels over 16/255 at pixel ratio 1, 0.24 % at 2; the per-path footprints about double the speckle of the first port). WebGPU against the new WebGL: up to 0.9 % at pixel ratio 1 on the sharp patterns, fine speckle all over the glass, and 0.007 % at pixel ratio 2. The same after a lost device or context.
+- Memory: with `keepData: false` for the field and relief, the page's array buffers after GC drop from 61.8 MB to 7.3 MB (the logo at 80 vw, pixel ratio 2, with a relief), as low as before the port (7.2 MB).
 - App bundle (esbuild, minified): the entry chunk with `BubbleEffect` grows by 2.5 KB (0.8 KB gzipped), with `GlassEffect` by 0.6 KB (0.4 KB): the WGSL templates replace the GLSL ones. On WebGL a page loads the scene passes (4 KB), the capture copy (1 KB) and the variant it draws.
 
 Effect API, step 4a: the remaining fullscreen effects and the shader presets in WGSL (done).
@@ -319,6 +324,7 @@ Effect API, step 4a: the remaining fullscreen effects and the shader presets in 
   - The `shaders` export (preset GLSL strings) is gone.
 - `DatamoshEffect` and `PixelSortEffect` prepare only the shaders their current params draw, and prepare others when the params change, keeping the old variant until they are ready. Preparing every variant in `init()` made WebGL compile them all in one frame (Datamosh: 11 programs, 0.5 s).
   After `enable()`, `DatamoshEffect` passes its input through (`ctx.blit`) until its shaders are ready.
+  The host starts building the blit's pipeline when `init()` ends, so on WebGPU this pass-through drops no frame (it showed the element as HTML for one frame).
 - Measured (M4 Max, Chrome headless on Metal, 600×600, pixel ratio 1 and 2):
   - WebGL before and after: every converted effect and preset draws the same picture up to float rounding (max 1–3/255), apart from knife edges: a few pixels in the `halftone` preset (14–16 px, also between WebGPU and the old GLSL), single pixel rows where a cell edge falls on a pixel centre at pixel ratio 2 (`PixelSortEffect`), and a few cells of the rotated sort.
   - WebGPU and WebGL after: the same, plus knife-edge rows (`MatrixEffect` and `ScanlineEffect` at pixel ratio 2, `PixelSortEffect` on the element's edge row) and `DatamoshEffect`'s feedback loop, where ties in the motion search flip (up to 500 px).

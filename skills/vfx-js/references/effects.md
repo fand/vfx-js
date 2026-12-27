@@ -204,7 +204,7 @@ Always declare `#version 300 es` in `ctx.draw` shaders.
 | `dims` | Sizes: `elementPixel`, `canvasPixel`, `pixelRatio`, `contentRect`, `srcRect`, `canvasRect`. |
 | `createRenderTarget(opts)` | `{ size?, float?, format?, persistent?, wrap?, filter?, mipmap?, depth?, samples? }`. `format` is `"rgba8" \| "r16f" \| "rg16f" \| "rgba16f" \| "rgba32f" \| "rg32f"` and overrides `float`. Call in `init`. |
 | `wrapTexture(source, opts)` | Wrap an image, canvas, video or `WebGLTexture`. Call in `init`. With `autoUpdate: false`, call `tex.update()` after the source changes. |
-| `createDataTexture(data, opts)` | Texture from a `Uint8Array` (`"rgba8"`) or `Float32Array` (`"rgba32f"`, or `format: "rgba16f"`), 4 values per texel. `opts: EffectDataTextureOpts` is `{ size, format?, filter?, wrap?, mipmaps? }`, filter defaults to `"nearest"`. Row 0 is row 0 for WGSL `textureLoad` on both backends. Change the array in place, then `tex.update()`. Use it instead of raw `ctx.gl` uploads. |
+| `createDataTexture(data, opts)` | Texture from a `Uint8Array` (`"rgba8"`) or `Float32Array` (`"rgba32f"`, or `format: "rgba16f"`), 4 values per texel. `opts: EffectDataTextureOpts` is `{ size, format?, filter?, wrap?, mipmaps?, keepData? }`, filter defaults to `"nearest"`. Row 0 is row 0 for WGSL `textureLoad` on both backends. Change the array in place, then `tex.update()`. `keepData: false` frees the array after upload, for large static data: `update()` then throws, and after a lost context the texture is blank, so make it again in `ctx.onContextRestored(cb)`. Use it instead of raw `ctx.gl` uploads. |
 | `capabilities` | `EffectCapabilities`: `{ maxTextureSize, maxDrawTargets, float32Filterable, float32Blendable, renderer }`, same on both backends. Use it instead of `gl.getParameter` / `gl.getExtension`. |
 | `draw(opts)` | `{ frag?, wgsl?, vert?, geometry?, uniforms?, target?, blend?, swap?, depthTest?, depthFunc?, depthWrite?, cull? }`. `frag` is GLSL (WebGL), `wgsl` is WGSL (WebGPU). `target` can be an array to write several targets in one draw. |
 | `prepare(opts)` | `EffectPrepareOpts`: the draw options without `uniforms` / `swap`. Starts building the pipeline and returns `true` once it is ready. Pipelines prepared in `init` must all be ready before the effect shows. Always `true` on WebGL. See [WebGPU](#webgpu). |
@@ -457,7 +457,7 @@ class DesaturateEffect implements Effect {
 - One instance per element. Use a factory: `const make = () => new MyEffect()`.
 - `shader` and `effect` are mutually exclusive.
 - Prefer `ctx.createDataTexture` and `ctx.capabilities` to raw `ctx.gl`: they run on both backends.
-- Free anything you allocate with raw `ctx.gl` in `dispose`, and rebuild it in `ctx.onContextRestored(cb)`.
+- Free anything you allocate with raw `ctx.gl` in `dispose`, and rebuild it in `ctx.onContextRestored(cb)`. It runs after a lost WebGL context or WebGPU device comes back.
 - After drawing with raw `ctx.gl` (depth test, culling, own framebuffers, pixel store), call `ctx.resetState()` before the next `ctx.draw` / `ctx.blit` / `ctx.clear`, and before `render` returns. End transform feedback first.
 - Use `ctx.dims` for pixel sizes. Don't read DOM sizes in `render`.
 - Read pixels with `ctx.readPixels`, not raw `gl.readPixels`. It copies the target as it is when you call it, so call it in `render` after the draw you want to read. The promise rejects when the effect is disposed or the context is lost: always handle the rejection.

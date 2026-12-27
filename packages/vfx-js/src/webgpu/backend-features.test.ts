@@ -601,4 +601,32 @@ describe("WebGPUBackend device loss with every resource kind", () => {
         backend.prepare(program, "none", ["rgba8"], { geometry: GEOMETRY });
         expect(second.createRenderPipelineAsync).toHaveBeenCalled();
     });
+
+    it("leaves a data texture made with keep: false blank", async () => {
+        const first = makeFakeDevice("first");
+        const second = makeFakeDevice("second");
+        next.push(second);
+        const { backend } = makeBackend(first);
+        const texture = backend.createDataTexture(
+            {
+                data: new Float32Array(2 * 2 * 4),
+                width: 2,
+                height: 2,
+                format: "rgba16f",
+                wrap: ["repeat", "mirror"],
+                keep: false,
+            },
+            "linear",
+        );
+        expect(first.queue.writeTexture).toHaveBeenCalledTimes(1);
+        expect((texture as unknown as { data: unknown }).data).toBeNull();
+        expect([texture.wrapS, texture.wrapT]).toEqual(["repeat", "mirror"]);
+
+        first.lose();
+        await new Promise((r) => setTimeout(r, 0));
+        expect(backend.isLost).toBe(false);
+        expect(second.queue.writeTexture).not.toHaveBeenCalled();
+        expect(second.textures.at(-1)?.size).toEqual([1, 1]);
+        expect(texture.needsUpdate).toBe(false);
+    });
 });

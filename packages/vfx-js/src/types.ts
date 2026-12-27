@@ -717,6 +717,7 @@ export type EffectTexture = {
      * Use it with `autoUpdate: false` when the source changes now and then.
      * For a texture from {@link EffectContext.createDataTexture}, it uploads
      * the same array again: change the array in place, then call it.
+     * It throws for one made with `keepData: false`.
      * No-op for framework-owned textures and wrapped `WebGLTexture`s.
      */
     update(): void;
@@ -810,6 +811,15 @@ export type EffectDataTextureOpts = {
      * `"linear"`), and `texture.update()` uploads them again too.
      */
     mipmaps?: readonly (Uint8Array | Float32Array)[];
+
+    /**
+     * Keep `data` (and `mipmaps`) to upload them again. Default: `true`.
+     * Pass `false` for large data that never changes: the texture lets go of
+     * the arrays once they are on the GPU. Then `texture.update()` throws, and
+     * after a lost context or device the texture is blank: make a new one
+     * from {@link EffectContext.onContextRestored}.
+     */
+    keepData?: boolean;
 };
 
 /** What the GPU can do. See {@link EffectContext.capabilities}. */
@@ -1319,6 +1329,7 @@ export type EffectContext = {
      * to upload it again before the next draw that reads it. Upload once per
      * frame at most, before the draws that read it.
      * It is uploaded again after a lost context or device.
+     * With `keepData: false` it is not kept (see {@link EffectDataTextureOpts.keepData}).
      *
      * Row 0 of `data` is row 0 for `textureLoad` in WGSL (y = 0 at the top),
      * on both backends. GLSL sees it like an image: row 0 at the top, so
@@ -1539,9 +1550,11 @@ export type EffectContext = {
     resetState(): void;
 
     /**
-     * Subscribe to `webglcontextrestored` to rebuild resources allocated
-     * via raw `ctx.gl`. High-level API resources (`createRenderTarget`,
-     * `wrapTexture`, `EffectGeometry`) are restored automatically.
+     * Called after a lost WebGL context or WebGPU device is restored, to
+     * rebuild resources allocated via raw `ctx.gl` and data textures made
+     * with `keepData: false`. High-level API resources (`createRenderTarget`,
+     * `wrapTexture`, `createDataTexture`, `EffectGeometry`) are restored
+     * automatically.
      *
      * Returns an unsubscribe function; auto-unsubscribed on dispose.
      */

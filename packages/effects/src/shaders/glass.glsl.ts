@@ -1,6 +1,6 @@
 // Generated from glass.wgsl.ts by packages/vfx-js/scripts/gen-glsl.mjs. Do not edit.
 // GLSL ES 3.00 for the WebGL2 backend, made by naga and patched to read top-left.
-export const hash = "f2accc0b4ee4f331";
+export const hash = "72b948104b7502ea";
 
 export const glsl = {
     b0: () => import("./glass.b0.glsl.js").then((m) => m.glsl),

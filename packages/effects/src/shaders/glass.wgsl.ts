@@ -335,17 +335,12 @@ fn trace(p0: vec3f, rd: vec3f, innerCount: ptr<function, f32>) -> Layer {
     return L;
 }
 
-// The light a traced layer sends to the eye. It runs for every pixel, so
-// that the footprints on the backdrop come from fwidth of the rays where
-// they meet it. Only a layer that is there (\`lit\`) gets light.
-fn shade(L: Layer, rd: vec3f, lit: bool, jit: f32) -> vec3f {
+// The light a traced layer sends to the eye. fwR and fwP are the
+// footprints on the backdrop of the reflection and of each path's exit ray.
+fn shade(L: Layer, rd: vec3f, fwR: f32, fwP: array<f32, MAX_PATHS>, jit: f32) -> vec3f {
     let pR = u.viewRot * L.p0;
     let dR = u.viewRot * reflect(rd, L.n0);
-    let fwR = length(fwidth(backdropHit(pR, dR).xy));
-    var col = vec3f(0.0);
-    if (lit) {
-        col = radiance(pR, dR, u.frost, fwR) * L.f0 * u.reflection;
-    }
+    let col = radiance(pR, dR, u.frost, fwR) * L.f0 * u.reflection;
     // Spectrum: each wavelength's exit ray is interpolated between the
     // two nearest paths.
     let nPaths = clamp(u.paths, 1, MAX_PATHS);
@@ -369,13 +364,11 @@ fn shade(L: Layer, rd: vec3f, lit: bool, jit: f32) -> vec3f {
         }
         let p = mix(L.exPos[a], L.exPos[b], f);
         let d = normalize(mix(L.exDir[a], L.exDir[b], f));
-        let fw = length(fwidth(backdropHit(p, d).xy));
+        let fw = max(mix(fwP[a], fwP[b], f), 0.0);
         let sw = select(spectral(ts), vec3f(1.0), nSamples == 1);
-        if (lit) {
-            let len = mix(L.exLen[a], L.exLen[b], clamp(f, 0.0, 1.0));
-            let w = mix(L.exW[a], L.exW[b], clamp(f, 0.0, 1.0));
-            acc += sw * radiance(p, d, u.frost, fw) * w * exp(-absorb * len);
-        }
+        let len = mix(L.exLen[a], L.exLen[b], clamp(f, 0.0, 1.0));
+        let w = mix(L.exW[a], L.exW[b], clamp(f, 0.0, 1.0));
+        acc += sw * radiance(p, d, u.frost, fw) * w * exp(-absorb * len);
         wsum += sw;
     }
     return col + acc / max(wsum, vec3f(1e-4));
@@ -479,15 +472,25 @@ fn main(@location(0) uv: vec2f, @builtin(position) pos: vec4f) -> @location(0) v
     let jit = (hash12(vec2f(pos.x, u.sceneHeight - pos.y)) - 0.5) * u.jitter;
     let layerA = select(1.0, 0.0, u.backdropMode == 0);
     var acc = remain * vec4f(miss, missA);
-    // Each layer is traced where it is, then shaded everywhere (see shade).
+    // Each layer is traced and shaded where it is. The footprints of its
+    // rays on the backdrop take fwidth, so they run on every pixel.
+    let nPaths = clamp(u.paths, 1, MAX_PATHS);
     for (var k = 0; k < 2; k++) {
+        let here = layers > k;
         var L: Layer;
-        if (layers > k) {
+        if (here) {
             L = trace(layerP[k], rd, &innerCount);
         }
-        let c = shade(L, rd, layers > k, jit);
-        if (layers > k) {
-            acc += layerW[k] * vec4f(c, layerA);
+        let fwR = length(fwidth(backdropHit(u.viewRot * L.p0, u.viewRot * reflect(rd, L.n0)).xy));
+        var fwP: array<f32, MAX_PATHS>;
+        for (var m = 0; m < MAX_PATHS; m++) {
+            if (m >= nPaths) {
+                break;
+            }
+            fwP[m] = length(fwidth(backdropHit(L.exPos[m], L.exDir[m]).xy));
+        }
+        if (here) {
+            acc += layerW[k] * vec4f(shade(L, rd, fwR, fwP, jit), layerA);
         }
     }
     if (u.debugView != 0) {

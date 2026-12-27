@@ -493,10 +493,16 @@ export class ScenePasses {
     #scene: EffectRenderTarget | null = null;
     #ldr: EffectRenderTarget | null = null;
 
-    /** Declare the output passes; call it in `init()`. */
+    /**
+     * Declare the output passes on WebGPU, where the element shows as HTML
+     * while they build; call it in `init()`. WebGL hides the element at
+     * `add()` and loads them in `output()`.
+     */
     prepare(ctx: EffectContext): void {
-        ctx.prepare({ wgsl: SHADERS.composite });
-        ctx.prepare({ wgsl: SHADERS.fxaa });
+        if (ctx.backend === "webgpu") {
+            ctx.prepare({ wgsl: SHADERS.composite });
+            ctx.prepare({ wgsl: SHADERS.fxaa });
+        }
     }
 
     /**
@@ -535,15 +541,17 @@ export class ScenePasses {
     /**
      * Tone map `scene` into the output, through FXAA when asked. `raw`
      * copies it as is (the debug heat maps). Without a scene (not ready
-     * yet) the element shows as it is.
+     * yet) the output stays transparent.
      */
     output(
         ctx: EffectContext,
         scene: EffectRenderTarget | null,
         opts: { pad: number | "fullscreen"; antialias: boolean; raw: boolean },
     ): void {
-        if (!scene) {
-            ctx.blit(ctx.src);
+        // The stage output starts each frame cleared.
+        const composite = ctx.prepare({ wgsl: SHADERS.composite });
+        const fxaaReady = ctx.prepare({ wgsl: SHADERS.fxaa });
+        if (!scene || !composite || !fxaaReady) {
             return;
         }
         // FXAA reads the tone-mapped image, so it gets its own target.

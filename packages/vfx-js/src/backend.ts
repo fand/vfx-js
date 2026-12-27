@@ -197,6 +197,15 @@ export type DataTextureDesc = {
 
     /** Mip levels below level 0, each half the size of the one before (floored, at least 1). */
     levels?: readonly (Uint8Array | Float32Array)[];
+
+    /** `[wrapS, wrapT]`. Default clamp. */
+    wrap?: readonly [TextureWrap, TextureWrap];
+
+    /**
+     * False: upload now and drop the arrays. A restore leaves the texture
+     * blank. Default true.
+     */
+    keep?: boolean;
 };
 
 /**

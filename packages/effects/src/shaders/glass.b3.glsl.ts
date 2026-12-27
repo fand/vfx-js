@@ -1,6 +1,6 @@
 // Generated from glass.wgsl.ts by packages/vfx-js/scripts/gen-glsl.mjs. Do not edit.
 // GLSL ES 3.00 for the WebGL2 backend, made by naga and patched to read top-left.
-export const hash = "f2accc0b4ee4f331";
+export const hash = "72b948104b7502ea";
 export const glsl = `#version 300 es
 
 precision highp float;
@@ -260,7 +260,7 @@ vec4 taylorInvSqrt(vec4 r) {
 
 float snoise(vec3 v) {
     vec3 i_1 = vec3(0.0);
-    vec4 m = vec4(0.0);
+    vec4 m_1 = vec4(0.0);
     vec2 C = vec2(0.16666667, 0.33333334);
     vec4 D = vec4(0.0, 0.5, 1.0, 2.0);
     i_1 = floor((v + vec3(dot(v, C.yyy))));
@@ -302,12 +302,12 @@ float snoise(vec3 v) {
     vec3 p1_1 = (vec3(a0_.zw, h_1.y) * _e171.y);
     vec3 p2_1 = (vec3(a1_.xy, h_1.z) * _e171.z);
     vec3 p3_2 = (vec3(a1_.zw, h_1.w) * _e171.w);
-    m = max((vec4(0.6) - vec4(dot(x0_, x0_), dot(x1_, x1_), dot(x2_, x2_), dot(x3_, x3_))), vec4(0.0));
-    vec4 _e204 = m;
-    vec4 _e205 = m;
-    m = (_e204 * _e205);
-    vec4 _e207 = m;
-    vec4 _e208 = m;
+    m_1 = max((vec4(0.6) - vec4(dot(x0_, x0_), dot(x1_, x1_), dot(x2_, x2_), dot(x3_, x3_))), vec4(0.0));
+    vec4 _e204 = m_1;
+    vec4 _e205 = m_1;
+    m_1 = (_e204 * _e205);
+    vec4 _e207 = m_1;
+    vec4 _e208 = m_1;
     return (42.0 * dot((_e207 * _e208), vec4(dot(p0_3, x0_), dot(p1_1, x1_), dot(p2_1, x2_), dot(p3_2, x3_))));
 }
 
@@ -374,15 +374,15 @@ vec4 snoiseD(vec3 v_1) {
     p2_ = (_e178 * _e171.z);
     vec3 _e181 = p3_1;
     p3_1 = (_e181 * _e171.w);
-    vec4 m_3 = max((vec4(0.6) - vec4(dot(x0_1, x0_1), dot(x1_1, x1_1), dot(x2_1, x2_1), dot(x3_1, x3_1))), vec4(0.0));
-    vec4 m2_ = (m_3 * m_3);
+    vec4 m_4 = max((vec4(0.6) - vec4(dot(x0_1, x0_1), dot(x1_1, x1_1), dot(x2_1, x2_1), dot(x3_1, x3_1))), vec4(0.0));
+    vec4 m2_ = (m_4 * m_4);
     vec4 m4_ = (m2_ * m2_);
     vec3 _e197 = p0_1;
     vec3 _e199 = p1_;
     vec3 _e201 = p2_;
     vec3 _e203 = p3_1;
     vec4 pdotx = vec4(dot(_e197, x0_1), dot(_e199, x1_1), dot(_e201, x2_1), dot(_e203, x3_1));
-    vec4 t_2 = ((m2_ * m_3) * pdotx);
+    vec4 t_2 = ((m2_ * m_4) * pdotx);
     vec3 _e209 = p0_1;
     vec3 _e212 = p1_;
     vec3 _e216 = p2_;
@@ -545,7 +545,7 @@ vec3 sd2Smooth(vec2 p_7) {
 vec3 normalAt(vec3 p_8, vec3 d_4) {
     vec3 hr_1 = vec3(0.0);
     vec3 g = vec3(0.0);
-    vec3 m_1 = vec3(0.0);
+    vec3 m_2 = vec3(0.0);
     float _e7 = _group_0_binding_0_fs.relief;
     if ((_e7 != 0.0)) {
         vec4 _e15 = _group_0_binding_0_fs.sdfRect;
@@ -572,16 +572,16 @@ vec3 normalAt(vec3 p_8, vec3 d_4) {
     float _e57 = _group_0_binding_0_fs.bump;
     vec3 _e59 = g;
     vec3 _e60 = g;
-    m_1 = normalize((n_2 - (_e51 * ((_e54 * _e57) / sqrt((1.0 + dot(_e59, _e60)))))));
+    m_2 = normalize((n_2 - (_e51 * ((_e54 * _e57) / sqrt((1.0 + dot(_e59, _e60)))))));
     float s_5 = ((dot(d_4, n_2) < 0.0) ? -1.0 : 1.0);
     float lim = min(abs(dot(d_4, n_2)), 0.1);
-    vec3 _e80 = m_1;
+    vec3 _e80 = m_2;
     float c_3 = (dot(d_4, _e80) * s_5);
     if ((c_3 < lim)) {
-        vec3 _e84 = m_1;
-        m_1 = normalize((_e84 + (d_4 * (s_5 * (lim - c_3)))));
+        vec3 _e84 = m_2;
+        m_2 = normalize((_e84 + (d_4 * (s_5 * (lim - c_3)))));
     }
-    vec3 _e90 = m_1;
+    vec3 _e90 = m_2;
     return _e90;
 }
 
@@ -617,7 +617,7 @@ vec2 boundsHit(vec3 ro, vec3 rd) {
 
 Layer trace(vec3 p0_2, vec3 rd_1, inout float innerCount_1) {
     Layer L_1 = Layer(vec3(0.0), vec3(0.0), 0.0, vec3[4](vec3(0.0), vec3(0.0), vec3(0.0), vec3(0.0)), vec3[4](vec3(0.0), vec3(0.0), vec3(0.0), vec3(0.0)), float[4](0.0, 0.0, 0.0, 0.0), float[4](0.0, 0.0, 0.0, 0.0), int[4](0, 0, 0, 0));
-    int m_2 = 0;
+    int m_3 = 0;
     vec3 d_5 = vec3(0.0);
     vec3 p_9 = vec3(0.0);
     float w_1 = 0.0;
@@ -642,23 +642,23 @@ Layer trace(vec3 p0_2, vec3 rd_1, inout float innerCount_1) {
     bool loop_init = true;
     while(true) {
         if (!loop_init) {
-            int _e218 = m_2;
-            m_2 = (_e218 + 1);
+            int _e218 = m_3;
+            m_3 = (_e218 + 1);
         }
         loop_init = false;
-        int _e32 = m_2;
+        int _e32 = m_3;
         if ((_e32 < 4)) {
         } else {
             break;
         }
         {
-            int _e35 = m_2;
+            int _e35 = m_3;
             if ((_e35 >= nPaths)) {
                 break;
             }
             float _e39 = _group_0_binding_0_fs.ior;
             float _e42 = _group_0_binding_0_fs.dispersion;
-            int _e43 = m_2;
+            int _e43 = m_3;
             float n_3 = max((_e39 + (_e42 * (((float(_e43) + 0.5) / float(nPaths)) - 0.5))), 1.0001);
             d_5 = refract(rd_1, _e4, (1.0 / n_3));
             p_9 = (p0_2 - (_e4 * 0.0036));
@@ -763,21 +763,21 @@ Layer trace(vec3 p0_2, vec3 rd_1, inout float innerCount_1) {
                     nb = (_e184 + 1);
                 }
             }
-            int _e190 = m_2;
+            int _e190 = m_3;
             mat3x3 _e194 = _group_0_binding_0_fs.viewRot;
             vec3 _e195 = p_9;
             L_1.exPos[_e190] = (_e194 * _e195);
-            int _e198 = m_2;
+            int _e198 = m_3;
             mat3x3 _e202 = _group_0_binding_0_fs.viewRot;
             vec3 _e203 = d_5;
             L_1.exDir[_e198] = (_e202 * _e203);
-            int _e206 = m_2;
+            int _e206 = m_3;
             float _e208 = len;
             L_1.exLen[_e206] = _e208;
-            int _e210 = m_2;
+            int _e210 = m_3;
             float _e212 = w_1;
             L_1.exW[_e210] = _e212;
-            int _e214 = m_2;
+            int _e214 = m_3;
             int _e216 = nb;
             L_1.exN[_e214] = _e216;
         }
@@ -786,53 +786,47 @@ Layer trace(vec3 p0_2, vec3 rd_1, inout float innerCount_1) {
     return _e220;
 }
 
-vec3 shade(Layer L_2, vec3 rd_2, bool lit, float jit) {
-    vec3 col_1 = vec3(0.0);
+vec3 shade(Layer L_2, vec3 rd_2, float fwR, float fwP_1[4], float jit) {
     vec3 acc_1 = vec3(0.0);
     vec3 wsum = vec3(0.0);
     int i_4 = 0;
     float f = 0.0;
     bool local_10 = false;
     bool local_11 = false;
-    mat3x3 _e6 = _group_0_binding_0_fs.viewRot;
-    vec3 pR = (_e6 * L_2.p0_);
-    mat3x3 _e11 = _group_0_binding_0_fs.viewRot;
-    vec3 dR = (_e11 * reflect(rd_2, L_2.n0_));
-    vec3 _e15 = backdropHit(pR, dR);
-    vec2 _e17 = fwidth(_e15.xy);
-    float fwR = length(_e17);
-    if (lit) {
-        float _e24 = _group_0_binding_0_fs.frost;
-        vec3 _e25 = radiance(pR, dR, _e24, fwR);
-        float _e30 = _group_0_binding_0_fs.reflection;
-        col_1 = ((_e25 * L_2.f0_) * _e30);
-    }
-    int _e34 = _group_0_binding_0_fs.paths;
-    int nPaths_1 = min(max(_e34, 1), 4);
-    int _e40 = _group_0_binding_0_fs.samples;
-    int nSamples = min(max(_e40, 1), 16);
-    float _e52 = _group_0_binding_0_fs.absorption;
-    vec3 _e55 = _group_0_binding_0_fs.tint;
-    vec3 absorb = (_e52 * (vec3(1.0) - _e55));
+    mat3x3 _e7 = _group_0_binding_0_fs.viewRot;
+    vec3 pR = (_e7 * L_2.p0_);
+    mat3x3 _e12 = _group_0_binding_0_fs.viewRot;
+    vec3 dR = (_e12 * reflect(rd_2, L_2.n0_));
+    float _e18 = _group_0_binding_0_fs.frost;
+    vec3 _e19 = radiance(pR, dR, _e18, fwR);
+    float _e24 = _group_0_binding_0_fs.reflection;
+    vec3 col_1 = ((_e19 * L_2.f0_) * _e24);
+    int _e28 = _group_0_binding_0_fs.paths;
+    int nPaths_1 = min(max(_e28, 1), 4);
+    int _e34 = _group_0_binding_0_fs.samples;
+    int nSamples = min(max(_e34, 1), 16);
+    float _e46 = _group_0_binding_0_fs.absorption;
+    vec3 _e49 = _group_0_binding_0_fs.tint;
+    vec3 absorb = (_e46 * (vec3(1.0) - _e49));
     bool loop_init_3 = true;
     while(true) {
         if (!loop_init_3) {
-            int _e179 = i_4;
-            i_4 = (_e179 + 1);
+            int _e175 = i_4;
+            i_4 = (_e175 + 1);
         }
         loop_init_3 = false;
-        int _e62 = i_4;
-        if ((_e62 < 16)) {
+        int _e56 = i_4;
+        if ((_e56 < 16)) {
         } else {
             break;
         }
         {
-            int _e65 = i_4;
-            if ((_e65 >= nSamples)) {
+            int _e59 = i_4;
+            if ((_e59 >= nSamples)) {
                 break;
             }
-            int _e67 = i_4;
-            float ts = clamp((((float(_e67) + 0.5) + jit) / float(nSamples)), 0.0, 1.0);
+            int _e61 = i_4;
+            float ts = clamp((((float(_e61) + 0.5) + jit) / float(nSamples)), 0.0, 1.0);
             float x_9 = ((ts * float(nPaths_1)) - 0.5);
             int a = min(max(int(floor(x_9)), 0), max((nPaths_1 - 2), 0));
             int b_3 = min((a + 1), (nPaths_1 - 1));
@@ -842,44 +836,40 @@ vec3 shade(Layer L_2, vec3 rd_2, bool lit, float jit) {
             } else {
                 local_10 = true;
             }
-            bool _e107 = local_10;
-            if (!(_e107)) {
+            bool _e101 = local_10;
+            if (!(_e101)) {
                 local_11 = (dot(L_2.exDir[a], L_2.exDir[b_3]) < 0.9);
             } else {
                 local_11 = true;
             }
-            bool _e119 = local_11;
-            if (_e119) {
-                float _e120 = f;
-                f = step(0.5, _e120);
+            bool _e113 = local_11;
+            if (_e113) {
+                float _e114 = f;
+                f = step(0.5, _e114);
             }
+            float _e121 = f;
+            vec3 p_10 = mix(L_2.exPos[a], L_2.exPos[b_3], _e121);
             float _e127 = f;
-            vec3 p_10 = mix(L_2.exPos[a], L_2.exPos[b_3], _e127);
-            float _e133 = f;
-            vec3 d_6 = normalize(mix(L_2.exDir[a], L_2.exDir[b_3], _e133));
-            vec3 _e136 = backdropHit(p_10, d_6);
-            vec2 _e138 = fwidth(_e136.xy);
-            float fw_2 = length(_e138);
-            vec3 _e140 = spectral(ts);
-            vec3 sw = ((nSamples == 1) ? vec3(1.0) : _e140);
-            if (lit) {
-                float _e150 = f;
-                float len_1 = mix(L_2.exLen[a], L_2.exLen[b_3], clamp(_e150, 0.0, 1.0));
-                float _e159 = f;
-                float w_3 = mix(L_2.exW[a], L_2.exW[b_3], clamp(_e159, 0.0, 1.0));
-                vec3 _e164 = acc_1;
-                float _e167 = _group_0_binding_0_fs.frost;
-                vec3 _e168 = radiance(p_10, d_6, _e167, fw_2);
-                acc_1 = (_e164 + (((sw * _e168) * w_3) * exp((-(absorb) * len_1))));
-            }
-            vec3 _e176 = wsum;
-            wsum = (_e176 + sw);
+            vec3 d_6 = normalize(mix(L_2.exDir[a], L_2.exDir[b_3], _e127));
+            float _e132 = f;
+            float fw_2 = max(mix(fwP_1[a], fwP_1[b_3], _e132), 0.0);
+            vec3 _e136 = spectral(ts);
+            vec3 sw = ((nSamples == 1) ? vec3(1.0) : _e136);
+            float _e146 = f;
+            float len_1 = mix(L_2.exLen[a], L_2.exLen[b_3], clamp(_e146, 0.0, 1.0));
+            float _e155 = f;
+            float w_3 = mix(L_2.exW[a], L_2.exW[b_3], clamp(_e155, 0.0, 1.0));
+            vec3 _e160 = acc_1;
+            float _e163 = _group_0_binding_0_fs.frost;
+            vec3 _e164 = radiance(p_10, d_6, _e163, fw_2);
+            acc_1 = (_e160 + (((sw * _e164) * w_3) * exp((-(absorb) * len_1))));
+            vec3 _e172 = wsum;
+            wsum = (_e172 + sw);
         }
     }
-    vec3 _e181 = col_1;
-    vec3 _e182 = acc_1;
-    vec3 _e183 = wsum;
-    return (_e181 + (_e182 / max(_e183, vec3(0.0001))));
+    vec3 _e177 = acc_1;
+    vec3 _e178 = wsum;
+    return (col_1 + (_e177 / max(_e178, vec3(0.0001))));
 }
 
 void main() {
@@ -908,6 +898,8 @@ void main() {
     vec4 acc = vec4(0.0);
     int k_1 = 0;
     Layer L = Layer(vec3(0.0), vec3(0.0), 0.0, vec3[4](vec3(0.0), vec3(0.0), vec3(0.0), vec3(0.0)), vec3[4](vec3(0.0), vec3(0.0), vec3(0.0), vec3(0.0)), float[4](0.0, 0.0, 0.0, 0.0), float[4](0.0, 0.0, 0.0, 0.0), int[4](0, 0, 0, 0));
+    float fwP[4] = float[4](0.0, 0.0, 0.0, 0.0);
+    int m = 0;
     vec2 _e9 = _group_0_binding_0_fs.bufferPx;
     vec2 px = (vec2(uv.x, (1.0 - uv.y)) * _e9);
     vec2 _e13 = _group_0_binding_0_fs.principalPx;
@@ -1100,65 +1092,101 @@ void main() {
     vec3 _e318 = miss;
     float _e319 = missA;
     acc = (_e317 * vec4(_e318, _e319));
+    int _e325 = _group_0_binding_0_fs.paths;
+    int nPaths_2 = min(max(_e325, 1), 4);
     bool loop_init_6 = true;
     while(true) {
         if (!loop_init_6) {
-            int _e353 = k_1;
-            k_1 = (_e353 + 1);
+            int _e397 = k_1;
+            k_1 = (_e397 + 1);
         }
         loop_init_6 = false;
-        int _e325 = k_1;
-        if ((_e325 < 2)) {
+        int _e331 = k_1;
+        if ((_e331 < 2)) {
         } else {
             break;
         }
         {
+            int _e334 = layers;
+            int _e335 = k_1;
+            bool here = (_e334 > _e335);
             L = Layer(vec3(0.0), vec3(0.0), 0.0, vec3[4](vec3(0.0), vec3(0.0), vec3(0.0), vec3(0.0)), vec3[4](vec3(0.0), vec3(0.0), vec3(0.0), vec3(0.0)), float[4](0.0, 0.0, 0.0, 0.0), float[4](0.0, 0.0, 0.0, 0.0), int[4](0, 0, 0, 0));
-            int _e330 = layers;
-            int _e331 = k_1;
-            if ((_e330 > _e331)) {
-                int _e333 = k_1;
-                vec3 _e335 = layerP[_e333];
-                Layer _e336 = trace(_e335, rd_3, innerCount);
-                L = _e336;
+            if (here) {
+                int _e339 = k_1;
+                vec3 _e341 = layerP[_e339];
+                Layer _e342 = trace(_e341, rd_3, innerCount);
+                L = _e342;
             }
-            Layer _e337 = L;
-            int _e338 = layers;
-            int _e339 = k_1;
-            vec3 _e341 = shade(_e337, rd_3, (_e338 > _e339), jit_1);
-            int _e342 = layers;
-            int _e343 = k_1;
-            if ((_e342 > _e343)) {
-                vec4 _e345 = acc;
-                int _e346 = k_1;
-                float _e348 = layerW[_e346];
-                acc = (_e345 + (_e348 * vec4(_e341, layerA)));
+            mat3x3 _e345 = _group_0_binding_0_fs.viewRot;
+            vec3 _e347 = L.p0_;
+            mat3x3 _e351 = _group_0_binding_0_fs.viewRot;
+            vec3 _e353 = L.n0_;
+            vec3 _e356 = backdropHit((_e345 * _e347), (_e351 * reflect(rd_3, _e353)));
+            vec2 _e358 = fwidth(_e356.xy);
+            float fwR_1 = length(_e358);
+            fwP = float[4](0.0, 0.0, 0.0, 0.0);
+            m = 0;
+            bool loop_init_7 = true;
+            while(true) {
+                if (!loop_init_7) {
+                    int _e384 = m;
+                    m = (_e384 + 1);
+                }
+                loop_init_7 = false;
+                int _e364 = m;
+                if ((_e364 < 4)) {
+                } else {
+                    break;
+                }
+                {
+                    int _e367 = m;
+                    if ((_e367 >= nPaths_2)) {
+                        break;
+                    }
+                    int _e369 = m;
+                    int _e372 = m;
+                    vec3 _e374 = L.exPos[_e372];
+                    int _e376 = m;
+                    vec3 _e378 = L.exDir[_e376];
+                    vec3 _e379 = backdropHit(_e374, _e378);
+                    vec2 _e381 = fwidth(_e379.xy);
+                    fwP[_e369] = length(_e381);
+                }
+            }
+            if (here) {
+                vec4 _e386 = acc;
+                int _e387 = k_1;
+                float _e389 = layerW[_e387];
+                Layer _e390 = L;
+                float _e391[4] = fwP;
+                vec3 _e392 = shade(_e390, rd_3, fwR_1, _e391, jit_1);
+                acc = (_e386 + (_e389 * vec4(_e392, layerA)));
             }
         }
     }
-    int _e357 = _group_0_binding_0_fs.debugView;
-    if ((_e357 != 0)) {
+    int _e401 = _group_0_binding_0_fs.debugView;
+    if ((_e401 != 0)) {
         if (!(inBox)) {
-            vec4 _e362 = heat(0.0);
-            _fs2p_location0 = _e362;
+            vec4 _e406 = heat(0.0);
+            _fs2p_location0 = _e406;
             return;
         }
-        float _e363 = outerCount;
-        int _e366 = _group_0_binding_0_fs.debugView;
-        float _e371 = innerCount;
-        int _e374 = _group_0_binding_0_fs.debugView;
-        vec4 _e380 = heat((((_e366 != 2) ? _e363 : 0.0) + ((_e374 != 1) ? _e371 : 0.0)));
-        _fs2p_location0 = _e380;
+        float _e407 = outerCount;
+        int _e410 = _group_0_binding_0_fs.debugView;
+        float _e415 = innerCount;
+        int _e418 = _group_0_binding_0_fs.debugView;
+        vec4 _e424 = heat((((_e410 != 2) ? _e407 : 0.0) + ((_e418 != 1) ? _e415 : 0.0)));
+        _fs2p_location0 = _e424;
         return;
     }
     if (!(inBox)) {
-        vec3 _e382 = miss;
-        float _e383 = missA;
-        _fs2p_location0 = vec4(_e382, _e383);
+        vec3 _e426 = miss;
+        float _e427 = missA;
+        _fs2p_location0 = vec4(_e426, _e427);
         return;
     }
-    vec4 _e385 = acc;
-    _fs2p_location0 = _e385;
+    vec4 _e429 = acc;
+    _fs2p_location0 = _e429;
     return;
 }
 

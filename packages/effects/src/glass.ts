@@ -342,8 +342,8 @@ const RELIEF_MAX_RADIUS = 256;
 // A sunk relief keeps at least this share of the glass's thickness.
 const RELIEF_MIN_THICKNESS = 0.2;
 
-// The SDF, plus the relief's height map on the same grid. Their data
-// textures keep the arrays.
+// The SDF, plus the relief's height map on the same grid. Their arrays
+// are dropped once uploaded; a restored context reads the element again.
 type GlassShape = ShapeData & {
     /**
      * Luminance 0..1 before the blur, kept to rebuild the relief. Null
@@ -376,6 +376,7 @@ function fieldTexture(
         size: [shape.sdfW, shape.sdfH],
         format: "rgba16f",
         filter: "linear",
+        keepData: false,
     });
 }
 
@@ -473,9 +474,21 @@ export class GlassEffect implements Effect {
     init(ctx: EffectContext): void {
         this.#passes.prepare(ctx);
         this.#unsubRestored = ctx.onContextRestored(() => {
-            // Data textures upload their arrays again by themselves. A
-            // readback in flight was rejected; start it over.
+            // The field textures came back blank and their arrays are gone:
+            // read the element again. A readback in flight was rejected;
+            // start it over. The glass shows again once it is read.
             this.#source.contextRestored();
+            this.#dropReliefJob();
+            if (!this.#pending) {
+                this.#source.refresh();
+            }
+            this.#sdfTex?.dispose();
+            this.#sdfTex = null;
+            this.#freeRelief();
+            this.#shape = null;
+            // Wait for the shader too, so the glass stays transparent
+            // until both are back.
+            this.#shaderKey = null;
         });
     }
 
@@ -712,6 +725,8 @@ export class GlassEffect implements Effect {
         this.#sdfTex?.dispose();
         this.#sdfTex = fieldTexture(ctx, shape, shape.sdf);
         this.#uploadRelief(ctx, shape);
+        shape.sdf = EMPTY;
+        shape.relief = EMPTY;
     }
 
     // Rebuild the relief when `reliefBlur` changes, from the luminance

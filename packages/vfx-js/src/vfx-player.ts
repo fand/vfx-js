@@ -156,6 +156,10 @@ export class VFXPlayer {
     #playRequest: number | undefined = undefined;
     #pixelRatio = 2;
     #elements: VFXElement[] = [];
+    // When each element was added, so elements with the same z draw in
+    // add() order, not in the order their async setup ends.
+    #addOrder = new WeakMap<HTMLElement, number>();
+    #addCount = 0;
     #freezes = new FreezeTracker({
         showPlain: (e) => {
             // The capture cannot see the overlay, so show the plain content.
@@ -530,11 +534,19 @@ export class VFXPlayer {
         }
     }
 
+    /** Take `element`'s place in the draw order now; `add()` calls it before any wait. */
+    reserveOrder(element: HTMLElement): void {
+        this.#addOrder.set(element, this.#addCount++);
+    }
+
     async addElement(
         element: HTMLElement,
         opts: VFXProps = {},
         initialCapture?: OffscreenCanvas,
     ): Promise<void> {
+        if (!this.#addOrder.has(element)) {
+            this.reserveOrder(element);
+        }
         if (this.#ready) {
             await this.#ready;
         }
@@ -830,9 +842,12 @@ export class VFXPlayer {
         } else {
             elem.pendingOpacity = hiddenOpacity;
         }
-        // Sort is stable, so elements with the same z render in the order they were added.
         this.#elements.push(elem);
-        this.#elements.sort((a, b) => a.zIndex - b.zIndex);
+        const order = (e: VFXElement) =>
+            this.#addOrder.get(e.element) ?? this.#addCount;
+        this.#elements.sort(
+            (a, b) => a.zIndex - b.zIndex || order(a) - order(b),
+        );
     }
 
     #hide(elem: VFXElement, hiddenOpacity: string | null): void {
@@ -1137,6 +1152,7 @@ export class VFXPlayer {
     }
 
     removeElement(element: HTMLElement): void {
+        this.#addOrder.delete(element);
         const i = this.#elements.findIndex((e) => e.element === element);
         if (i !== -1) {
             const e = this.#elements.splice(i, 1)[0] as VFXElement;

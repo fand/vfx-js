@@ -467,7 +467,13 @@ export class EffectHost {
     // -- orchestrator-facing API --------------------------------------------
 
     setPhase(p: Phase): void {
+        const initDone = this.#phase === "init" && p !== "init";
         this.#phase = p;
+        if (initDone && this.#backend.shaderLanguage === "wgsl") {
+            // Build the blit's pipeline now, so an effect that starts to
+            // blit later (a pass-through after enable) drops no frame.
+            this.#prepare({ wgsl: WGSL_BLIT_FRAGMENT });
+        }
     }
 
     setFrameDims(dims: HostFrameDims): void {
@@ -780,25 +786,29 @@ export class EffectHost {
             );
         }
         const levels = opts.mipmaps ?? [];
+        const arrayType = data.constructor;
         levels.forEach((level, i) => {
             const w = Math.max(1, width >> (i + 1));
             const h = Math.max(1, height >> (i + 1));
-            if (
-                level.constructor !== data.constructor ||
-                level.length < w * h * 4
-            ) {
+            if (level.constructor !== arrayType || level.length < w * h * 4) {
                 throw new Error(
-                    `[VFX-JS] createDataTexture(): mip level ${i + 1} needs a ${data.constructor.name} of ${w * h * 4} values.`,
+                    `[VFX-JS] createDataTexture(): mip level ${i + 1} needs a ${arrayType.name} of ${w * h * 4} values.`,
                 );
             }
         });
+        const keep = opts.keepData !== false;
         const texture = this.#backend.createDataTexture(
-            { data, width, height, format, levels },
+            {
+                data,
+                width,
+                height,
+                format,
+                levels,
+                wrap: normalizeWrap(opts.wrap),
+                keep,
+            },
             opts.filter ?? "nearest",
         );
-        const wrap = normalizeWrap(opts.wrap);
-        texture.wrapS = wrap[0];
-        texture.wrapT = wrap[1];
         this.#ownedTextures.push(texture);
         let disposed = false;
         const dispose = () => {
@@ -813,6 +823,11 @@ export class EffectHost {
             texture.dispose();
         };
         const update = () => {
+            if (!keep) {
+                throw new Error(
+                    "[VFX-JS] update(): this data texture was made with keepData: false, so it has no data to upload. Make a new texture instead.",
+                );
+            }
             if (!disposed) {
                 texture.needsUpdate = true;
             }

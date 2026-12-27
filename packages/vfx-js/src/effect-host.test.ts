@@ -167,15 +167,19 @@ vi.mock("./gl/texture.js", () => {
         autoRegister = true;
         disposed = false;
         texture = { _brand: "mock-tex" };
+        data: unknown;
+        uploads = 0;
         constructor(
             _ctx: unknown,
             source?: unknown,
             opts?: {
                 autoRegister?: boolean;
                 externalHandle?: unknown;
+                data?: unknown;
             },
         ) {
             this.source = source ?? null;
+            this.data = opts?.data ?? null;
             this.externalHandle = opts?.externalHandle;
             this.autoRegister = opts?.autoRegister !== false;
             this.gl = (_ctx as { gl: unknown }).gl;
@@ -184,6 +188,9 @@ vi.mock("./gl/texture.js", () => {
         }
         dispose() {
             this.disposed = true;
+        }
+        upload() {
+            this.uploads++;
         }
     }
     return { Texture };
@@ -2606,6 +2613,8 @@ describe("EffectHost.createDataTexture", () => {
             height: 3,
             format: "rgba32f",
             levels: [],
+            wrap: ["repeat", "clamp"],
+            keep: true,
         });
         const texture = textures.at(-1) as unknown as {
             minFilter: string;
@@ -2621,6 +2630,26 @@ describe("EffectHost.createDataTexture", () => {
         expect(texture.needsUpdate).toBe(true);
         tex.dispose();
         expect(texture.disposed).toBe(true);
+    });
+
+    it("drops the data with keepData: false, and update() throws", () => {
+        const { host } = makeHost();
+        const tex = host.ctx.createDataTexture(new Float32Array(4), {
+            size: [1, 1],
+            keepData: false,
+        });
+        const call = textureCtorCalls.at(-1) as unknown as {
+            opts: { data: { keep: boolean } };
+        };
+        expect(call.opts.data.keep).toBe(false);
+        // The WebGL backend uploads at once and lets go of the array.
+        const texture = textures.at(-1) as unknown as {
+            data: unknown;
+            uploads: number;
+        };
+        expect(texture.uploads).toBe(1);
+        expect(texture.data).toBeNull();
+        expect(() => tex.update()).toThrow(/keepData: false/);
     });
 
     it("picks rgba8 for bytes and checks the array type and length", () => {

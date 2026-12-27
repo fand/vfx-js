@@ -17,6 +17,7 @@ vi.mock("./create-backend.js", () => ({
 
 import { getVFXOpts } from "./types";
 import { VFXPlayer } from "./vfx-player";
+import { WGSL_BLIT_FRAGMENT } from "./webgpu/shaders";
 
 const WGSL = "@fragment fn main() -> @location(0) vec4f { return vec4f(1.0); }";
 
@@ -207,6 +208,32 @@ describe("VFXPlayer on an async backend", () => {
             language: "wgsl",
             frag: warp.wgsl.warpReveal,
         });
+    });
+
+    test("draws elements in add() order, not in the order they finish", async () => {
+        const backend = makeBackend({ ready: () => true });
+        const player = makePlayer();
+        pendingBackend.resolve(backend);
+        // The preset loads first, so the first element finishes last.
+        const first = player.addElement(makeElement(), { shader: "rainbow" });
+        const second = player.addElement(makeElement(), {
+            shader: [{ wgsl: WGSL }],
+        });
+        let secondDone = false;
+        second.then(() => {
+            secondDone = true;
+        });
+        await first;
+        await second;
+        expect(secondDone).toBe(true);
+        player.render();
+        const rainbow = await import("./presets/rainbow.wgsl.js");
+        const codes = backend.draw.mock.calls.map(
+            (c) => (c[0] as { program: { code: string } }).program.code,
+        );
+        expect(codes.indexOf(rainbow.wgsl.rainbow)).toBeLessThan(
+            codes.indexOf(WGSL),
+        );
     });
 
     test("runs shader presets on WebGL from the GLSL made from their WGSL", async () => {
@@ -517,6 +544,16 @@ describe("VFXPlayer on WebGPU: effects", () => {
         player.render();
         expect(backend.endBatch).toHaveBeenLastCalledWith(true);
         expect(el.style.opacity).toBe("0");
+    });
+
+    test("starts building the blit's pipeline after init()", async () => {
+        const { backend } = await setup({ render() {} }, () => true);
+        const prepared = vi
+            .mocked(backend.prepare)
+            .mock.calls.map(
+                ([program]) => (program as unknown as { code: string }).code,
+            );
+        expect(prepared).toContain(WGSL_BLIT_FRAGMENT);
     });
 
     test("waits for every pipeline prepared in init()", async () => {
