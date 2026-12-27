@@ -7,6 +7,13 @@
 // box prefilter and a 5-tap downsample, which its shadow blur reuses), so
 // those passes stay in each effect.
 import type { EffectContext, EffectRenderTarget } from "@vfx-js/core";
+import { wgslModules } from "./_wgsl-module.js";
+import { wgsl } from "./shaders/bloom.wgsl.js";
+
+export const BLOOM_SHADERS = wgslModules(
+    wgsl,
+    () => import("./shaders/bloom.glsl.js"),
+);
 
 // COD:AW (Jimenez 2014) / Unity HDRP soft-knee brightness response: the
 // share of a pixel of brightness `br` that blooms. A quadratic ramp of
@@ -16,77 +23,6 @@ float bloomKnee(float br, float threshold, float knee) {
     float rq = clamp(br - threshold + knee, 0.0, 2.0 * knee);
     rq = rq * rq / (4.0 * knee + 1e-4);
     return max(rq, br - threshold) / max(br, 1e-4);
-}
-`;
-
-export const WGSL_BLOOM_KNEE = /* wgsl */ `
-fn bloomKnee(br: f32, threshold: f32, knee: f32) -> f32 {
-    var rq = clamp(br - threshold + knee, 0.0, 2.0 * knee);
-    rq = rq * rq / (4.0 * knee + 1e-4);
-    return max(rq, br - threshold) / max(br, 1e-4);
-}
-`;
-
-// 3×3 tent upsample of the smaller level, added to the larger one:
-// srcLarge × weightLarge + tent(srcSmall) × weightSmall.
-export const FRAG_BLOOM_UPSAMPLE = `#version 300 es
-precision highp float;
-in vec2 uv;
-out vec4 outColor;
-uniform sampler2D srcSmall;
-uniform sampler2D srcLarge;
-uniform vec2 texelSize;
-uniform float weightLarge;
-uniform float weightSmall;
-
-void main() {
-    vec2 t = texelSize;
-    vec4 sum = vec4(0.0);
-    sum += texture(srcSmall, uv + vec2(-t.x, -t.y)) * 1.0;
-    sum += texture(srcSmall, uv + vec2( 0.0, -t.y)) * 2.0;
-    sum += texture(srcSmall, uv + vec2( t.x, -t.y)) * 1.0;
-    sum += texture(srcSmall, uv + vec2(-t.x,  0.0)) * 2.0;
-    sum += texture(srcSmall, uv                  ) * 4.0;
-    sum += texture(srcSmall, uv + vec2( t.x,  0.0)) * 2.0;
-    sum += texture(srcSmall, uv + vec2(-t.x,  t.y)) * 1.0;
-    sum += texture(srcSmall, uv + vec2( 0.0,  t.y)) * 2.0;
-    sum += texture(srcSmall, uv + vec2( t.x,  t.y)) * 1.0;
-    sum *= (1.0 / 16.0);
-    outColor = texture(srcLarge, uv) * weightLarge + sum * weightSmall;
-}
-`;
-
-export const WGSL_BLOOM_UPSAMPLE = /* wgsl */ `
-struct Uniforms {
-    texelSize: vec2f,
-    weightLarge: f32,
-    weightSmall: f32,
-};
-@group(0) @binding(0) var<uniform> u: Uniforms;
-@group(0) @binding(1) var srcSmall: texture_2d<f32>;
-@group(0) @binding(2) var srcSmallSampler: sampler;
-@group(0) @binding(3) var srcLarge: texture_2d<f32>;
-@group(0) @binding(4) var srcLargeSampler: sampler;
-
-fn small(uv: vec2f) -> vec4f {
-    return textureSample(srcSmall, srcSmallSampler, uv);
-}
-
-@fragment
-fn main(@location(0) uv: vec2f) -> @location(0) vec4f {
-    let t = u.texelSize;
-    var sum = vec4f(0.0);
-    sum += small(uv + vec2f(-t.x, -t.y)) * 1.0;
-    sum += small(uv + vec2f( 0.0, -t.y)) * 2.0;
-    sum += small(uv + vec2f( t.x, -t.y)) * 1.0;
-    sum += small(uv + vec2f(-t.x,  0.0)) * 2.0;
-    sum += small(uv                    ) * 4.0;
-    sum += small(uv + vec2f( t.x,  0.0)) * 2.0;
-    sum += small(uv + vec2f(-t.x,  t.y)) * 1.0;
-    sum += small(uv + vec2f( 0.0,  t.y)) * 2.0;
-    sum += small(uv + vec2f( t.x,  t.y)) * 1.0;
-    sum *= 1.0 / 16.0;
-    return textureSample(srcLarge, srcLargeSampler, uv) * u.weightLarge + sum * u.weightSmall;
 }
 `;
 
@@ -164,8 +100,7 @@ export function upsampleBloomPyramid(
     let small = p.down[n - 1];
     for (let i = n - 2; i >= 0; i--) {
         ctx.draw({
-            frag: FRAG_BLOOM_UPSAMPLE,
-            wgsl: WGSL_BLOOM_UPSAMPLE,
+            wgsl: BLOOM_SHADERS.upsample,
             uniforms: {
                 srcSmall: small,
                 srcLarge: p.down[i],

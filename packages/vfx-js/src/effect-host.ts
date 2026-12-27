@@ -42,6 +42,7 @@ import type {
     EffectUniforms,
     EffectUniformValue,
     EffectVFXProps,
+    EffectWgslModule,
 } from "./types.js";
 import {
     WGSL_BLIT_FRAGMENT,
@@ -133,10 +134,17 @@ function unsupportedOnWebGPU(feature: string): Error {
  * stage sits: `"premultiplied"` on the canvas, `"none"` elsewhere.
  */
 type DeclaredPipeline = {
-    program: BackendProgram;
+    /** Null while the program's GLSL loads (WebGL, generated GLSL). */
+    program: () => BackendProgram | null;
     blend: BlendMode | null;
     format: TargetFormat;
 };
+
+function isWgslModule(
+    wgsl: EffectPrepareOpts["wgsl"],
+): wgsl is EffectWgslModule {
+    return typeof wgsl === "object" && wgsl !== null;
+}
 
 function stageBlend(output: EffectRenderTarget | null): BlendMode {
     return output === null ? "premultiplied" : "none";
@@ -510,13 +518,18 @@ export class EffectHost {
         let ready = true;
         const output = this.#mutCtx.target;
         for (const d of this.#declared) {
+            const program = d.program();
+            if (!program) {
+                ready = false;
+                continue;
+            }
             const blend = d.blend ?? stageBlend(output);
-            const built = this.#backend.prepare(d.program, blend, [d.format]);
+            const built = this.#backend.prepare(program, blend, [d.format]);
             if (built && d.blend === null) {
                 // Build the other routing next, so moving the stage
                 // (a post effect turning on) does not wait.
                 const other = blend === "none" ? "premultiplied" : "none";
-                this.#backend.prepare(d.program, other, [d.format]);
+                this.#backend.prepare(program, other, [d.format]);
             }
             ready = built && ready;
         }
@@ -1053,9 +1066,23 @@ export class EffectHost {
         }
         if (this.#backend.shaderLanguage === "glsl") {
             this.#glslOf(opts);
-            return true;
+            if (!isWgslModule(opts.wgsl)) {
+                return true;
+            }
+            const module = opts.wgsl;
+            if (this.#phase === "init") {
+                this.#declared.push({
+                    program: () => this.#programCache.getModule(module),
+                    blend: null,
+                    format: "canvas",
+                });
+            }
+            return this.#programCache.getModule(module) !== null;
         }
         const program = this.#getProgram(opts);
+        if (!program) {
+            return false;
+        }
         const target = isTargetList(opts.target) ? opts.target[0] : opts.target;
         const isStageOutput =
             target === undefined ||
@@ -1068,7 +1095,7 @@ export class EffectHost {
             : resolveRt(target).getWriteFbo().format;
         const blend = opts.blend ?? (isStageOutput ? null : "none");
         if (this.#phase === "init") {
-            this.#declared.push({ program, blend, format });
+            this.#declared.push({ program: () => program, blend, format });
         }
         return this.#backend.prepare(
             program,
@@ -1078,6 +1105,14 @@ export class EffectHost {
     }
 
     #glslOf(opts: EffectPrepareOpts): string {
+        if (isWgslModule(opts.wgsl)) {
+            if (opts.frag !== undefined) {
+                throw new Error(
+                    "[VFX-JS] ctx.draw() got `frag` and a WGSL module. A WGSL module brings its own GLSL; drop `frag`.",
+                );
+            }
+            return "";
+        }
         if (opts.frag === undefined) {
             throw new Error(
                 "[VFX-JS] The WebGL backend needs `frag` (GLSL) in ctx.draw(). Give both `frag` and `wgsl` to run on either backend.",
@@ -1108,14 +1143,23 @@ export class EffectHost {
         if (isTargetList(opts.target) && opts.target.length > 1) {
             throw unsupportedOnWebGPU("Drawing to several targets");
         }
-        return opts.wgsl;
+        return isWgslModule(opts.wgsl) ? opts.wgsl.code : opts.wgsl;
     }
 
-    #getProgram(opts: EffectPrepareOpts): BackendProgram {
+    /** Null while the GLSL of a WGSL module loads. */
+    #getProgram(opts: EffectPrepareOpts): BackendProgram | null {
         if (this.#backend.shaderLanguage === "wgsl") {
             return this.#programCache.getWgsl(this.#wgslOf(opts));
         }
         const frag = this.#glslOf(opts);
+        if (isWgslModule(opts.wgsl)) {
+            if (opts.vert !== undefined) {
+                throw new Error(
+                    "[VFX-JS] `vert` does not work with a WGSL module.",
+                );
+            }
+            return this.#programCache.getModule(opts.wgsl);
+        }
         const vert =
             opts.vert ??
             (this.#mutCtx.vfxProps.glslVersion === "100"
@@ -1144,6 +1188,10 @@ export class EffectHost {
         target: EffectRenderTarget | null | undefined,
     ): void {
         const program = this.#getProgram(opts);
+        if (!program) {
+            this.#frameSkipped = true;
+            return;
+        }
 
         const ctxOutput = this.#mutCtx.target;
         const rawTarget =
@@ -1222,9 +1270,14 @@ export class EffectHost {
             return;
         }
         const program = this.#getProgram(opts);
-        const glslVersion =
-            this.#mutCtx.vfxProps.glslVersion ??
-            detectGlslVersion(this.#glslOf(opts));
+        if (!program) {
+            this.#frameSkipped = true;
+            return;
+        }
+        const glslVersion = isWgslModule(opts.wgsl)
+            ? "300 es"
+            : (this.#mutCtx.vfxProps.glslVersion ??
+              detectGlslVersion(this.#glslOf(opts)));
         if (glslVersion === "100") {
             this.#warnOnce(
                 "glsl100",

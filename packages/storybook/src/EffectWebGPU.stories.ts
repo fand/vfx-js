@@ -3,14 +3,23 @@ import type { Effect, EffectContext, VFX, VFXOpts } from "@vfx-js/core";
 import {
     BloomEffect,
     ChromaticEffect,
+    DitherEffect,
     DuotoneEffect,
     FluidEffect,
+    GradientMapEffect,
+    HalftoneEffect,
+    PixelateEffect,
+    RgbShiftEffect,
+    SliceShiftEffect,
+    TilePixelateEffect,
+    VoronoiEffect,
+    WarpEffect,
 } from "@vfx-js/effects";
 import Jellyfish from "./assets/jellyfish.webp";
 import { initVFX, isChromatic } from "./utils";
 import "./preset.css";
 
-// Effects that ship both GLSL and WGSL, so `backend` switches between them.
+// Effects that run on both backends, so `backend` switches between them.
 // Both backends must draw the same image.
 type Args = {
     backend: "webgpu" | "webgl";
@@ -206,6 +215,120 @@ export const Scrolled: Story = {
         });
         return page;
     },
+};
+
+export const RgbShift: Story = {
+    render: (args) => {
+        const img = addImage();
+        vfxFor(args).add(img, { effect: new RgbShiftEffect({ amount: 30 }) });
+        return img;
+    },
+};
+
+export const Voronoi: Story = {
+    render: (args) => {
+        const img = addImage();
+        vfxFor(args).add(img, {
+            effect: new VoronoiEffect({ breathe: 0.5, bgColor: "#203040" }),
+        });
+        return img;
+    },
+};
+
+export const Halftone: Story = {
+    render: (args) => {
+        const img = addImage();
+        vfxFor(args).add(img, { effect: new HalftoneEffect({ angle: 10 }) });
+        return img;
+    },
+};
+
+export const HalftoneCmyk: Story = {
+    render: (args) => {
+        const img = addImage();
+        vfxFor(args).add(img, {
+            effect: new HalftoneEffect({ mode: "cmyk", gridSize: 7 }),
+        });
+        return img;
+    },
+};
+
+export const Dither: Story = {
+    render: (args) => {
+        const img = addImage();
+        vfxFor(args).add(img, { effect: new DitherEffect({ size: 3 }) });
+        return img;
+    },
+};
+
+export const GradientMap: Story = {
+    render: (args) => {
+        const img = addImage();
+        vfxFor(args).add(img, {
+            effect: new GradientMapEffect({
+                colors: ["#110022", "#ff3366", "#ffee88", "#ffffff"],
+                mixSpace: "oklab",
+            }),
+        });
+        return img;
+    },
+};
+
+export const TilePixelate: Story = {
+    render: (args) => {
+        const img = addImage();
+        vfxFor(args).add(img, {
+            effect: new TilePixelateEffect({
+                shape: "triangle",
+                size: 14,
+                dissolve: 0.3,
+                falloff: 1,
+            }),
+        });
+        return img;
+    },
+};
+
+export const Pixelate: Story = {
+    render: (args) => {
+        const img = addImage();
+        vfxFor(args).add(img, { effect: new PixelateEffect({ size: 13 }) });
+        return img;
+    },
+};
+
+// WebGL only: Warp and SliceShift have GLSL only. Generated GLSL and
+// hand-written GLSL share one orientation, so they chain in any order.
+export const MixedGlslFirst: Story = {
+    render: (args) => {
+        const img = addImage();
+        vfxFor(args).add(img, {
+            effect: [
+                new WarpEffect(),
+                new DuotoneEffect({ color1: [0.1, 0, 0.3, 1] }),
+                new HalftoneEffect({ angle: 10 }),
+            ],
+        });
+        return img;
+    },
+    args: { backend: "webgl" },
+    argTypes: { backend: { control: false } },
+};
+
+export const MixedGlslLast: Story = {
+    render: (args) => {
+        const img = addImage();
+        vfxFor(args).add(img, {
+            effect: [
+                new RgbShiftEffect({ amount: 30 }),
+                new PixelateEffect({ size: 9 }),
+                new SliceShiftEffect(),
+            ],
+        });
+        return img;
+    },
+    args: { backend: "webgl" },
+    argTypes: { backend: { control: false } },
 };
 
 // Same driver as the Fluid story in Effect.stories.ts: under VRT the

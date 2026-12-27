@@ -27,6 +27,7 @@ import type {
     EffectUniforms,
 } from "@vfx-js/core";
 import {
+    BLOOM_SHADERS,
     type BloomPyramid,
     createBloomPyramid,
     disposeBloomPyramid,
@@ -1691,6 +1692,8 @@ export class SwirlParticleEffect implements Effect {
         const r = this.#resolve();
         this.#allocState(ctx, stateSizeFromCount(r.count), false);
         this.#createScene(ctx);
+        // The bloom upsample's GLSL loads on demand; wait for it.
+        ctx.prepare({ wgsl: BLOOM_SHADERS.upsample });
 
         this.#unsubRestored = ctx.onContextRestored(() => {
             // Raw textures are gone; upload them again. A readback in

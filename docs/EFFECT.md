@@ -385,6 +385,12 @@ Pipelines build in the background, so the page never freezes:
 - After a lost device, everything is rebuilt; the element shows as HTML
   meanwhile.
 
+Built-in effects pass an `EffectWgslModule` (experimental) as `wgsl`
+instead of a string: WGSL plus GLSL that the `@vfx-js/effects` build
+makes from it with naga. On WebGL its GLSL loads on first use, and the
+element shows as HTML until then. Its GLSL follows conventions of that
+build, so don't write one by hand.
+
 Not on WebGPU yet; these throw a `[VFX-JS]` error: `vert`, custom
 `geometry`, depth and cull, several targets in one draw, `mipmap`,
 `depth` and `samples: 4` targets, `readPixels()`, `ctx.gl`,

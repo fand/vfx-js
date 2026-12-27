@@ -986,9 +986,12 @@ export type EffectDrawOpts = {
      *
      * Call `fwidth`, `dpdx` and `dpdy` only outside branches and loops.
      *
+     * Built-in effects pass an {@link EffectWgslModule} here instead, with
+     * GLSL made at build time, and give no `frag`.
+     *
      * @experimental
      */
-    wgsl?: string;
+    wgsl?: string | EffectWgslModule;
 
     /** Default: `ctx.quad`. */
     geometry?: EffectQuad | EffectGeometry;
@@ -1049,6 +1052,27 @@ export type EffectDrawOpts = {
      * Front faces wind counter-clockwise.
      */
     cull?: EffectCullMode;
+};
+
+/**
+ * A WGSL fragment module with GLSL made from it at build time, so one
+ * source runs on both backends. Pass it as {@link EffectDrawOpts.wgsl}.
+ *
+ * `@vfx-js/effects` makes these with its shader build. The GLSL follows
+ * conventions of that build that may change in any release, so do not
+ * write one by hand.
+ *
+ * @experimental
+ */
+export type EffectWgslModule = {
+    /** The WGSL source, run on WebGPU. */
+    readonly code: string;
+
+    /**
+     * Loads the GLSL made from `code`. Called once, on WebGL only.
+     * Until it resolves, the effect shows as with pipelines not built yet.
+     */
+    readonly glsl: () => Promise<string>;
 };
 
 /**

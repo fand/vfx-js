@@ -122,6 +122,15 @@ export type ShaderSource =
           readonly language: "wgsl";
           /** Fragment module. The backend supplies the vertex stage. */
           readonly frag: string;
+      }
+    | {
+          /**
+           * GLSL ES 3.00 the build made from `wgsl` (`scripts/gen-glsl.mjs`).
+           * It reads top-left like the WGSL. The backend supplies the vertex stage.
+           */
+          readonly language: "glsl-from-wgsl";
+          readonly frag: string;
+          readonly wgsl: string;
       };
 
 /** @internal */

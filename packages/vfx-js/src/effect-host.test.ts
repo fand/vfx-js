@@ -360,14 +360,23 @@ vi.mock("./gl/program.js", () => {
         use() {
             this.useCount += 1;
         }
+        get isGenerated() {
+            return this.vert === "GENERATED_VERT";
+        }
         uploadUniforms(u: Record<string, { value: unknown }>) {
             this.uploads.push(u);
+        }
+        uploadGeneratedUniforms(
+            u: Record<string, { value: unknown }>,
+            targetHeight: number,
+        ) {
+            this.uploads.push({ ...u, targetHeight: { value: targetHeight } });
         }
         dispose() {
             this.disposed = true;
         }
     }
-    return { Program };
+    return { Program, GENERATED_VERTEX_SHADER: "GENERATED_VERT" };
 });
 
 type MockPixelRead = {
@@ -1307,6 +1316,75 @@ describe("EffectHost.draw", () => {
 // ---------------------------------------------------------------------------
 // clear — fast GPU clear (no draw)
 // ---------------------------------------------------------------------------
+
+describe("EffectHost with a WGSL module", () => {
+    const WGSL = `struct Uniforms { srcRectUv: vec4f, strength: f32 };
+@group(0) @binding(0) var<uniform> u: Uniforms;
+@group(0) @binding(1) var src: texture_2d<f32>;
+@group(0) @binding(2) var srcSampler: sampler;
+@fragment fn main() -> @location(0) vec4f { return vec4f(u.strength); }`;
+    const GLSL = "#version 300 es\n// generated";
+
+    function makeModule() {
+        const glsl = vi.fn(() => Promise.resolve(GLSL));
+        return { module: { code: WGSL, glsl }, glsl };
+    }
+
+    it("waits for the GLSL on WebGL, then draws it", async () => {
+        const { host } = makeHost();
+        const { module, glsl } = makeModule();
+        expect(host.ctx.prepare({ wgsl: module })).toBe(false);
+        expect(host.declaredReady()).toBe(false);
+
+        host.setPhase("render");
+        host.beginFrame();
+        host.ctx.draw({ wgsl: module });
+        expect(host.frameSkipped).toBe(true);
+        expect(programs).toHaveLength(0);
+
+        await Promise.resolve();
+        expect(host.declaredReady()).toBe(true);
+        host.beginFrame();
+        host.ctx.draw({ wgsl: module, uniforms: { strength: 0.5 } });
+        expect(host.frameSkipped).toBe(false);
+        expect(programs).toHaveLength(1);
+        expect(programs[0].frag).toBe(GLSL);
+        expect(programs[0].vert).toBe("GENERATED_VERT");
+        expect(glsl).toHaveBeenCalledTimes(1);
+    });
+
+    it("gives generated GLSL top-left uniforms and the target height", async () => {
+        const { host } = makeHost();
+        const { module } = makeModule();
+        host.ctx.prepare({ wgsl: module });
+        await Promise.resolve();
+        host.setFrameDims({
+            outputBufferW: 100,
+            outputBufferH: 100,
+            canvasBufferSize: [200, 200],
+            outputViewport: { x: 0, y: 0, w: 100, h: 100 },
+            elementBufferW: 100,
+            elementBufferH: 100,
+            contentRectUv: [0.1, 0.2, 0.5, 0.25],
+            srcRectUv: [0, 0, 1, 1],
+        });
+        host.setPhase("render");
+        host.ctx.draw({ wgsl: module });
+        const upload = programs[0].uploads[0];
+        expect(upload["contentRectUv"].value).toEqual([0.1, 0.2, 0.5, 0.25]);
+        // The canvas is 200 px tall.
+        expect(upload["targetHeight"].value).toBe(200);
+    });
+
+    it("throws on frag next to a WGSL module", () => {
+        const { host } = makeHost();
+        const { module } = makeModule();
+        host.setPhase("render");
+        expect(() =>
+            host.ctx.draw({ frag: "void main(){}", wgsl: module }),
+        ).toThrow("drop `frag`");
+    });
+});
 
 describe("EffectHost.clear", () => {
     it("clears a user RT with no draw", () => {

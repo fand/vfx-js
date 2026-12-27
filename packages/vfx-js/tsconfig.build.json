@@ -1,4 +1,9 @@
 {
     "extends": "./tsconfig.json",
-    "exclude": ["src/**/*.test.ts", "src/**/*.test.tsx"]
+    // wgsl-to-glsl runs at build time only (scripts/gen-glsl.mjs).
+    "exclude": [
+        "src/**/*.test.ts",
+        "src/**/*.test.tsx",
+        "src/wgsl-to-glsl"
+    ]
 }

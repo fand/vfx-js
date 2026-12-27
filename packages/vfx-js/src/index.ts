@@ -53,6 +53,7 @@ export type {
     EffectUniforms,
     EffectUniformValue,
     EffectVFXProps,
+    EffectWgslModule,
     GlslVersion,
     VFXCapture,
     VFXCaptureOpts,

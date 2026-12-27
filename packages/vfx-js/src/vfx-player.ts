@@ -789,8 +789,10 @@ export class VFXPlayer {
     #register(elem: VFXElement, hiddenOpacity: string | null): void {
         elem.hiddenOpacity = hiddenOpacity;
         // On WebGPU an effect chain is ready once it draws a whole frame.
+        // On WebGL it is, unless generated GLSL it prepared still loads.
         const ready = elem.chain
-            ? this.#backend.shaderLanguage === "glsl"
+            ? this.#backend.shaderLanguage === "glsl" &&
+              elem.chain.declaredReady()
             : this.#passesReady(elem);
         if (ready) {
             this.#hide(elem, hiddenOpacity);

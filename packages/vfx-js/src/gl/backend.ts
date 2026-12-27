@@ -15,13 +15,14 @@ import type {
     WebGLAccess,
 } from "../backend.js";
 import type { EffectGeometry } from "../types.js";
+import { reflectWgsl } from "../webgpu/wgsl.js";
 import { GLContext } from "./context.js";
 import { flipRect, toBottomLeft } from "./flip.js";
 import { Framebuffer, floatFormat } from "./framebuffer.js";
 import { CompiledGeometry } from "./geometry.js";
 import { MultiFramebuffer } from "./multi-framebuffer.js";
 import { applyBlend, applyDrawState, resetDrawState } from "./pass.js";
-import { Program } from "./program.js";
+import { GENERATED_VERTEX_SHADER, Program } from "./program.js";
 import { Quad } from "./quad.js";
 import { PixelRead } from "./read-pixels.js";
 import { Texture } from "./texture.js";
@@ -148,6 +149,15 @@ export class WebGLBackend implements Backend {
     }
 
     createProgram(source: ShaderSource): BackendProgram {
+        if (source.language === "glsl-from-wgsl") {
+            return new Program(
+                this.#ctx,
+                GENERATED_VERTEX_SHADER,
+                source.frag,
+                "300 es",
+                { layout: reflectWgsl(source.wgsl).uniform?.layout ?? null },
+            );
+        }
         if (source.language !== "glsl") {
             throw new Error("[VFX-JS] The WebGL backend runs GLSL only.");
         }
@@ -188,14 +198,20 @@ export class WebGLBackend implements Backend {
             const fb = target as Framebuffer | null;
             gl.bindFramebuffer(gl.FRAMEBUFFER, fb ? fb.fbo : null);
         }
-        const vp = flipRect(command.viewport, this.#targetHeight(target));
+        const targetHeight = this.#targetHeight(target);
+        const vp = flipRect(command.viewport, targetHeight);
         gl.viewport(vp.x, vp.y, vp.w, vp.h);
         gl.disable(gl.SCISSOR_TEST);
         applyBlend(gl, command.blend);
 
         const program = command.program as Program;
         program.use();
-        program.uploadUniforms(toBottomLeft(command.uniforms));
+        if (program.isGenerated) {
+            // Generated GLSL reads top-left, like the WGSL it came from.
+            program.uploadGeneratedUniforms(command.uniforms, targetHeight);
+        } else {
+            program.uploadUniforms(toBottomLeft(command.uniforms));
+        }
 
         const drawState = command.drawState;
         if (drawState) {

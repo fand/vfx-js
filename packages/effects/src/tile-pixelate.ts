@@ -3,126 +3,13 @@
 // the existing square PixelateEffect.
 // Zero-runtime-dep effect — imports ONLY types from @vfx-js/core.
 import type { Effect, EffectContext } from "@vfx-js/core";
+import { wgslModules } from "./_wgsl-module.js";
+import { wgsl } from "./shaders/tile-pixelate.wgsl.js";
 
-const FRAG_FIGMA_PIXELATE = `#version 300 es
-precision highp float;
-in vec2 uvContent;
-out vec4 outColor;
-uniform sampler2D src;
-uniform vec4 srcRectUv;
-uniform vec2 resolution;
-uniform int shape;
-uniform vec2 cellPx;
-uniform float gap;
-uniform float colorTrim;
-uniform float averageColor;
-uniform float dissolve;
-uniform float falloff;
-uniform float knockout;
-
-vec4 sampleSrc(vec2 uv) {
-    if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) return vec4(0.0);
-    return texture(src, srcRectUv.xy + uv * srcRectUv.zw);
-}
-
-float hash12(vec2 p) {
-    vec3 p3 = fract(vec3(p.xyx) * 0.1031);
-    p3 += dot(p3, p3.yzx + 33.33);
-    return fract((p3.x + p3.y) * p3.z);
-}
-
-// Distance to a pointy-top hexagon's edge.
-float hexDist(vec2 p) {
-    p = abs(p);
-    return max(dot(p, vec2(0.5, 0.866025)), p.x);
-}
-
-// Nearest hexagon in a pointy-top honeycomb: local position (xy) and cell
-// center (zw), in grid units.
-vec4 hexCoords(vec2 g) {
-    vec2 r = vec2(1.0, 1.7320508);
-    vec2 h = r * 0.5;
-    vec2 a = mod(g, r) - h;
-    vec2 b = mod(g - h, r) - h;
-    vec2 gv = dot(a, a) < dot(b, b) ? a : b;
-    return vec4(gv, g - gv);
-}
-
-void main(void) {
-    vec2 px = uvContent * resolution;
-    vec2 g = px / cellPx; // grid units (1 = one cell)
-    float gapHalf = gap * 0.5;
-
-    // Per shape: the cell center (grid units) and the coverage mask.
-    vec2 centerCell;
-    float mask;
-    if (shape == 0 || shape == 1) {
-        // Rectangle / ellipse on a square grid.
-        vec2 id = floor(g);
-        centerCell = id + 0.5;
-        vec2 lc = g - centerCell;
-        float th = 0.5 - gapHalf;
-        mask = shape == 0
-            ? (max(abs(lc.x), abs(lc.y)) < th ? 1.0 : 0.0)
-            : (length(lc) < th ? 1.0 : 0.0);
-    } else if (shape == 2) {
-        // Pointy-top honeycomb; Voronoi boundary sits at 0.5 for this lattice.
-        vec4 hc = hexCoords(g);
-        centerCell = hc.zw;
-        mask = hexDist(hc.xy) < 0.5 * (1.0 - gap) ? 1.0 : 0.0;
-    } else {
-        // Right triangles: each square cell is split by a diagonal whose
-        // direction flips per cell, tiling the plane with 45° triangles.
-        vec2 id = floor(g);
-        vec2 lc = g - (id + 0.5);
-        float diag = mod(id.x + id.y, 2.0);
-        float s = diag < 0.5 ? (lc.x + lc.y) : (lc.x - lc.y);
-        float tri = step(0.0, s);
-        // Centroid of the selected triangle, for a distinct per-cell color.
-        vec2 cen = diag < 0.5
-            ? (tri > 0.5 ? vec2(1.0) : vec2(-1.0)) / 6.0
-            : (tri > 0.5 ? vec2(1.0, -1.0) : vec2(-1.0, 1.0)) / 6.0;
-        centerCell = id + 0.5 + cen;
-        float dEdge = 0.5 - max(abs(lc.x), abs(lc.y));
-        float dDiag = abs(s) / 1.4142136;
-        mask = min(dEdge, dDiag) > gapHalf ? 1.0 : 0.0;
-    }
-
-    vec2 centerUv = centerCell * cellPx / resolution;
-    vec4 centerCol = sampleSrc(centerUv);
-
-    // Average color: blend the center tap with a 3x3 in-cell average.
-    vec4 avg = vec4(0.0);
-    for (int y = -1; y <= 1; y++) {
-        for (int x = -1; x <= 1; x++) {
-            vec2 o = vec2(x, y) * cellPx * 0.3 / resolution;
-            avg += sampleSrc(centerUv + o);
-        }
-    }
-    avg /= 9.0;
-    vec4 col = mix(centerCol, avg, averageColor);
-
-    // Color trim: posterize to fewer levels (more trim = fewer colors).
-    float steps = max(1.0, 256.0 / exp2(colorTrim));
-    // src is premultiplied; posterize straight color, then premultiply.
-    vec3 straight = col.a > 0.0 ? col.rgb / col.a : vec3(0.0);
-    col.rgb = floor(straight * steps) / steps * col.a;
-
-    // Dissolve: drop cells by hash, with falloff biasing toward the top.
-    float bias = mix(1.0, smoothstep(0.0, 1.0, centerUv.y), falloff);
-    if (hash12(centerCell) < dissolve * bias) {
-        mask = 0.0;
-    }
-
-    if (mask > 0.5) {
-        outColor = col;
-    } else {
-        // Outside the shape / dropped: punch transparency, or fall back
-        // to the untouched source when knockout is off.
-        outColor = knockout > 0.5 ? vec4(0.0) : sampleSrc(uvContent);
-    }
-}
-`;
+const SHADERS = wgslModules(
+    wgsl,
+    () => import("./shaders/tile-pixelate.glsl.js"),
+);
 
 export type TilePixelateShape =
     | "rectangle"
@@ -181,12 +68,16 @@ export class TilePixelateEffect implements Effect {
         Object.assign(this.params, updates);
     }
 
+    init(ctx: EffectContext): void {
+        ctx.prepare({ wgsl: SHADERS.tilePixelate });
+    }
+
     render(ctx: EffectContext): void {
         const p = this.params;
         const [w, h] = ctx.dims.elementPixel;
         const size = Math.max(1, p.size);
         ctx.draw({
-            frag: FRAG_FIGMA_PIXELATE,
+            wgsl: SHADERS.tilePixelate,
             uniforms: {
                 src: ctx.src,
                 resolution: [Math.max(1, w), Math.max(1, h)],

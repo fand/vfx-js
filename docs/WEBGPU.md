@@ -136,7 +136,7 @@ Effect API, step 1 (done): fullscreen-quad effects on WebGPU.
 - Not on WebGPU yet, each throws a `[VFX-JS]` error: `vert`, custom geometry, depth, cull, several targets, mipmaps, MSAA, `readPixels`, `ctx.gl`, `wrapTexture(WebGLTexture)`, transitions, capture.
 - Ported with hand-written WGSL next to the GLSL: `DuotoneEffect`, `ChromaticEffect`, `BloomEffect` (with the shared pyramid upsample), `FluidEffect`.
   WGSL uses top-left space; Fluid only needs the mouse in top-left uv because each sim step is mirror-symmetric.
-  Effects whose noise or hash depends on absolute y (`RgbShiftEffect`, `VoronoiEffect`) would draw a mirrored pattern in native top-left WGSL. They wait for the naga build, which makes both backends draw the WGSL picture.
+  Effects whose noise or hash depends on absolute y (`RgbShiftEffect`, `VoronoiEffect`) would draw a mirrored pattern in native top-left WGSL. They wait for the naga build, which makes both backends draw the WGSL picture (done in step 2).
 - Measured (M4 Max, Chrome headless on Metal): a deliberately heavy effect builds for 3.6 s with no rAF gap over one frame, and the element shows as HTML until it is ready.
   A blend state about doubles the build time of the same pipeline in Chrome (1.6 s without blending in a bare page).
   A 240 KB WGSL module costs one 150 ms gap when it is created, in a bare page too.
@@ -147,34 +147,64 @@ Effect API, next steps:
 - `ctx.device` for low-level work.
 - Check Safari 26 before this API is fixed.
 
-Build:
+Effect API, step 2 (done): WGSL as the one source of built-in effects, GLSL made by naga.
 
-- WGSL is the source. The build runs naga to make the GLSL.
-- The build patches the generated GLSL so it reads top-left while all WebGL data stays bottom-up:
-  - `gl_FragCoord` goes through a helper that flips y with the target height.
-  - `texture`, `textureLod`, `textureGrad`, `texelFetch` and their offset forms flip y at the read.
+- Source: `packages/effects/src/shaders/<name>.wgsl.ts` exports `wgsl`, a record of WGSL fragment modules.
+  An effect with variants builds one key per variant there.
+- `pnpm --filter @vfx-js/effects gen:glsl` runs `packages/vfx-js/scripts/gen-glsl.mjs`.
+  For each source it runs naga 30.0.2 (`--profile es300 --keep-coordinate-space`), patches the output and writes `<name>.glsl.ts` with the same keys.
+  The output is committed. The normal build and CI need no Rust: a Vitest test hashes the WGSL and the generator files and fails on stale output, naming the command.
+- The patch (`packages/vfx-js/src/wgsl-to-glsl/patch.ts`, build time only, unit-tested) makes the GLSL read top-left while all WebGL data stays bottom-up:
+  - `gl_FragCoord` goes through a helper that flips y with the target height (`vfxTargetHeight`).
+  - `texture`, `textureLod`, `textureGrad`, `texelFetch` and the offset forms flip y at the read.
   - `dFdy` is negated.
-  - The patch fails the build on any texture or derivative builtin it does not know (`textureGather`, cube and 3D samplers, ...).
-- naga runs with `--keep-coordinate-space`, so a custom `@vertex` keeps its clip position. Without it the image and the front face flip.
-- The WebGL backend learns uniform blocks.
-  naga's GLSL output puts all uniforms in one `std140` block.
-- The build also writes the map from naga's sampler names to ours.
-- The generated GLSL is committed, like the other generated data in `packages/effects/scripts`, so the normal build and CI need no Rust toolchain.
-- The generated GLSL goes in its own chunk, loaded only on the WebGL2 fallback.
-  It is about 2.6 times the size of the hand-written GLSL (131 KB vs 50 KB for one Bubble variant, 28 KB vs 15 KB gzipped).
+  - Texture names come back: naga's `_group_0_binding_N_fs` becomes the WGSL name, so the WebGL backend binds them by name as for hand-written GLSL. This replaces the planned sampler-name map.
+  - It adds only the helpers a shader uses.
+  - It fails the build on any texture or derivative builtin it does not know (`textureGather`, `textureProj`, `dFdyFine`, ...), on cube, 3D, array, shadow and integer samplers, on inputs other than `@location(0..2) vec2f`, on more than one output, and on a `matCx2` in the uniform struct (std140 puts its columns 16 bytes apart, WGSL 8).
+  - naga itself fails on a texture used with two samplers and on `textureNumLevels` in GLSL ES.
+- One shader in a built-in effect is an `EffectWgslModule` (experimental export): `{ code, glsl: () => Promise<string> }`, passed as `wgsl` with no `frag`.
+  `@vfx-js/effects` makes them with a small helper; `glsl` is a dynamic import of the `.glsl.ts` chunk.
+  - WebGPU runs `code` and never loads the GLSL.
+  - WebGL calls `glsl()` once per module, then compiles inside a frame, as for a string.
+    Until it has loaded, `ctx.prepare()` returns false and a draw skips, so the element shows as HTML, as with an unready pipeline on WebGPU.
+    At `add()`, WebGL now hides the element only once the chain's prepared shaders are ready.
+  - Effects stay sync to construct. Hand-written GLSL effects do not change.
+- The WebGL backend runs generated GLSL (`language: "glsl-from-wgsl"`):
+  - Its own vertex stage: clip position as given, uv with y = 0 at the top, rect uniforms top-left.
+  - Uniforms are top-left, as WGSL gets them: no `toBottomLeft`.
+  - The uniform struct sits in naga's one `std140` block. It is packed with the WGSL layout code (`packUniforms`), and each compile checks offsets, array and matrix strides against `getActiveUniforms`; a mismatch throws.
+  - Each draw sets `vfxTargetHeight`.
+- Uploads: the library's only upload path (`Texture`: images, canvases, videos, bitmaps, the 1x1 blank) already set `UNPACK_FLIP_Y_WEBGL`, and nothing changed.
+  The library has no typed-array upload path; effects that upload data through `ctx.gl` stay as they are (none is converted).
+- Converted, hand-written GLSL deleted: `BloomEffect` (and the shared upsample, which `SwirlParticleEffect` now uses too), `ChromaticEffect`, `DuotoneEffect`, `FluidEffect`, `RgbShiftEffect`, `VoronoiEffect`, `HalftoneEffect`, `DitherEffect`, `GradientMapEffect`, `TilePixelateEffect`, `PixelateEffect`.
+  - Where the look depends on absolute y (cell grids, noise, hash), the WGSL works in a bottom-up space (`1 - uv.y`), so the WebGL picture stays.
+    `DitherEffect` uses `-position.y`: the target height it lacks cancels out.
+  - Picture changes, only in noise: `BloomEffect` with `dither` > 0 and `GradientMapEffect` with `scatter` > 0 hash the top-left pixel position.
+- Measured (M4 Max, Chrome headless on Metal):
+  - WebGL before and after: the converted effects draw the same picture up to float rounding (max 1/255 in most stories).
+    Shaders that decide on a knife edge differ in a few pixels: `TilePixelateEffect` with `gap: 0` (pixels exactly on a triangle's diagonal), `HalftoneEffect` (a dot centre exactly on a texel edge), and the chaotic `FluidEffect`.
+  - WebGPU and WebGL after: the same, up to rounding, at pixel ratio 1 and 2. Chains that mix hand-written and generated GLSL, in either order, match the hand-written chain.
+  - Every other story draws the same as before on WebGL.
+  - Generated GLSL is 1.66 times the hand-written size over the 11 effects (66 KB vs 40 KB, 17 KB vs 15 KB gzipped).
+    No first draw takes more than one frame either way; the GL compile and link calls take at most 12 ms per effect.
+  - App with one effect on WebGPU only (esbuild, minified): the GLSL chunk keeps 1.9 KB (Duotone) and 10.7 KB (Bloom) out of the entry chunk. The WGSL reflection moved from the WebGPU chunk into the main one (3 KB), since the WebGL backend uses it too.
+
+Not done in step 2: core's shader presets, Bubble and Glass.
 
 Rules for the WebGL backend:
 
-- One orientation for all data: textures and targets are bottom-up, as today.
+- One orientation for all data: textures and targets are bottom-up, as before.
   Hand-written GLSL and generated GLSL share them, with no flip pass between the two.
-- Every upload sets `UNPACK_FLIP_Y_WEBGL`, typed arrays included, so row 0 of a data texture is row 0 in WGSL.
-- Each pass sets the target height uniform for the `gl_FragCoord` helper.
-- The library's vertex stage for generated shaders leaves the clip position alone and gives uv with y = 0 at the top.
+- Every upload sets `UNPACK_FLIP_Y_WEBGL`, so row 0 of an image is row 0 in WGSL. A future data-texture upload path must set it for typed arrays too.
+- Each draw of generated GLSL sets the target height uniform for the `gl_FragCoord` helper.
+- The vertex stage for generated GLSL leaves the clip position alone and gives uv with y = 0 at the top.
 
 Rule for shaders:
 
 - Call `fwidth`, `dpdx` and `dpdy` only in uniform control flow, outside branches and loops.
   Then the WGSL needs no `diagnostic(off, derivative_uniformity)`, and the backends agree.
+  None of the converted effects needed it.
+- `textureSample` needs uniform control flow too. Sample before the branch and `select`, or use `textureSampleLevel(..., 0.0)` where there are no mips.
 
 Bubble and Glass first:
 
@@ -209,6 +239,7 @@ Then the rest:
 ## Open questions
 
 - Whether the struct reader in PR 1 is enough for user WGSL. It does not take nested structs or field attributes.
-- The sign of the `textureGrad` gradients in the patch is reasoned, not measured. No test so far can tell a wrong sign.
+- The sign of the `textureGrad` gradients in the patch is reasoned, not measured. No test so far can tell a wrong sign; it needs mipmaps on WebGPU.
+- esbuild writes a chunk for the GLSL of every effect in `@vfx-js/effects`, unused ones too: it keeps dynamic imports of modules it shook out. They are never loaded, but they sit in the output folder.
 - Whether the WebGL2 fallback of Bubble and Glass keeps the hand-written GLSL, if the generated one freezes too long.
 - Safari WebGPU and Windows behavior.

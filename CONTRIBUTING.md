@@ -68,6 +68,42 @@ To decide, ask: can an effect author build this with the current `EffectContext`
 A feature that doesn't belong in core can still ship.
 If people want it, we can offer it in `@vfx-js/effects` or as another helper.
 
+## Built-in Effects in WGSL
+
+A built-in effect has one shader source in WGSL. The build makes the GLSL for the WebGL2 fallback with [naga](https://github.com/gfx-rs/wgpu/tree/trunk/naga), so both backends draw the same image.
+
+- Write the WGSL in `packages/effects/src/shaders/<name>.wgsl.ts`, as `export const wgsl = { <key>: "..." }`.
+  For variants, build the strings in that file, one key per variant.
+  Files starting with `_` hold shared code and get no output.
+- Write it as for `ctx.draw({ wgsl })` (see [docs/EFFECT.md](docs/EFFECT.md#webgpu)): top-left uv and `@builtin(position)`.
+  Call `fwidth`, `dpdx` and `dpdy` outside branches and loops.
+  Don't put a `matCx2` in the uniform struct.
+- Make the GLSL and commit it with the WGSL:
+
+  ```sh
+  cargo install naga-cli --version 30.0.2
+  pnpm --filter @vfx-js/effects gen:glsl   # or NAGA=/path/to/naga pnpm ...
+  ```
+
+  This writes `<name>.glsl.ts` next to the source.
+  The build and CI don't need naga: a test fails when a `.glsl.ts` is stale.
+- In the effect, pair them and pass the pair as `wgsl`, with no `frag`:
+
+  ```ts
+  import { wgslModules } from "./_wgsl-module.js";
+  import { wgsl } from "./shaders/foo.wgsl.js";
+
+  const SHADERS = wgslModules(wgsl, () => import("./shaders/foo.glsl.js"));
+
+  // init():   ctx.prepare({ wgsl: SHADERS.foo });
+  // render(): ctx.draw({ wgsl: SHADERS.foo, uniforms: { ... } });
+  ```
+
+  The GLSL loads only on WebGL. Prepare every shader in `init()`, so the element shows as HTML until it has loaded.
+- Uniforms are top-left on both backends; don't flip y for WebGL.
+- The generator lives in `packages/vfx-js/scripts/gen-glsl.mjs`; the patch it applies to naga's output is `packages/vfx-js/src/wgsl-to-glsl/patch.ts`.
+  The patch fails on any texture or derivative builtin it does not know.
+
 ## Sending a Pull Request
 
 1. Create a branch from `main`.
