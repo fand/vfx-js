@@ -54,6 +54,14 @@ Details are in the comments of issue #276.
 - Top-left uniforms are measured from the target's top pixel row. A target's pixel height is floored, so WGSL is the exact mirror of GL's picture.
 - Effects that pass a y to GLSL flip it themselves: branch on `ctx.backend`.
 
+### Alpha
+
+Same on both backends and in both languages, and the same as on `main` (checked by screenshot: a half-transparent image and text over a colored page, pass-through shaders, diff 0 against the WebGL of `main`).
+
+- Element shaders (`shader`, presets included): `src` is straight; the final pass blends with `"normal"` (`src-alpha`), so the output is straight. Buffer passes write with no blend, so each pass reads what the one before wrote. `backbuffer` holds the previous output after that blend: premultiplied.
+- Post effects: `src` is the canvas, premultiplied; the last pass blends with `"premultiplied"`, so the output is premultiplied.
+- Effect API: `ctx.src` is premultiplied in every stage; stage outputs too.
+
 ### How WGSL gets its inputs
 
 - A module has one `@fragment` entry point and an optional `@vertex` one.
@@ -211,6 +219,7 @@ Built-ins:
 Throws on WebGPU by design, each with a `[VFX-JS]` error that says what to use instead:
 
 - GLSL: `shader: "<glsl>"`, a `frag`-only pass or draw, `vert` (use `@vertex` in `wgsl`).
+- Post effects are checked in the `VFXPlayer` constructor, before the device exists, so a GLSL post effect throws from `new VFX()` with or without a preset in the list. This matches WebGL, which already threw from the constructor for an invalid post effect. The same check throws on WebGL for a pass without `frag`, and on both for a one-word `shader` that is not a preset. A post effect that fails to build later is logged and dropped whole; `add()` still works.
 - GLSL-only effects and transitions, `createGLTransition` included. A transition throws in `init()`, so the run logs it and cuts to the new content.
 - `ctx.gl` and `wrapTexture(WebGLTexture)`: no WebGL objects exist.
 - A depth texture with a `<name>Sampler`, a `@vertex` module without `geometry`, geometry without `@vertex`.

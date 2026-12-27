@@ -28,7 +28,7 @@ await vfx.add(el, { shader, uniforms: { amount: 1 } });
 - `uv` is element space: (0, 0) bottom-left, (1, 1) top-right.
 - GLSL ES 3.0 by default. VFX-JS adds `#version 300 es`. Write `out vec4 outColor` and `texture()`.
 - A shader with `gl_FragColor` or `texture2D` is compiled as GLSL ES 1.0. Don't mix the two.
-- Output is premultiplied alpha. For transparent pixels, scale `rgb` by `a`.
+- Alpha is straight (not premultiplied). `src` holds the element's straight color, and the output must be straight too: `outColor = texture(src, uv)` shows the element as it is. Don't scale `rgb` by `a`; that darkens soft edges.
 
 ## Built-in uniforms
 
@@ -48,7 +48,7 @@ Declare only the ones you use.
 | `enterProgress` | `float` | Enter transition, 0..1. Plays backward if the element leaves mid-way. |
 | `leaveProgress` | `float` | Leave transition, 0..1. Stays 0 until enter finishes. |
 | `autoCrop` | `bool` | The `autoCrop` prop (default true). |
-| `backbuffer` | `sampler2D` | Previous frame. Needs `backbuffer: true`. |
+| `backbuffer` | `sampler2D` | Previous frame. Needs `backbuffer: true`. Its color is premultiplied; divide `rgb` by `a` before you output it again. |
 | `passIndex` | `int` | Index of the current pass. Post effects only. |
 
 Use `enterProgress` and `leaveProgress` for enter and leave animations.
@@ -206,6 +206,10 @@ const vfx2 = new VFX({
 
 Post effect options: `shader`, `uniforms`, `persistent` (previous frame as `backbuffer`), `float`, `effect`.
 
+- `src` and `backbuffer` are premultiplied, and the output must be premultiplied too. `texture(src, uv)` passes the canvas through.
+- A post effect that can't run on the backend makes `new VFX()` throw a `[VFX-JS]` error: GLSL on WebGPU, a pass without `frag` on WebGL, a one-word `shader` that is not a preset. This holds with or without a preset in the list.
+- A shader that fails to compile later (on WebGPU, or once a preset in the list has loaded) is logged, and the canvas draws without the post effect. An `effect` whose `render()` throws (a GLSL-only one on WebGPU, say) is logged once and passes the canvas through.
+
 ## WebGPU (experimental)
 
 `new VFX({ backend: "webgpu" })` renders with WebGPU.
@@ -239,9 +243,9 @@ fn main(@builtin(position) pos: vec4f) -> @location(0) vec4f {
 - **y = 0 is the top in WGSL, unlike GLSL.** This holds for `@builtin(position)`, `uv`, and the `offset`, `mouse` and `viewport` uniforms, and textures read top row first. `uv = (pos.xy - offset) / resolution` gives `uv.y = 0` at the element's top edge. When porting GLSL, flip y only where the picture depends on it, e.g. `1.0 - uv.y` for a bottom-to-top gradient.
 - Uniforms: one struct bound with `var<uniform>` at group 0. Fields are filled by name from the built-in uniforms and your `uniforms`. Missing fields read 0. Use `f32`/`i32`/`u32`, vectors, matrices, and `array<vec4f, N>`; no `bool` (pass `autoCrop` as `f32`).
 - Textures: `var <name>: texture_2d<f32>` reads `src`, `backbuffer` or a pass target. Pair it with `var <name>Sampler: sampler`; wrap and filter come from the texture.
-- Output is the same as GLSL: straight (not premultiplied) alpha on elements.
+- Alpha is the same as GLSL: straight on elements, premultiplied in post effects.
 - Everything stays group 0. A custom `vert` on a `VFXPass` needs the WebGL backend and throws on WebGPU.
-- On WebGPU, a GLSL string as `shader`, or a pass with no `wgsl`, makes `add()` reject. A post effect needs a preset name or passes with `wgsl` too; a GLSL one fails with a `[VFX-JS]` error. Pass `[{ wgsl }]` (or `[{ frag, wgsl }]`) instead.
+- On WebGPU, a GLSL string as `shader`, or a pass with no `wgsl`, makes `add()` reject. A post effect needs a preset name or passes with `wgsl` too; a GLSL one makes `new VFX()` throw. Pass `[{ wgsl }]` (or `[{ frag, wgsl }]`) instead.
 - Transitions, `capture()`, `captureLive()` and `addHTML` work on WebGPU too. A transition written only in GLSL needs `wgsl` there (see [transitions.md](transitions.md)).
 - Each `VFX` gets its own GPU device.
 - Shader presets (`shader: "glitch"`, `postEffect: { shader: "invert" }`) run on both backends. Each preset's shader loads on first use; the element shows as HTML until then.

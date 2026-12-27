@@ -144,7 +144,12 @@ export class VFX {
         (opts.wrapper ?? document.body).appendChild(canvas);
         this.#canvas = canvas;
 
-        this.#player = new VFXPlayer(opts, canvas);
+        try {
+            this.#player = new VFXPlayer(opts, canvas);
+        } catch (err) {
+            canvas.remove();
+            throw err;
+        }
         VFX.#instances.add(this);
 
         if (opts.autoplay) {

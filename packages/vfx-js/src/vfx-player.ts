@@ -38,6 +38,7 @@ import {
     stepIntersection,
 } from "./intersection-state.js";
 import { createLiveTexture, type LiveTexture } from "./live-capture.js";
+import { checkPostEffects, isPass } from "./post-effect-check.js";
 import { PostEffectPass } from "./post-effect-pass.js";
 import {
     isShaderPreset,
@@ -220,6 +221,7 @@ export class VFXPlayer {
     #emptyTexture!: BackendTexture;
 
     constructor(opts: VFXOptsInner, canvas: HTMLCanvasElement) {
+        checkPostEffects(opts.postEffects, opts.backend);
         this.#opts = opts;
 
         this.#canvas = canvas;
@@ -309,7 +311,11 @@ export class VFXPlayer {
             }
         }
         if (names.size === 0) {
-            this.#initPostEffects(postEffects, new Map());
+            if (this.#ready) {
+                this.#initPostEffectsOrSkip(postEffects, new Map());
+            } else {
+                this.#initPostEffects(postEffects, new Map());
+            }
             return;
         }
         // Until the presets load, the scene draws straight to the canvas.
@@ -322,10 +328,31 @@ export class VFXPlayer {
         )
             .then((presets) => {
                 if (!this.#destroyed) {
-                    this.#initPostEffects(postEffects, new Map(presets));
+                    this.#initPostEffectsOrSkip(postEffects, new Map(presets));
                 }
             })
             .catch((err) => console.error(err));
+    }
+
+    /**
+     * Build the post effect after the constructor has returned. A shader
+     * that fails to build is logged, and the scene draws without the
+     * post effect.
+     */
+    #initPostEffectsOrSkip(
+        postEffects: (VFXPostEffect | VFXPass)[],
+        presets: ReadonlyMap<string, PresetShader>,
+    ): void {
+        try {
+            this.#initPostEffects(postEffects, presets);
+        } catch (err) {
+            for (const e of this.#postEffectEntries) {
+                e.pass.dispose();
+            }
+            this.#postEffectEntries = [];
+            this.#postEffectBufferTargets.clear();
+            console.error("[VFX-JS] Post effect disabled:", err);
+        }
     }
 
     get #isWebGPU(): boolean {
@@ -2230,13 +2257,13 @@ export class VFXPlayer {
             } else {
                 if (pe.shader === undefined) {
                     throw new Error(
-                        "VFXPostEffect requires `shader` (the `effect` path is not implemented yet).",
+                        "[VFX-JS] A post effect needs `shader`, or `effect` as the only post effect.",
                     );
                 }
                 const preset = presets.get(pe.shader);
                 if (!preset && this.#isWebGPU) {
                     throw new Error(
-                        "[VFX-JS] On the WebGPU backend, pass the post effect as `VFXPass[]` with `wgsl`, or a preset name.",
+                        "[VFX-JS] On the WebGPU backend, pass the post effect as a preset name or `VFXPass[]` with `wgsl`. GLSL needs the WebGL backend.",
                     );
                 }
                 const p = preset ? presetPass(preset) : { frag: pe.shader };
@@ -2936,10 +2963,6 @@ function presetPass(preset: PresetShader): InputPass {
     return preset.glsl === undefined
         ? { wgsl: preset.wgsl }
         : { wgsl: preset.wgsl, frag: preset.glsl, generatedFrom: preset.wgsl };
-}
-
-function isPass(pe: VFXPostEffect | VFXPass): pe is VFXPass {
-    return "frag" in pe || "wgsl" in pe;
 }
 
 /** The pass's fragment code in the backend's shading language. */

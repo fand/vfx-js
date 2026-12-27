@@ -264,6 +264,44 @@ describe("VFXPlayer on an async backend", () => {
         ).rejects.toThrow(/needs `wgsl`/);
     });
 
+    test("a GLSL post effect throws from the constructor, with or without a preset", () => {
+        for (const postEffect of [
+            { shader: "void main() {}" },
+            [{ frag: "void main() {}" }],
+            [{ shader: "invert" }, { shader: "void main() {}" }],
+        ] as Parameters<typeof makePlayer>[0][]) {
+            expect(() => makePlayer({ postEffect } as never)).toThrow(
+                /\[VFX-JS\].*WebGPU/,
+            );
+        }
+    });
+
+    test("a post effect that fails to build is skipped; add() still resolves", async () => {
+        const error = vi.spyOn(console, "error").mockImplementation(() => {});
+        const backend = makeBackend({ ready: () => true });
+        const create = backend.createProgram;
+        backend.createProgram = vi.fn((source) => {
+            if ("frag" in source && source.frag === POST_WGSL) {
+                throw new Error("bad shader");
+            }
+            return create(source);
+        });
+        const player = makePlayer({
+            scrollPadding: false,
+            postEffect: [{ wgsl: POST_WGSL }],
+        });
+        const added = player.addElement(makeElement(), {
+            shader: [{ wgsl: WGSL }],
+        });
+        pendingBackend.resolve(backend);
+        await expect(added).resolves.toBeUndefined();
+        expect(error).toHaveBeenCalledWith(
+            "[VFX-JS] Post effect disabled:",
+            expect.objectContaining({ message: "bad shader" }),
+        );
+        error.mockRestore();
+    });
+
     test("destroy() before the device disposes it on arrival", async () => {
         const player = makePlayer();
         const backend = makeBackend({ ready: () => true });

@@ -206,8 +206,10 @@ await vfx.add(el, { shader: [{ frag: glsl, wgsl }] }); // runs on either backend
                 <code>texture()</code>.
             </li>
             <li>
-                Output is premultiplied alpha. For transparent pixels, multiply
-                <code>rgb</code> by <code>a</code>.
+                Alpha is straight (not premultiplied). <code>src</code> holds the
+                element's straight color, and the output must be straight too, so
+                <code>texture(src, uv)</code> shows the element as it is. Don't
+                multiply <code>rgb</code> by <code>a</code>: soft edges get darker.
             </li>
             <li>
                 A shader that fails to compile makes <code>vfx.add</code> reject
@@ -317,7 +319,8 @@ await vfx.add(el, { shader: [{ frag: glsl, wgsl }] }); // runs on either backend
         <p>
             The backbuffer covers the element plus its overflow, so read it with
             <code>viewport</code>, not <code>offset</code> and
-            <code>resolution</code>.
+            <code>resolution</code>. Its color is premultiplied: divide
+            <code>rgb</code> by <code>a</code> before you output it again.
         </p>
         <div class="Demo">
             <img
@@ -394,6 +397,17 @@ await vfx.add(el, { shader: [{ frag: glsl, wgsl }] }); // runs on either backend
                 <code>backbuffer</code>.
             </li>
             <li>
+                Alpha is premultiplied here, unlike in element shaders:
+                <code>src</code> and <code>backbuffer</code> are premultiplied, and
+                the output must be too.
+            </li>
+            <li>
+                A post effect the backend can't run makes <code>new VFX()</code>
+                throw: GLSL on WebGPU, or a <code>shader</code> name that is not a
+                preset. A shader that fails to compile later is logged, and the
+                canvas draws without the post effect.
+            </li>
+            <li>
                 It only sees what VFX-JS draws, not the rest of the page. There is
                 no live demo here, since it would change every demo on this page.
             </li>
@@ -428,7 +442,8 @@ await vfx.add(el, { shader: [{ frag: glsl, wgsl }] }); // runs on either backend
             </li>
             <li>
                 A GLSL string, a pass without <code>wgsl</code>, or a
-                <code>vert</code> throws on WebGPU.
+                <code>vert</code> throws on WebGPU: <code>add()</code> rejects, and
+                a GLSL post effect makes <code>new VFX()</code> throw.
             </li>
         </ul>
     </section>

@@ -290,6 +290,7 @@ export type VFXProps = {
      * then VFX-JS will use the corresponding shader preset.
      *
      * You can also write the shader by yourself, and pass the shader code here.
+     * Alpha is straight: `src` is not premultiplied, and the output must not be.
      */
     shader?: ShaderPreset | string | VFXPass[];
 
@@ -423,6 +424,7 @@ export type VFXProps = {
 
     /**
      * Whether the shader uses the backbuffer or not.
+     * The backbuffer holds the previous output, premultiplied.
      */
     backbuffer?: boolean;
 
@@ -577,6 +579,10 @@ export type VFXPostEffect = {
      * or provide custom shader code.
      *
      * The shader will receive the whole canvas as `sampler2D src`.
+     * Alpha is premultiplied: `src` is, and the output must be too.
+     *
+     * A post effect the backend can't run makes `new VFX()` throw:
+     * GLSL on WebGPU, or a name that is not a preset.
      *
      * Standard uniforms available:
      * - `sampler2D src`: The input texture (rendered canvas)
