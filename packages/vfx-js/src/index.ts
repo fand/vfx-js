@@ -42,6 +42,7 @@ export type {
     EffectDims,
     EffectDrawOpts,
     EffectGeometry,
+    EffectPrepareOpts,
     EffectQuad,
     EffectRenderTarget,
     EffectRenderTargetOpts,

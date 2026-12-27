@@ -185,13 +185,15 @@ interface Effect {
 | `uniforms`       | User uniforms from `VFXProps.uniforms`. Re-evaluated each frame.         |
 | `dims`           | Per-stage layout snapshot (same shape as `outputRect`'s arg).            |
 | `quad`           | Handle for the default fullscreen quad.                                  |
-| `gl`             | Raw `WebGL2RenderingContext` for low-level work.                         |
+| `backend`        | `"webgl"` or `"webgpu"`.                                                 |
+| `gl`             | Raw `WebGL2RenderingContext` for low-level work. Throws on WebGPU.       |
 
 ### `ctx.draw(opts)`
 
 ```ts
 ctx.draw({
-    frag,              // GLSL source
+    frag,              // GLSL source, for WebGL
+    wgsl,              // WGSL source, for WebGPU (give both to run on both)
     vert,              // optional; default supplies uv / uvContent / uvSrc varyings
     geometry,          // ctx.quad (default) | EffectGeometry
     uniforms,          // { name: number | tuple | typed array | texture handle }
@@ -244,6 +246,17 @@ If one of these rules breaks, the draw warns once and is skipped:
 - No `null`, no `ctx.target`, and no target twice.
 - At most `MAX_DRAW_BUFFERS` targets (4 or more on every WebGL2 GPU).
 - The shader is GLSL 300 es.
+
+### `ctx.prepare(opts)`
+
+```ts
+ctx.prepare({ frag, wgsl, target, blend }); // a draw without uniforms → boolean
+```
+
+Starts building the pipeline the draw needs and returns `true` once it
+is ready. The target's format comes from `target`; omit it for the
+stage's output. On WebGL it always returns `true`. See
+[WebGPU](#webgpu).
 
 ### `ctx.blit(source, target?, opts?)`
 
@@ -305,6 +318,77 @@ needs a JS value (`elementPixel[1] - y`).
 Common `outputRect` returns: `dims.contentRect` (same as element),
 element + N px on every side (glow / blur / shadow), `dims.canvasRect`
 (fill the canvas).
+
+## WebGPU
+
+Experimental: `new VFX({ backend: "webgpu" })`. An effect runs there
+when its draws have `wgsl`. Give `frag` and `wgsl` to run on both
+backends; each backend throws when its language is missing.
+
+```ts
+const WGSL = /* wgsl */ `
+struct Uniforms { strength: f32 };
+@group(0) @binding(0) var<uniform> u: Uniforms;
+@group(0) @binding(1) var src: texture_2d<f32>;
+@group(0) @binding(2) var srcSampler: sampler;
+
+@fragment
+fn main(@location(2) uvSrc: vec2f) -> @location(0) vec4f {
+    let c = textureSample(src, srcSampler, uvSrc);
+    let gray = dot(c.rgb, vec3f(0.299, 0.587, 0.114));
+    return vec4f(mix(c.rgb, vec3f(gray), u.strength), c.a);
+}
+`;
+
+class DesaturateEffect implements Effect {
+    constructor(public strength = 1.0) {}
+
+    init(ctx: EffectContext) {
+        ctx.prepare({ frag: FRAG, wgsl: WGSL });
+    }
+
+    render(ctx: EffectContext) {
+        ctx.draw({
+            frag: FRAG,
+            wgsl: WGSL,
+            uniforms: { src: ctx.src, strength: this.strength },
+        });
+    }
+}
+```
+
+WGSL shaders:
+
+- One module with one `@fragment` entry point. VFX-JS supplies the
+  vertex stage.
+- Inputs, 0..1 with y = 0 at the top: `@location(0) uv`,
+  `@location(1) uvContent`, `@location(2) uvSrc`. `@builtin(position)`
+  is in target pixels from the top-left.
+- Uniforms sit in one struct bound as `var<uniform>` at group 0 and are
+  filled by field name, `contentRectUv` and `srcRectUv` included. A
+  texture `<name>` is read with the sampler `<name>Sampler`. Group 1
+  belongs to VFX-JS.
+- Rects and `ctx.mouse` are top-left like WGSL, so they pass as they
+  are. GLSL needs y flipped: branch on `ctx.backend`.
+- Call `fwidth`, `dpdx` and `dpdy` only outside branches and loops.
+
+Pipelines build in the background, so the page never freezes:
+
+- Until an effect can draw a whole frame, the element shows as plain
+  HTML. A frame where any draw's pipeline is not ready is dropped whole,
+  and the element shows as HTML for that frame.
+- Pipelines prepared in `init()` with `ctx.prepare()` must all be
+  ready before the effect shows. Prepare every draw there to avoid a
+  blink later.
+- To switch shaders at runtime, keep drawing with the old one until
+  `ctx.prepare()` of the new one returns `true`.
+- After a lost device, everything is rebuilt; the element shows as HTML
+  meanwhile.
+
+Not on WebGPU yet; these throw a `[VFX-JS]` error: `vert`, custom
+`geometry`, depth and cull, several targets in one draw, `mipmap`,
+`depth` and `samples: 4` targets, `readPixels()`, `ctx.gl`,
+`wrapTexture(WebGLTexture)`, transitions and `capture()`.
 
 ## Gotchas
 

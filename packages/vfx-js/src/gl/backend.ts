@@ -168,6 +168,10 @@ export class WebGLBackend implements Backend {
 
     endFrame(): void {}
 
+    beginBatch(): void {}
+
+    endBatch(): void {}
+
     createGeometry(
         geometry: EffectGeometry,
         program: BackendProgram,
@@ -175,7 +179,7 @@ export class WebGLBackend implements Backend {
         return new CompiledGeometry(this.#ctx, geometry, program as Program);
     }
 
-    draw(command: DrawCommand): void {
+    draw(command: DrawCommand): boolean {
         const gl = this.#gl;
         const target = command.target;
         if (target instanceof MultiFramebuffer) {
@@ -212,9 +216,10 @@ export class WebGLBackend implements Backend {
         } else {
             (target as Framebuffer | null)?.markDirty();
         }
+        return true;
     }
 
-    clear(command: ClearCommand): void {
+    clear(command: ClearCommand): boolean {
         const gl = this.#gl;
         let bits = 0;
         if (command.color) {
@@ -226,7 +231,7 @@ export class WebGLBackend implements Backend {
             bits |= gl.DEPTH_BUFFER_BIT;
         }
         if (bits === 0) {
-            return;
+            return true;
         }
         const fb = command.target as Framebuffer | null;
         gl.bindFramebuffer(gl.FRAMEBUFFER, fb ? fb.fbo : null);
@@ -245,6 +250,7 @@ export class WebGLBackend implements Backend {
             gl.disable(gl.SCISSOR_TEST);
         }
         gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        return true;
     }
 
     readPixels(

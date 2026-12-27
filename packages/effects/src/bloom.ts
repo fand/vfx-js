@@ -14,8 +14,11 @@ import {
     type BloomPyramid,
     createBloomPyramid,
     disposeBloomPyramid,
+    FRAG_BLOOM_UPSAMPLE,
     GLSL_BLOOM_KNEE,
     upsampleBloomPyramid,
+    WGSL_BLOOM_KNEE,
+    WGSL_BLOOM_UPSAMPLE,
 } from "./_bloom-common.js";
 import { padOutputRect } from "./_pad.js";
 
@@ -225,6 +228,156 @@ void main() {
 }
 `;
 
+const WGSL_THRESHOLD = /* wgsl */ `
+struct Uniforms {
+    threshold: f32,
+    softness: f32,
+    edgeFade: f32,
+};
+@group(0) @binding(0) var<uniform> u: Uniforms;
+@group(0) @binding(1) var src: texture_2d<f32>;
+@group(0) @binding(2) var srcSampler: sampler;
+${WGSL_BLOOM_KNEE}
+@fragment
+fn main(
+    @location(1) uvContent: vec2f,
+    @location(2) uvSrc: vec2f,
+) -> @location(0) vec4f {
+    let insideSrc = step(vec2f(0.0), uvSrc) * step(uvSrc, vec2f(1.0));
+    let srcMask = insideSrc.x * insideSrc.y;
+    let srgb = textureSample(src, srcSampler, clamp(uvSrc, vec2f(0.0), vec2f(1.0))).rgb * srcMask;
+    let lin = pow(srgb, vec3f(2.2));
+
+    let br = max(max(lin.r, lin.g), lin.b);
+    let contribution = bloomKnee(br, u.threshold, u.threshold * u.softness);
+
+    let outside = max(vec2f(0.0), max(-uvContent, uvContent - 1.0));
+    let outDist = max(outside.x, outside.y);
+    let mask = 1.0 - smoothstep(0.0, u.edgeFade, outDist);
+    let f = contribution * mask;
+    return vec4f(lin * f, f);
+}
+`;
+
+const WGSL_DOWNSAMPLE = /* wgsl */ `
+struct Uniforms {
+    texelSize: vec2f,
+    karis: i32,
+};
+@group(0) @binding(0) var<uniform> u: Uniforms;
+@group(0) @binding(1) var src: texture_2d<f32>;
+@group(0) @binding(2) var srcSampler: sampler;
+
+fn luma(c: vec3f) -> f32 {
+    return dot(c, vec3f(0.2126, 0.7152, 0.0722));
+}
+
+@fragment
+fn main(@location(0) uv: vec2f) -> @location(0) vec4f {
+    let t = u.texelSize;
+    let a = textureSample(src, srcSampler, uv + vec2f(-2.0 * t.x, -2.0 * t.y));
+    let b = textureSample(src, srcSampler, uv + vec2f( 0.0,       -2.0 * t.y));
+    let c = textureSample(src, srcSampler, uv + vec2f( 2.0 * t.x, -2.0 * t.y));
+    let d = textureSample(src, srcSampler, uv + vec2f(-2.0 * t.x,  0.0));
+    let e = textureSample(src, srcSampler, uv);
+    let f = textureSample(src, srcSampler, uv + vec2f( 2.0 * t.x,  0.0));
+    let g = textureSample(src, srcSampler, uv + vec2f(-2.0 * t.x,  2.0 * t.y));
+    let h = textureSample(src, srcSampler, uv + vec2f( 0.0,        2.0 * t.y));
+    let i = textureSample(src, srcSampler, uv + vec2f( 2.0 * t.x,  2.0 * t.y));
+    let j = textureSample(src, srcSampler, uv + vec2f(-1.0 * t.x, -1.0 * t.y));
+    let k = textureSample(src, srcSampler, uv + vec2f( 1.0 * t.x, -1.0 * t.y));
+    let l = textureSample(src, srcSampler, uv + vec2f(-1.0 * t.x,  1.0 * t.y));
+    let m = textureSample(src, srcSampler, uv + vec2f( 1.0 * t.x,  1.0 * t.y));
+
+    let box1 = (a + b + d + e) * 0.25;
+    let box2 = (b + c + e + f) * 0.25;
+    let box3 = (d + e + g + h) * 0.25;
+    let box4 = (e + f + h + i) * 0.25;
+    let box5 = (j + k + l + m) * 0.25;
+
+    if (u.karis == 1) {
+        let w1 = 1.0 / (1.0 + luma(box1.rgb));
+        let w2 = 1.0 / (1.0 + luma(box2.rgb));
+        let w3 = 1.0 / (1.0 + luma(box3.rgb));
+        let w4 = 1.0 / (1.0 + luma(box4.rgb));
+        let w5 = 1.0 / (1.0 + luma(box5.rgb));
+        return (box1 * w1 + box2 * w2 + box3 * w3 + box4 * w4 + box5 * w5)
+            / (w1 + w2 + w3 + w4 + w5);
+    }
+    return box1 * 0.125 + box2 * 0.125 + box3 * 0.125 + box4 * 0.125
+        + box5 * 0.5;
+}
+`;
+
+// Dither noise runs on target pixels from the top, so its pattern differs
+// from the GLSL one. It is noise either way.
+const WGSL_COMPOSITE = /* wgsl */ `
+struct Uniforms {
+    texelSize: vec2f,
+    intensity: f32,
+    dither: f32,
+    edgeFade: f32,
+};
+@group(0) @binding(0) var<uniform> u: Uniforms;
+@group(0) @binding(1) var src: texture_2d<f32>;
+@group(0) @binding(2) var srcSampler: sampler;
+@group(0) @binding(3) var bloom: texture_2d<f32>;
+@group(0) @binding(4) var bloomSampler: sampler;
+
+fn ign(p: vec2f) -> f32 {
+    return fract(52.9829189 * fract(dot(p, vec2f(0.06711056, 0.00583715))));
+}
+
+fn bloomAt(uv: vec2f) -> vec4f {
+    return textureSample(bloom, bloomSampler, uv);
+}
+
+@fragment
+fn main(
+    @builtin(position) position: vec4f,
+    @location(0) uv: vec2f,
+    @location(1) uvContent: vec2f,
+    @location(2) uvSrc: vec2f,
+) -> @location(0) vec4f {
+    let t = u.texelSize * 1.2;
+    var b = vec4f(0.0);
+    b += bloomAt(uv + vec2f(-t.x, -t.y)) * 25.0;
+    b += bloomAt(uv + vec2f( 0.0, -t.y)) * 30.0;
+    b += bloomAt(uv + vec2f( t.x, -t.y)) * 25.0;
+    b += bloomAt(uv + vec2f(-t.x,  0.0)) * 30.0;
+    b += bloomAt(uv                    ) * 36.0;
+    b += bloomAt(uv + vec2f( t.x,  0.0)) * 30.0;
+    b += bloomAt(uv + vec2f(-t.x,  t.y)) * 25.0;
+    b += bloomAt(uv + vec2f( 0.0,  t.y)) * 30.0;
+    b += bloomAt(uv + vec2f( t.x,  t.y)) * 25.0;
+    b *= 1.0 / 256.0;
+
+    let insideSrc = step(vec2f(0.0), uvSrc) * step(uvSrc, vec2f(1.0));
+    let srcMask = insideSrc.x * insideSrc.y;
+    var baseColor = textureSample(src, srcSampler, clamp(uvSrc, vec2f(0.0), vec2f(1.0))) * srcMask;
+    // src is premultiplied; decode the straight color.
+    baseColor = vec4f(
+        select(vec3f(0.0), baseColor.rgb / baseColor.a, baseColor.a > 0.0),
+        baseColor.a,
+    );
+    let outside = max(vec2f(0.0), max(-uvContent, uvContent - 1.0));
+    let outDist = max(outside.x, outside.y);
+    baseColor.a *= 1.0 - smoothstep(0.0, u.edgeFade, outDist);
+
+    let baseLin = pow(baseColor.rgb, vec3f(2.2));
+    let lin = baseLin + max(b.rgb, vec3f(0.0)) * u.intensity;
+    var rgb = pow(max(lin, vec3f(0.0)), vec3f(1.0 / 2.2));
+
+    let p = position.xy;
+    let n1 = vec3f(ign(p), ign(p + 17.0), ign(p + 41.0));
+    let n2 = vec3f(ign(p + 113.0), ign(p + 131.0), ign(p + 149.0));
+    rgb += (n1 + n2 - 1.0) * u.dither / 255.0;
+
+    let a = clamp(max(baseColor.a, b.a * u.intensity), 0.0, 1.0);
+    return vec4f(rgb * a, a);
+}
+`;
+
 export type BloomParams = {
     /** Luminance cutoff in [0,1]. */
     threshold: number;
@@ -302,6 +455,23 @@ export class BloomEffect implements Effect {
         // Float storage so linear-space bloom values keep precision in
         // the dark end across the downsample chain (8-bit would band).
         this.#bright = ctx.createRenderTarget({ float: true });
+        const bright = this.#bright;
+        ctx.prepare({
+            frag: FRAG_THRESHOLD,
+            wgsl: WGSL_THRESHOLD,
+            target: bright,
+        });
+        ctx.prepare({
+            frag: FRAG_DOWNSAMPLE,
+            wgsl: WGSL_DOWNSAMPLE,
+            target: bright,
+        });
+        ctx.prepare({
+            frag: FRAG_BLOOM_UPSAMPLE,
+            wgsl: WGSL_BLOOM_UPSAMPLE,
+            target: bright,
+        });
+        ctx.prepare({ frag: FRAG_COMPOSITE, wgsl: WGSL_COMPOSITE });
     }
 
     render(ctx: EffectContext): void {
@@ -344,6 +514,7 @@ export class BloomEffect implements Effect {
 
         ctx.draw({
             frag: FRAG_THRESHOLD,
+            wgsl: WGSL_THRESHOLD,
             uniforms: { src: ctx.src, threshold, softness, edgeFade },
             target: this.#bright,
         });
@@ -351,6 +522,7 @@ export class BloomEffect implements Effect {
         // Downsample: bright → mipsDown[0] (Karis) → ... → mipsDown[n-1]
         ctx.draw({
             frag: FRAG_DOWNSAMPLE,
+            wgsl: WGSL_DOWNSAMPLE,
             uniforms: {
                 src: this.#bright,
                 texelSize: [1 / this.#bright.width, 1 / this.#bright.height],
@@ -362,6 +534,7 @@ export class BloomEffect implements Effect {
             const prev = mipsDown[i - 1];
             ctx.draw({
                 frag: FRAG_DOWNSAMPLE,
+                wgsl: WGSL_DOWNSAMPLE,
                 uniforms: {
                     src: prev,
                     texelSize: [1 / prev.width, 1 / prev.height],
@@ -413,6 +586,7 @@ export class BloomEffect implements Effect {
         // bloomTex is always at level 1 (half of base).
         ctx.draw({
             frag: FRAG_COMPOSITE,
+            wgsl: WGSL_COMPOSITE,
             uniforms: {
                 src: ctx.src,
                 bloom: bloomTex,

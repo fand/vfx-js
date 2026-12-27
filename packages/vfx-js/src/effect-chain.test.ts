@@ -86,6 +86,12 @@ vi.mock("./effect-host.js", () => {
         tickAutoUpdates() {
             this._calls.push(["tickAutoUpdates"]);
         }
+        declaredReady() {
+            return true;
+        }
+        beginFrame() {}
+        frameSkipped = false;
+        undoFrameSwaps() {}
         dispose() {
             this._calls.push(["dispose"]);
         }

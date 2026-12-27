@@ -9,6 +9,7 @@ import type {
     ClearCommand,
     DrawCommand,
     PendingRead,
+    PixelRect,
     RenderTargetFormat,
     RenderTargetOpts,
     ShaderSource,
@@ -17,7 +18,11 @@ import type {
     TextureSource,
     TextureWrap,
 } from "../backend.js";
-import { WGSL_VERTEX } from "./shaders.js";
+import {
+    WGSL_CLEAR_FRAGMENT,
+    WGSL_VERTEX,
+    WGSL_VERTEX_INPUT_SIZE,
+} from "./shaders.js";
 import {
     packUniforms,
     reflectWgsl,
@@ -33,7 +38,10 @@ const TextureUsage = {
     RENDER_ATTACHMENT: 0x10,
 } as const;
 const BufferUsage = { COPY_DST: 0x08, UNIFORM: 0x40 } as const;
+const VERTEX_STAGE = 0x1;
 const FRAGMENT_STAGE = 0x2;
+
+const IDENTITY_RECT = [0, 0, 1, 1];
 
 // Format of textures uploaded from images, videos and canvases.
 const TEXTURE_FORMAT: GPUTextureFormat = "rgba8unorm";
@@ -72,6 +80,8 @@ const BUILTIN_UNIFORMS = new Set([
     "autoCrop",
     "backbuffer",
     "passIndex",
+    "contentRectUv",
+    "srcRectUv",
 ]);
 
 function isFloat32(format: TargetFormat): boolean {
@@ -102,6 +112,22 @@ function sourceSize(src: TextureSource): [number, number] {
         return [src.videoWidth, src.videoHeight];
     }
     return [src.width, src.height];
+}
+
+function snap(v: number): number {
+    const r = Math.round(v);
+    return Math.abs(v - r) < 1e-6 ? r : v;
+}
+
+/**
+ * The pixels WebGL covers for a viewport: it truncates the bottom-left rect
+ * to integers. Snapping the same way keeps both backends on the same pixels.
+ */
+function webglViewport(rect: PixelRect, height: number): PixelRect {
+    const w = Math.trunc(snap(rect.w));
+    const h = Math.trunc(snap(rect.h));
+    const bottom = Math.trunc(snap(height - rect.y - rect.h));
+    return { x: Math.trunc(snap(rect.x)), y: height - bottom - h, w, h };
 }
 
 function addressMode(wrap: TextureWrap): GPUAddressMode {
@@ -241,6 +267,9 @@ type Device = {
     adapter: GPUAdapter;
     device: GPUDevice;
     vertexModule: GPUShaderModule;
+
+    /** Group 1, read by the vertex stage. */
+    vertexLayout: GPUBindGroupLayout;
     canvasFormat: GPUTextureFormat;
 };
 
@@ -270,7 +299,16 @@ async function requestDevice(context: GPUCanvasContext): Promise<Device> {
         alphaMode: "premultiplied",
     });
     const vertexModule = device.createShaderModule({ code: WGSL_VERTEX });
-    return { adapter, device, vertexModule, canvasFormat };
+    const vertexLayout = device.createBindGroupLayout({
+        entries: [
+            {
+                binding: 0,
+                visibility: VERTEX_STAGE,
+                buffer: { type: "uniform" },
+            },
+        ],
+    });
+    return { adapter, device, vertexModule, vertexLayout, canvasFormat };
 }
 
 /**
@@ -318,7 +356,14 @@ export class WebGPUBackend implements Backend {
     #samplers = new Map<string, GPUSampler>();
     #uniformBuffers = new Map<number, { buffers: GPUBuffer[]; used: number }>();
     #emptyTexture: GPUTextureHandle;
+    #clearProgram: GPUProgramHandle | null = null;
     #encoder: GPUCommandEncoder | null = null;
+
+    /** Open between beginBatch() and endBatch(). */
+    #batch: { encoder: GPUCommandEncoder | null } | null = null;
+
+    /** Finished work of this frame, submitted in order at endFrame(). */
+    #commandBuffers: GPUCommandBuffer[] = [];
 
     /** The canvas texture of the current frame. */
     #canvasTexture: GPUTexture | null = null;
@@ -472,20 +517,44 @@ export class WebGPUBackend implements Backend {
     endFrame(): void {
         const encoder = this.#encoder;
         this.#encoder = null;
+        this.#batch = null;
         this.#canvasTexture = null;
-        if (!encoder || this.#isLost) {
+        if (encoder) {
+            this.#commandBuffers.push(encoder.finish());
+        }
+        const buffers = this.#commandBuffers;
+        this.#commandBuffers = [];
+        if (buffers.length === 0 || this.#isLost) {
             return;
         }
-        this.#gpu.device.queue.submit([encoder.finish()]);
+        this.#gpu.device.queue.submit(buffers);
         for (const texture of this.#garbage) {
             texture.destroy();
         }
         this.#garbage = [];
     }
 
-    draw(command: DrawCommand): void {
-        if (this.#isLost) {
+    beginBatch(): void {
+        this.#batch = { encoder: null };
+    }
+
+    endBatch(commit: boolean): void {
+        const encoder = this.#batch?.encoder;
+        this.#batch = null;
+        if (!commit || !encoder || this.#isLost) {
             return;
+        }
+        // Work before the batch goes first.
+        if (this.#encoder) {
+            this.#commandBuffers.push(this.#encoder.finish());
+            this.#encoder = null;
+        }
+        this.#commandBuffers.push(encoder.finish());
+    }
+
+    draw(command: DrawCommand): boolean {
+        if (this.#isLost) {
+            return false;
         }
         if (command.geometry || command.drawState) {
             throw unsupported("Custom geometry and depth state");
@@ -495,23 +564,35 @@ export class WebGPUBackend implements Backend {
             throw unsupported("Drawing to several targets");
         }
         const attachment = this.#attachment(target);
+        if (!attachment) {
+            return true;
+        }
         const entry = (command.program as GPUProgramHandle).entry;
-        const pipeline = attachment
-            ? this.#pipeline(entry, command.blend, [attachment.format]).pipeline
-            : null;
-        if (!attachment || !pipeline) {
-            return;
+        const pipeline = this.#pipeline(entry, command.blend, [
+            attachment.format,
+        ]).pipeline;
+        if (!pipeline) {
+            return false;
         }
 
         // A WebGPU viewport must stay inside the target.
-        const vp = command.viewport;
+        // The vertex stage stretches the quad so the clipped part maps as before.
+        const vp = webglViewport(command.viewport, attachment.height);
         const x0 = Math.max(0, vp.x);
         const y0 = Math.max(0, vp.y);
         const x1 = Math.min(attachment.width, vp.x + vp.w);
         const y1 = Math.min(attachment.height, vp.y + vp.h);
         if (x1 <= x0 || y1 <= y0) {
-            return;
+            return true;
         }
+        const w = x1 - x0;
+        const h = y1 - y0;
+        const quad = [
+            vp.w / w,
+            vp.h / h,
+            ((vp.x - x0 + vp.w / 2) / w) * 2 - 1,
+            1 - ((vp.y - y0 + vp.h / 2) / h) * 2,
+        ];
 
         const bindGroup = this.#bindGroup(entry, command, target);
         const pass = this.#getEncoder().beginRenderPass({
@@ -521,23 +602,49 @@ export class WebGPUBackend implements Backend {
         });
         pass.setPipeline(pipeline);
         pass.setBindGroup(0, bindGroup);
-        pass.setViewport(x0, y0, x1 - x0, y1 - y0, 0, 1);
+        pass.setBindGroup(1, this.#vertexBindGroup(command, quad));
+        pass.setViewport(x0, y0, w, h, 0, 1);
         pass.draw(6);
         pass.end();
+        return true;
     }
 
-    clear(command: ClearCommand): void {
-        if (this.#isLost || !command.color) {
-            return;
+    clear(command: ClearCommand): boolean {
+        if (this.#isLost) {
+            return false;
         }
-        if (command.scissor) {
-            throw unsupported("Clearing part of a target");
+        if (!command.color) {
+            return true;
         }
         const attachment = this.#attachment(
             command.target as GPURenderTargetHandle | null,
         );
         if (!attachment) {
-            return;
+            return true;
+        }
+        const scissor = command.scissor;
+        if (scissor) {
+            const x0 = Math.max(0, Math.round(scissor.x));
+            const y0 = Math.max(0, Math.round(scissor.y));
+            const x1 = Math.min(
+                attachment.width,
+                Math.round(scissor.x + scissor.w),
+            );
+            const y1 = Math.min(
+                attachment.height,
+                Math.round(scissor.y + scissor.h),
+            );
+            if (x1 <= x0 || y1 <= y0) {
+                return true;
+            }
+            const whole =
+                x0 === 0 &&
+                y0 === 0 &&
+                x1 === attachment.width &&
+                y1 === attachment.height;
+            if (!whole) {
+                return this.#clearRect(attachment, x0, y0, x1 - x0, y1 - y0);
+            }
         }
         this.#getEncoder()
             .beginRenderPass({
@@ -551,6 +658,46 @@ export class WebGPUBackend implements Backend {
                 ],
             })
             .end();
+        return true;
+    }
+
+    // WebGPU clears only whole attachments, so part of one takes a draw.
+    #clearRect(
+        attachment: Attachment,
+        x: number,
+        y: number,
+        w: number,
+        h: number,
+    ): boolean {
+        this.#clearProgram ??= this.createProgram({
+            language: "wgsl",
+            frag: WGSL_CLEAR_FRAGMENT,
+        }) as GPUProgramHandle;
+        const entry = this.#clearProgram.entry;
+        const pipeline = this.#pipeline(entry, "none", [
+            attachment.format,
+        ]).pipeline;
+        if (!pipeline) {
+            return false;
+        }
+        const pass = this.#getEncoder().beginRenderPass({
+            colorAttachments: [
+                { view: attachment.view, loadOp: "load", storeOp: "store" },
+            ],
+        });
+        pass.setPipeline(pipeline);
+        pass.setBindGroup(
+            0,
+            this.#gpu.device.createBindGroup({
+                layout: entry.bindGroupLayout,
+                entries: [],
+            }),
+        );
+        pass.setBindGroup(1, this.#vertexBindGroup(null, [1, 1, 0, 0]));
+        pass.setScissorRect(x, y, w, h);
+        pass.draw(6);
+        pass.end();
+        return true;
     }
 
     readPixels(): PendingRead {
@@ -603,7 +750,12 @@ export class WebGPUBackend implements Backend {
         if (!texture) {
             return;
         }
-        if (this.#encoder) {
+        // Recorded work that is not submitted yet may still use it.
+        if (
+            this.#encoder ||
+            this.#batch?.encoder ||
+            this.#commandBuffers.length > 0
+        ) {
             this.#garbage.push(texture);
         } else {
             texture.destroy();
@@ -642,6 +794,11 @@ export class WebGPUBackend implements Backend {
     }
 
     #getEncoder(): GPUCommandEncoder {
+        const batch = this.#batch;
+        if (batch) {
+            batch.encoder ??= this.#gpu.device.createCommandEncoder();
+            return batch.encoder;
+        }
         this.#encoder ??= this.#gpu.device.createCommandEncoder();
         return this.#encoder;
     }
@@ -730,7 +887,7 @@ export class WebGPUBackend implements Backend {
             module: device.createShaderModule({ code }),
             bindGroupLayout,
             pipelineLayout: device.createPipelineLayout({
-                bindGroupLayouts: [bindGroupLayout],
+                bindGroupLayouts: [bindGroupLayout, this.#gpu.vertexLayout],
             }),
             pipelines: new Map(),
             warned: new Set(),
@@ -850,6 +1007,29 @@ export class WebGPUBackend implements Backend {
         });
     }
 
+    /** Group 1: the rects behind `uvContent` and `uvSrc`, and the quad transform. */
+    #vertexBindGroup(
+        command: DrawCommand | null,
+        quad: readonly number[],
+    ): GPUBindGroup {
+        const rect = (name: string): ArrayLike<number> => {
+            const value = command?.uniforms[name]?.value;
+            return Array.isArray(value) || value instanceof Float32Array
+                ? value
+                : IDENTITY_RECT;
+        };
+        const data = new Float32Array(WGSL_VERTEX_INPUT_SIZE / 4);
+        data.set(rect("contentRectUv"), 0);
+        data.set(rect("srcRectUv"), 4);
+        data.set(quad, 8);
+        const buffer = this.#uniformBuffer(WGSL_VERTEX_INPUT_SIZE);
+        this.#gpu.device.queue.writeBuffer(buffer, 0, data);
+        return this.#gpu.device.createBindGroup({
+            layout: this.#gpu.vertexLayout,
+            entries: [{ binding: 0, resource: { buffer } }],
+        });
+    }
+
     #warnUnknownUniforms(entry: ShaderEntry, command: DrawCommand): void {
         const known = new Set<string>([
             ...(entry.bindings.uniform?.layout.fields.map((f) => f.name) ?? []),
@@ -916,6 +1096,8 @@ export class WebGPUBackend implements Backend {
             );
             this.#isLost = true;
             this.#encoder = null;
+            this.#batch = null;
+            this.#commandBuffers = [];
             this.#canvasTexture = null;
             this.#garbage = [];
             // Pipelines belong to the lost device; prepare() reports false

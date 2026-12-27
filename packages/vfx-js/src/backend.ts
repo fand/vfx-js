@@ -341,6 +341,7 @@ export interface Backend {
      * `formats` lists the target formats, one per member of a target group.
      * Use `"canvas"` for the canvas.
      * Returns true once such a draw renders. Draws skip until then.
+     * Building never blocks: WebGPU builds pipelines async, WebGL is always ready.
      */
     prepare(
         program: BackendProgram,
@@ -356,8 +357,25 @@ export interface Backend {
 
     /** Submit the frame's work. */
     endFrame(): void;
-    draw(command: DrawCommand): void;
-    clear(command: ClearCommand): void;
+
+    /**
+     * Group the draws and clears that follow, until {@link endBatch}.
+     * Batches don't nest.
+     */
+    beginBatch(): void;
+
+    /**
+     * Close the batch. With `commit` false, its draws and clears are dropped,
+     * as if they never ran. WebGL runs each call right away and can't drop them;
+     * its draws never skip, so callers only drop on WebGPU.
+     */
+    endBatch(commit: boolean): void;
+
+    /** Returns false when the draw skipped because its pipeline is not built yet. */
+    draw(command: DrawCommand): boolean;
+
+    /** Returns false when the clear skipped because its pipeline is not built yet. */
+    clear(command: ClearCommand): boolean;
 
     /**
      * Read a target's color, rows top-down.

@@ -2,8 +2,8 @@ import type { Backend, BackendProgram } from "./backend.js";
 import type { GlslVersion } from "./glsl-version.js";
 
 /**
- * VFX-instance-scoped cache of compiled GLSL programs keyed by
- * `${frag}\0${vert}\0${glslVersion}`. Lifted out of {@link EffectHost}
+ * VFX-instance-scoped cache of compiled programs: GLSL keyed by
+ * `${frag}\0${vert}\0${glslVersion}`, WGSL by its code. Lifted out of {@link EffectHost}
  * so multiple hosts (one per attached Effect instance) sharing the
  * same backend compile each unique shader triple exactly once.
  *
@@ -30,6 +30,17 @@ export class ProgramCache {
                 frag,
                 glslVersion,
             });
+            this.#programs.set(key, p);
+        }
+        return p;
+    }
+
+    /** A WGSL fragment module, run with the library's vertex stage. */
+    getWgsl(code: string): BackendProgram {
+        const key = `wgsl\0${code}`;
+        let p = this.#programs.get(key);
+        if (!p) {
+            p = this.#backend.createProgram({ language: "wgsl", frag: code });
             this.#programs.set(key, p);
         }
         return p;

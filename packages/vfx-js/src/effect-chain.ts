@@ -253,13 +253,27 @@ export class EffectChain {
         }
     }
 
-    /** One frame. No-op when `!isVisible`. */
-    run(input: ChainFrameInput): void {
+    /** Whether every pipeline the effects prepared in `init()` is built. */
+    declaredReady(): boolean {
+        let ready = true;
+        for (const host of this.#hosts) {
+            ready = host.declaredReady() && ready;
+        }
+        return ready;
+    }
+
+    /**
+     * One frame. No-op when `!isVisible`.
+     * Returns true when the frame was drawn. On WebGPU a frame is drawn whole
+     * or not at all: when a pipeline it needs is not built yet, all its draws
+     * are dropped, and the caller shows the element as plain HTML.
+     */
+    run(input: ChainFrameInput): boolean {
         if (this.#disposed) {
-            return;
+            return false;
         }
         if (!input.isVisible) {
-            return;
+            return false;
         }
 
         // Recompute the active render stages each frame so toggling
@@ -294,6 +308,18 @@ export class EffectChain {
             this.#hosts[k].setEffectDims(this.#hostEffectDims(k, input));
         }
 
+        // Route each stage first: a stage's default blend follows its output.
+        for (let k = 0; k < stageCount; k++) {
+            this.#hosts[this.#renderingIndices[k]].setOutput(
+                k === stageCount - 1
+                    ? input.finalTarget
+                    : this.#intermediates[k].rtHandle,
+            );
+        }
+        if (!this.declaredReady()) {
+            return false;
+        }
+
         // Update phase (array order). ctx.draw() is a no-op here.
         for (let i = 0; i < this.#effects.length; i++) {
             const e = this.#effects[i];
@@ -316,6 +342,29 @@ export class EffectChain {
             }
         }
 
+        const frameHosts = this.#ownedPassthroughHost
+            ? [...this.#hosts, this.#ownedPassthroughHost]
+            : this.#hosts;
+        for (const host of frameHosts) {
+            host.beginFrame();
+        }
+        this.#backend.beginBatch();
+        let drawn = false;
+        try {
+            this.#render(input, stageCount);
+            drawn = frameHosts.every((host) => !host.frameSkipped);
+        } finally {
+            this.#backend.endBatch(drawn);
+        }
+        if (!drawn) {
+            for (const host of frameHosts) {
+                host.undoFrameSwaps();
+            }
+        }
+        return drawn;
+    }
+
+    #render(input: ChainFrameInput, stageCount: number): void {
         // No rendering effects: passthrough copy.
         // Reuse `#hosts[0]` if any; otherwise fall back to the
         // chain-owned `#ownedPassthroughHost` (effects is empty).
@@ -681,9 +730,12 @@ export class EffectChain {
         if (current) {
             current.fb.dispose();
         }
+        // The canvas format, like the other stage outputs, so one pipeline
+        // serves a stage wherever it sits in the chain.
         const fb = this.#backend.createRenderTarget(
             bufferSize[0],
             bufferSize[1],
+            { format: "canvas" },
         );
         const rtHandle = makeEffectRenderTargetFromFb(fb);
         const texHandle = makeEffectTexture(

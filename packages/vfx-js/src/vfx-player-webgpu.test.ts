@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, test, vi } from "vitest";
 import type { Backend } from "./backend";
+import type { Effect, EffectContext, EffectRenderTarget } from "./types";
 
 let pendingBackend: {
     resolve: (b: Backend) => void;
@@ -40,14 +41,19 @@ function makeBackend(opts: { ready: (program: { code: string }) => boolean }) {
             dispose: vi.fn(),
         })),
         prepare: vi.fn((program: { code: string }) => opts.ready(program)),
-        createRenderTarget: vi.fn((width: number, height: number) => ({
-            width,
-            height,
-            format: "canvas",
-            texture: texture(),
-            setSize: vi.fn(),
-            dispose: vi.fn(),
-        })),
+        createRenderTarget: vi.fn(
+            (width: number, height: number, rtOpts?: { format?: string }) => ({
+                width,
+                height,
+                format: rtOpts?.format ?? "rgba8",
+                texture: texture(),
+                setSize: vi.fn(),
+                resolveColor: vi.fn(),
+                dispose: vi.fn(),
+            }),
+        ),
+        floatFormat: () => "rgba16f",
+        ownsTexture: () => true,
         onLost: vi.fn((cb: () => void) => {
             lostCbs.push(cb);
             return () => {};
@@ -60,11 +66,16 @@ function makeBackend(opts: { ready: (program: { code: string }) => boolean }) {
         setSize: vi.fn(),
         beginFrame: vi.fn(),
         endFrame: vi.fn(),
-        clear: vi.fn(),
-        draw: vi.fn(),
+        beginBatch: vi.fn(),
+        endBatch: vi.fn(),
+        clear: vi.fn(() => true),
+        draw: vi.fn((cmd: { program: { code: string } }) =>
+            opts.ready(cmd.program),
+        ),
         dispose: vi.fn(),
     } as unknown as Backend & {
         draw: ReturnType<typeof vi.fn>;
+        endBatch: ReturnType<typeof vi.fn>;
         dispose: ReturnType<typeof vi.fn>;
         lose: () => void;
     };
@@ -154,14 +165,11 @@ describe("VFXPlayer on an async backend", () => {
         expect(el.style.opacity).toBe("0");
     });
 
-    test("rejects shader presets and effects with a clear error", async () => {
+    test("rejects shader presets and GLSL with a clear error", async () => {
         const player = makePlayer();
         pendingBackend.resolve(makeBackend({ ready: () => true }));
         await expect(
             player.addElement(makeElement(), { shader: "rainbow" }),
-        ).rejects.toThrow(/\[VFX-JS\].*WebGPU/);
-        await expect(
-            player.addElement(makeElement(), { effect: {} }),
         ).rejects.toThrow(/\[VFX-JS\].*WebGPU/);
         await expect(
             player.addElement(makeElement(), { shader: [{ frag: "x" }] }),
@@ -278,5 +286,280 @@ describe("VFXPlayer on WebGPU: routing and device loss", () => {
             ["element", "target"],
             ["post", "canvas"],
         ]);
+    });
+});
+
+describe("VFXPlayer on WebGPU: effects", () => {
+    const root = document.documentElement;
+    Object.defineProperty(root, "clientWidth", {
+        value: 800,
+        configurable: true,
+    });
+    Object.defineProperty(root, "clientHeight", {
+        value: 600,
+        configurable: true,
+    });
+
+    const A = `// a\n${WGSL}`;
+    const B = `// b\n${WGSL}`;
+    const C = `// c\n${WGSL}`;
+
+    /** The WGSL modules drawn since the last call. */
+    function drawn(backend: { draw: ReturnType<typeof vi.fn> }) {
+        const codes = backend.draw.mock.calls.map(
+            ([cmd]) => cmd.program.code.split("\n")[0],
+        );
+        backend.draw.mockClear();
+        return codes;
+    }
+
+    async function setup(
+        effect: Effect | Effect[],
+        ready: (code: string) => boolean,
+        opts: Parameters<typeof makePlayer>[0] = {},
+    ) {
+        const backend = makeBackend({ ready: (p) => ready(p.code) });
+        const player = makePlayer({ scrollPadding: false, ...opts });
+        const el = makeElement();
+        const added = player.addElement(el, { effect });
+        pendingBackend.resolve(backend);
+        await added;
+        return { backend, player, el };
+    }
+
+    /** Draws A into its own target, then B to the stage output. */
+    class TwoPass implements Effect {
+        rt: EffectRenderTarget | null = null;
+        init(ctx: EffectContext) {
+            this.rt = ctx.createRenderTarget();
+        }
+        render(ctx: EffectContext) {
+            if (!this.rt) {
+                return;
+            }
+            ctx.draw({ wgsl: A, uniforms: { src: ctx.src }, target: this.rt });
+            ctx.draw({ wgsl: B, uniforms: { src: this.rt } });
+        }
+    }
+
+    test("shows the effect only once a whole frame draws", async () => {
+        let bReady = false;
+        const { backend, player, el } = await setup(
+            new TwoPass(),
+            (code) => code !== B || bReady,
+        );
+        expect(el.style.opacity).toBe("");
+        player.render();
+        expect(el.style.opacity).toBe("");
+        expect(backend.endBatch).toHaveBeenLastCalledWith(false);
+
+        bReady = true;
+        player.render();
+        expect(el.style.opacity).toBe("0");
+        expect(backend.endBatch).toHaveBeenLastCalledWith(true);
+    });
+
+    test("waits for every pipeline prepared in init()", async () => {
+        let cReady = false;
+        class Declares implements Effect {
+            init(ctx: EffectContext) {
+                ctx.prepare({ wgsl: C });
+            }
+            render(ctx: EffectContext) {
+                ctx.draw({ wgsl: A, uniforms: { src: ctx.src } });
+            }
+        }
+        const { backend, player, el } = await setup(
+            new Declares(),
+            (code) => code !== C || cReady,
+        );
+        player.render();
+        expect(drawn(backend)).toEqual([]);
+        expect(el.style.opacity).toBe("");
+
+        cReady = true;
+        player.render();
+        expect(drawn(backend)).toEqual(["// a"]);
+        expect(el.style.opacity).toBe("0");
+    });
+
+    test("waits for the stage output's blend where the stage draws, then builds the other", async () => {
+        let ready = false;
+        class Declares implements Effect {
+            init(ctx: EffectContext) {
+                ctx.prepare({ wgsl: C });
+            }
+            render(ctx: EffectContext) {
+                ctx.draw({ wgsl: C, uniforms: { src: ctx.src } });
+            }
+        }
+        const { backend, player } = await setup(new Declares(), () => ready);
+        const prepare = backend.prepare as ReturnType<typeof vi.fn>;
+        const blendsOfC = () =>
+            prepare.mock.calls
+                .filter(([p]) => p.code === C)
+                .map(([, blend, formats]) => `${blend}:${formats.join()}`);
+        player.render();
+        // Drawn to the canvas: only the premultiplied pipeline is needed.
+        expect(new Set(blendsOfC())).toEqual(new Set(["premultiplied:canvas"]));
+
+        ready = true;
+        prepare.mockClear();
+        player.render();
+        expect(blendsOfC()).toContain("none:canvas");
+    });
+
+    test("a runtime switch keeps the old pipeline until the new one is ready", async () => {
+        let bReady = false;
+        class Switches implements Effect {
+            current = A;
+            next: string | null = null;
+            update(ctx: EffectContext) {
+                if (this.next && ctx.prepare({ wgsl: this.next })) {
+                    this.current = this.next;
+                    this.next = null;
+                }
+            }
+            render(ctx: EffectContext) {
+                ctx.draw({ wgsl: this.current, uniforms: { src: ctx.src } });
+            }
+        }
+        const effect = new Switches();
+        const { backend, player, el } = await setup(
+            effect,
+            (code) => code !== B || bReady,
+        );
+        player.render();
+        expect(drawn(backend)).toEqual(["// a"]);
+
+        effect.next = B;
+        player.render();
+        expect(drawn(backend)).toEqual(["// a"]);
+        expect(el.style.opacity).toBe("0");
+
+        bReady = true;
+        player.render();
+        expect(drawn(backend)).toEqual(["// b"]);
+    });
+
+    test("undoes persistent swaps of a dropped frame", async () => {
+        let bReady = false;
+        const reads: unknown[] = [];
+        class Feedback implements Effect {
+            buf: EffectRenderTarget | null = null;
+            init(ctx: EffectContext) {
+                this.buf = ctx.createRenderTarget({ persistent: true });
+            }
+            render(ctx: EffectContext) {
+                if (!this.buf) {
+                    return;
+                }
+                ctx.draw({
+                    wgsl: A,
+                    uniforms: { src: ctx.src, prev: this.buf },
+                    target: this.buf,
+                });
+                ctx.draw({ wgsl: B, uniforms: { src: this.buf } });
+            }
+        }
+        const { backend, player } = await setup(
+            new Feedback(),
+            (code) => code !== B || bReady,
+        );
+        backend.draw.mockImplementation(
+            (cmd: {
+                program: { code: string };
+                uniforms: Record<string, { value: unknown }>;
+            }) => {
+                if (cmd.program.code === A) {
+                    reads.push(cmd.uniforms.prev.value);
+                }
+                return cmd.program.code !== B || bReady;
+            },
+        );
+        player.render();
+        player.render();
+        bReady = true;
+        player.render();
+        player.render();
+        // Dropped frames read the same side; drawn frames alternate.
+        expect(reads[0]).toBe(reads[1]);
+        expect(reads[1]).toBe(reads[2]);
+        expect(reads[3]).not.toBe(reads[2]);
+    });
+
+    test("after a device loss the element shows as HTML until rebuilt", async () => {
+        let ready = true;
+        const { backend, player, el } = await setup(new TwoPass(), () => ready);
+        player.render();
+        expect(el.style.opacity).toBe("0");
+
+        ready = false;
+        backend.lose();
+        expect(el.style.opacity).toBe("1");
+        player.render();
+        expect(el.style.opacity).toBe("1");
+
+        ready = true;
+        player.render();
+        expect(el.style.opacity).toBe("0");
+    });
+
+    test("a post-effect chain falls back to a plain copy while it builds", async () => {
+        let bReady = false;
+        const backend = makeBackend({
+            ready: (p) => p.code !== B || bReady,
+        });
+        const player = makePlayer({
+            scrollPadding: false,
+            postEffect: { effect: new TwoPass() },
+        });
+        const el = makeElement();
+        const added = player.addElement(el, { shader: [{ wgsl: C }] });
+        pendingBackend.resolve(backend);
+        await added;
+        await Promise.resolve();
+        player.render();
+        const codes = drawn(backend);
+        expect(codes).toContain("// a");
+        // The scene reaches the canvas through the copy pass.
+        expect(codes.at(-1)).not.toBe("// b");
+        expect(backend.endBatch).toHaveBeenLastCalledWith(false);
+
+        bReady = true;
+        player.render();
+        expect(drawn(backend).at(-1)).toBe("// b");
+    });
+
+    test("exposes the backend; ctx.gl throws but spreads", async () => {
+        let ctx: EffectContext | undefined;
+        await setup(
+            {
+                init(c: EffectContext) {
+                    ctx = c;
+                },
+            },
+            () => true,
+        );
+        expect(ctx?.backend).toBe("webgpu");
+        expect(() => ctx?.gl).toThrow(/only available on the WebGL backend/);
+        expect(() => ({ ...ctx })).not.toThrow();
+    });
+
+    test("a GLSL-only effect fails with a clear error", async () => {
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+        const { player, el } = await setup(
+            {
+                render(ctx: EffectContext) {
+                    ctx.draw({ frag: "void main(){}" });
+                },
+            },
+            () => true,
+        );
+        player.render();
+        expect(String(warn.mock.calls[0]?.[1])).toMatch(/needs `wgsl`/);
+        // As on WebGL, a render() that throws falls back to a plain copy.
+        expect(el.style.opacity).toBe("0");
+        warn.mockRestore();
     });
 });

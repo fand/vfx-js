@@ -951,8 +951,44 @@ export type EffectClearOpts = {
 };
 
 export type EffectDrawOpts = {
-    frag: string;
+    /**
+     * Fragment shader (GLSL), used by the WebGL backend.
+     * Optional when only `wgsl` is given.
+     *
+     * The default vertex shader gives it three varyings, all running 0 to 1
+     * with y = 0 at the bottom (GL convention):
+     * - `uv`: over the whole destination buffer (content + pad).
+     * - `uvContent`: over the element; outside 0..1 is the pad.
+     * - `uvSrc`: over the source buffer.
+     */
+    frag?: string;
+
+    /** Vertex shader (GLSL). Omit for the default one. WebGL only. */
     vert?: string;
+
+    /**
+     * Fragment shader (WGSL), used by the `"webgpu"` backend.
+     * Give both `frag` and `wgsl` to run on either backend.
+     * Each backend throws when its language is missing.
+     *
+     * Write a complete module with one `@fragment` entry point.
+     * VFX-JS supplies the vertex stage, which passes these inputs,
+     * all running 0 to 1 with y = 0 at the top:
+     * - `@location(0) uv`: over the whole destination buffer (content + pad).
+     * - `@location(1) uvContent`: over the element; outside 0..1 is the pad.
+     * - `@location(2) uvSrc`: over the source buffer.
+     *
+     * `@builtin(position)` is in target pixels, y = 0 at the top.
+     * Bindings follow {@link VFXPass.wgsl}: one uniform struct at group 0,
+     * filled by field name (`contentRectUv` and `srcRectUv` included),
+     * and a texture `<name>` read with the sampler `<name>Sampler`.
+     * Group 1 belongs to VFX-JS.
+     *
+     * Call `fwidth`, `dpdx` and `dpdy` only outside branches and loops.
+     *
+     * @experimental
+     */
+    wgsl?: string;
 
     /** Default: `ctx.quad`. */
     geometry?: EffectQuad | EffectGeometry;
@@ -1014,6 +1050,12 @@ export type EffectDrawOpts = {
      */
     cull?: EffectCullMode;
 };
+
+/**
+ * What {@link EffectContext.prepare} needs to build a draw's pipeline:
+ * a draw without its uniforms.
+ */
+export type EffectPrepareOpts = Omit<EffectDrawOpts, "uniforms" | "swap">;
 
 export type EffectBlitOpts = {
     /**
@@ -1093,6 +1135,52 @@ export type EffectContext = {
 
     /** Default fullscreen quad (NDC -1..1), mapped to the target's viewport. */
     readonly quad: EffectQuad;
+
+    /**
+     * The backend this effect runs on, as picked with `new VFX({ backend })`.
+     * Use it to pass values in the space each shader language expects,
+     * or to skip `ctx.gl` work on WebGPU.
+     */
+    readonly backend: "webgl" | "webgpu";
+
+    /**
+     * Start building the pipeline a draw needs, and tell whether it is ready.
+     * Pass the draw's options without `uniforms`.
+     * The target's format comes from `target`; omit it for the stage's output.
+     * For the stage's output the answer is for where the stage draws now
+     * (the canvas, or the next stage).
+     *
+     * On WebGPU, pipelines build in the background, so the page never freezes.
+     * - Called in `init()`: the effect does not appear until every pipeline
+     *   prepared there is ready. The element shows as plain HTML until then.
+     * - Called later: it only starts the build. To switch shaders without a gap,
+     *   keep drawing with the old one until `prepare()` returns `true`.
+     *
+     * A draw whose pipeline is not ready yet is not drawn,
+     * and neither is the rest of the element's effect chain in that frame:
+     * the element shows as plain HTML instead.
+     * Preparing in `init()` avoids that blink.
+     *
+     * On WebGL it always returns `true`.
+     *
+     * @example
+     * ```ts
+     * init(ctx) {
+     *     this.rt = ctx.createRenderTarget({ float: true });
+     *     ctx.prepare({ frag: BLUR, wgsl: BLUR_WGSL, target: this.rt });
+     *     ctx.prepare({ frag: FRAG, wgsl: WGSL });
+     * }
+     * update(ctx) {
+     *     if (this.next && ctx.prepare({ wgsl: this.next })) {
+     *         this.current = this.next;
+     *         this.next = undefined;
+     *     }
+     * }
+     * ```
+     *
+     * @experimental
+     */
+    prepare(opts: EffectPrepareOpts): boolean;
 
     /** Allocate a render target. */
     createRenderTarget(opts?: EffectRenderTargetOpts): EffectRenderTarget;
@@ -1242,6 +1330,8 @@ export type EffectContext = {
      * If you change any of this, call {@link EffectContext.resetState}
      * when you are done: before the next `ctx.draw()` / `ctx.blit()` /
      * `ctx.clear()`, and before `render()` returns.
+     *
+     * Reading it throws on the WebGPU backend. Check {@link EffectContext.backend} first.
      */
     readonly gl: WebGL2RenderingContext;
 

@@ -108,14 +108,43 @@ Done:
 
 ### PR 3: Effect API on WebGPU, port of all effects and presets
 
-Effect API:
+Effect API, step 1 (done): fullscreen-quad effects on WebGPU.
 
-- An effect declares its pipelines in `init()`.
-  The host builds them with `createRenderPipelineAsync`.
-- Until all of them are ready, the host skips the effect and shows the original element.
-- An effect that switches shaders at runtime keeps drawing with the old pipeline until the new one is ready.
+- `EffectDrawOpts` takes `wgsl` next to `frag` and `vert`, the same shape as `VFXPass`. `frag` is optional.
+  An effect that gives both runs on both backends. Each backend throws when its language is missing.
+- WGSL follows the shader path: one uniform struct at group 0 filled by name, `<name>` with `<name>Sampler`.
+  The library vertex stage gives `@location(0) uv`, `@location(1) uvContent`, `@location(2) uvSrc`, all top-left.
+  It reads `contentRectUv` and `srcRectUv` from its own uniform at group 1, so group 1 belongs to the library.
+  The shader path uses the same vertex stage with identity rects.
+- `ctx.prepare(opts)` takes a draw without uniforms (`EffectPrepareOpts`) and returns whether its pipeline is built.
+  - Pipeline identity is the program, blend and target format(s). The format comes from `target`: a user target gives its own; the stage output is always `"canvas"`. Chain buffers between stages use the canvas format too, so a stage needs one format wherever it sits.
+  - The stage output's default blend depends on the stage (`"premultiplied"` on the canvas, `"none"` elsewhere). `prepare()` without `blend` builds the one for where the stage draws now. Once it is built, the other one builds next, so a post effect turning on finds it ready.
+  - Called in `init()`, it declares the pipeline. The chain runs no effect until every declared pipeline is ready for the current routing; the element shows as HTML.
+  - Called later, it only starts the build. An effect that switches shaders keeps drawing with the old one until `prepare()` of the new one returns true.
+  - On WebGL it returns true and compiles nothing, so WebGL timing does not change.
+- A chain frame is drawn whole or not at all. The backend has `beginBatch()` / `endBatch(commit)`, and `draw()` / `clear()` return false when their pipeline is not built.
+  WebGPU records the chain's frame in its own command encoder and drops it when a draw skipped. The host undoes that frame's persistent swaps.
+  The element then shows as HTML (`pendingOpacity`), and hides again on the next drawn frame. On WebGL nothing skips, and elements hide at `add()` as before.
+- A post-effect chain only takes over once its declared pipelines are ready. A frame it can't draw copies the scene to the canvas instead.
+- Device loss: chains show as HTML like shader elements; draws skip until the pipelines are built again.
+- `ctx.backend` is `"webgl"` or `"webgpu"`. Effects need it to pass y in the space each language expects (`ctx.mouse` as uv).
+- `ctx.gl` keeps its type. On WebGPU it is a non-enumerable getter that throws, so GLSL effects compile unchanged and spreading the context still works.
+- `ctx.device` is not exposed yet. It changes on every device loss, and effects have no way to encode into the frame's command encoder. Decide with compute shaders.
+- WebGPU snaps effect viewports to integers the way WebGL does (it truncates the bottom-left rect), so both backends cover the same pixels.
+  A viewport past the target is clipped, and the vertex stage stretches the quad so the visible part maps as before.
+- Clearing part of a target (`ctx.clear()` on a stage output) draws with a clear pipeline.
+- Not on WebGPU yet, each throws a `[VFX-JS]` error: `vert`, custom geometry, depth, cull, several targets, mipmaps, MSAA, `readPixels`, `ctx.gl`, `wrapTexture(WebGLTexture)`, transitions, capture.
+- Ported with hand-written WGSL next to the GLSL: `DuotoneEffect`, `ChromaticEffect`, `BloomEffect` (with the shared pyramid upsample), `FluidEffect`.
+  WGSL uses top-left space; Fluid only needs the mouse in top-left uv because each sim step is mirror-symmetric.
+  Effects whose noise or hash depends on absolute y (`RgbShiftEffect`, `VoronoiEffect`) would draw a mirrored pattern in native top-left WGSL. They wait for the naga build, which makes both backends draw the WGSL picture.
+- Measured (M4 Max, Chrome headless on Metal): a deliberately heavy effect builds for 3.6 s with no rAF gap over one frame, and the element shows as HTML until it is ready.
+  A blend state about doubles the build time of the same pipeline in Chrome (1.6 s without blending in a bare page).
+  A 240 KB WGSL module costs one 150 ms gap when it is created, in a bare page too.
+
+Effect API, next steps:
+
 - `@vertex` in the `wgsl` module, custom geometry, depth, cull, several targets, mipmaps and `readPixels` on WebGPU.
-- `ctx.device` sits next to `ctx.gl` for low-level work.
+- `ctx.device` for low-level work.
 - Check Safari 26 before this API is fixed.
 
 Build:

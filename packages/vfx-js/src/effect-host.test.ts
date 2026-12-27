@@ -2483,3 +2483,28 @@ describe("EffectHost.readPixels", () => {
         expect(pixelReads).toHaveLength(2);
     });
 });
+
+describe("EffectHost on WebGL: prepare and backend", () => {
+    it("prepare is always ready and compiles nothing", () => {
+        const { host } = makeHost();
+        host.setPhase("init");
+        expect(host.ctx.prepare({ frag: "void main(){}", wgsl: "x" })).toBe(
+            true,
+        );
+        expect(host.declaredReady()).toBe(true);
+        expect(programs).toHaveLength(0);
+    });
+
+    it("throws when GLSL is missing", () => {
+        const { host } = makeHost();
+        expect(() => host.ctx.prepare({ wgsl: "x" })).toThrow(/needs `frag`/);
+        host.setPhase("render");
+        expect(() => host.ctx.draw({ wgsl: "x" })).toThrow(/needs `frag`/);
+    });
+
+    it("reports the backend and keeps ctx.gl a plain property", () => {
+        const { host, glCtx } = makeHost();
+        expect(host.ctx.backend).toBe("webgl");
+        expect({ ...host.ctx }.gl).toBe(glCtx.gl);
+    });
+});

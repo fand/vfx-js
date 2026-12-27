@@ -204,11 +204,13 @@ Always declare `#version 300 es` in `ctx.draw` shaders.
 | `dims` | Sizes: `elementPixel`, `canvasPixel`, `pixelRatio`, `contentRect`, `srcRect`, `canvasRect`. |
 | `createRenderTarget(opts)` | `{ size?, float?, format?, persistent?, wrap?, filter?, mipmap?, depth?, samples? }`. `format` is `"rgba8" \| "r16f" \| "rg16f" \| "rgba16f" \| "rgba32f" \| "rg32f"` and overrides `float`. Call in `init`. |
 | `wrapTexture(source, opts)` | Wrap an image, canvas, video or `WebGLTexture`. Call in `init`. With `autoUpdate: false`, call `tex.update()` after the source changes. |
-| `draw(opts)` | `{ frag, vert?, geometry?, uniforms?, target?, blend?, swap?, depthTest?, depthFunc?, depthWrite?, cull? }`. `target` can be an array to write several targets in one draw. |
+| `draw(opts)` | `{ frag?, wgsl?, vert?, geometry?, uniforms?, target?, blend?, swap?, depthTest?, depthFunc?, depthWrite?, cull? }`. `frag` is GLSL (WebGL), `wgsl` is WGSL (WebGPU). `target` can be an array to write several targets in one draw. |
+| `prepare(opts)` | `EffectPrepareOpts`: the draw options without `uniforms` / `swap`. Starts building the pipeline and returns `true` once it is ready. Pipelines prepared in `init` must all be ready before the effect shows. Always `true` on WebGL. See [WebGPU](#webgpu). |
+| `backend` | `"webgl"` or `"webgpu"`. |
 | `blit(source, target?)` | Copy a texture into a target. |
 | `clear(target?, opts?)` | Clear a render target. `opts: EffectClearOpts` is `{ color?, depth? }`, both default `true`. |
 | `readPixels(target)` | Read a render target back to the CPU, async (no GPU stall). Resolves with a `Uint8Array` (8-bit) or `Float32Array` (float formats), RGBA (also for R/RG formats), premultiplied, rows top-down (like `ImageData`). Resolves MSAA targets and reads the side last written of a `persistent` one. |
-| `gl` | Raw `WebGL2RenderingContext`. |
+| `gl` | Raw `WebGL2RenderingContext`. Reading it throws on WebGPU: check `ctx.backend` first. |
 | `resetState()` | Restore the GL state VFX-JS assumes after raw `ctx.gl` calls. Write-only, no queries. |
 
 ### Two passes
@@ -380,6 +382,54 @@ page.dispose();      // free it and restore the element
 - The texture belongs to its `VFX`; drawing it in another instance throws.
 - For a `position: fixed` target (e.g. a minimap), draw it with its own `new VFX({ scrollPadding: false })`. With scroll padding the canvas moves with the page and a fixed drawing lags on scroll. Capture the source in that instance too: capture draws nothing, and the texture only works in its own instance.
 - To map `rect` in a post effect, add the scroll padding: the canvas is the viewport plus the same padding on each side, so `pad = (ctx.dims.canvas - [clientWidth, clientHeight]) / 2` with the size of `document.documentElement`, and the canvas position is `rect.xy + pad` (CSS px, top-left origin).
+
+### WebGPU
+
+Experimental: `new VFX({ backend: "webgpu" })`.
+An effect runs on WebGPU when every draw has `wgsl`. Give both `frag` and `wgsl` to run on both backends.
+Each backend throws when its language is missing.
+
+```ts
+const WGSL = /* wgsl */ `
+struct Uniforms { strength: f32 };
+@group(0) @binding(0) var<uniform> u: Uniforms;
+@group(0) @binding(1) var src: texture_2d<f32>;
+@group(0) @binding(2) var srcSampler: sampler;
+
+@fragment
+fn main(@location(2) uvSrc: vec2f) -> @location(0) vec4f {
+    let c = textureSample(src, srcSampler, uvSrc);
+    let gray = dot(c.rgb, vec3f(0.299, 0.587, 0.114));
+    return vec4f(mix(c.rgb, vec3f(gray), u.strength), c.a);
+}
+`;
+
+class DesaturateEffect implements Effect {
+    constructor(public strength = 1) {}
+
+    init(ctx: EffectContext) {
+        ctx.prepare({ frag: FRAG, wgsl: WGSL });
+    }
+
+    render(ctx: EffectContext) {
+        ctx.draw({
+            frag: FRAG,
+            wgsl: WGSL,
+            uniforms: { src: ctx.src, strength: this.strength },
+        });
+    }
+}
+```
+
+- WGSL is a complete module with one `@fragment` entry point. VFX-JS supplies the vertex stage.
+- Inputs, all 0..1 with y = 0 at the top: `@location(0) uv`, `@location(1) uvContent`, `@location(2) uvSrc`. `@builtin(position)` is in target px from the top.
+- Uniforms: one struct as `var<uniform>` at group 0, filled by field name (`contentRectUv` and `srcRectUv` too). A texture `<name>` needs a sampler `<name>Sampler`. Group 1 is reserved.
+- Top-left everywhere: pass `ctx.mouse[1] / dims.elementPixel[1]` to WGSL, `1 - ...` to GLSL. Branch on `ctx.backend`.
+- Call `fwidth`, `dpdx`, `dpdy` only outside branches and loops.
+- Pipelines build in the background, so the page never freezes. Until the effect can draw a whole frame, the element shows as plain HTML. A frame where any draw is not ready is dropped whole.
+- Prepare every pipeline in `init` with `ctx.prepare()`: the effect then appears with all of them. To switch shaders later without a blink, keep drawing the old one until `ctx.prepare(next)` returns `true`.
+- Not on WebGPU yet (throws a `[VFX-JS]` error): `vert`, custom `geometry`, depth and cull, several targets in one draw, `mipmap`, `depth` and `samples: 4` targets, `readPixels`, `ctx.gl`, `wrapTexture(WebGLTexture)`, transitions, `capture()`.
+- `BloomEffect`, `ChromaticEffect`, `DuotoneEffect` and `FluidEffect` run on WebGPU.
 
 ### Rules
 

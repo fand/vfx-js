@@ -19,6 +19,14 @@ float bloomKnee(float br, float threshold, float knee) {
 }
 `;
 
+export const WGSL_BLOOM_KNEE = /* wgsl */ `
+fn bloomKnee(br: f32, threshold: f32, knee: f32) -> f32 {
+    var rq = clamp(br - threshold + knee, 0.0, 2.0 * knee);
+    rq = rq * rq / (4.0 * knee + 1e-4);
+    return max(rq, br - threshold) / max(br, 1e-4);
+}
+`;
+
 // 3×3 tent upsample of the smaller level, added to the larger one:
 // srcLarge × weightLarge + tent(srcSmall) × weightSmall.
 export const FRAG_BLOOM_UPSAMPLE = `#version 300 es
@@ -45,6 +53,40 @@ void main() {
     sum += texture(srcSmall, uv + vec2( t.x,  t.y)) * 1.0;
     sum *= (1.0 / 16.0);
     outColor = texture(srcLarge, uv) * weightLarge + sum * weightSmall;
+}
+`;
+
+export const WGSL_BLOOM_UPSAMPLE = /* wgsl */ `
+struct Uniforms {
+    texelSize: vec2f,
+    weightLarge: f32,
+    weightSmall: f32,
+};
+@group(0) @binding(0) var<uniform> u: Uniforms;
+@group(0) @binding(1) var srcSmall: texture_2d<f32>;
+@group(0) @binding(2) var srcSmallSampler: sampler;
+@group(0) @binding(3) var srcLarge: texture_2d<f32>;
+@group(0) @binding(4) var srcLargeSampler: sampler;
+
+fn small(uv: vec2f) -> vec4f {
+    return textureSample(srcSmall, srcSmallSampler, uv);
+}
+
+@fragment
+fn main(@location(0) uv: vec2f) -> @location(0) vec4f {
+    let t = u.texelSize;
+    var sum = vec4f(0.0);
+    sum += small(uv + vec2f(-t.x, -t.y)) * 1.0;
+    sum += small(uv + vec2f( 0.0, -t.y)) * 2.0;
+    sum += small(uv + vec2f( t.x, -t.y)) * 1.0;
+    sum += small(uv + vec2f(-t.x,  0.0)) * 2.0;
+    sum += small(uv                    ) * 4.0;
+    sum += small(uv + vec2f( t.x,  0.0)) * 2.0;
+    sum += small(uv + vec2f(-t.x,  t.y)) * 1.0;
+    sum += small(uv + vec2f( 0.0,  t.y)) * 2.0;
+    sum += small(uv + vec2f( t.x,  t.y)) * 1.0;
+    sum *= 1.0 / 16.0;
+    return textureSample(srcLarge, srcLargeSampler, uv) * u.weightLarge + sum * u.weightSmall;
 }
 `;
 
@@ -123,6 +165,7 @@ export function upsampleBloomPyramid(
     for (let i = n - 2; i >= 0; i--) {
         ctx.draw({
             frag: FRAG_BLOOM_UPSAMPLE,
+            wgsl: WGSL_BLOOM_UPSAMPLE,
             uniforms: {
                 srcSmall: small,
                 srcLarge: p.down[i],

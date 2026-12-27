@@ -1,6 +1,7 @@
 import { Backbuffer } from "./backbuffer.js";
 import type {
     Backend,
+    BackendGeometry,
     BackendProgram,
     BackendRenderTarget,
     BackendTargetGroup,
@@ -9,6 +10,7 @@ import type {
     DrawState,
     PendingRead,
     PixelRect,
+    TargetFormat,
     TextureWrap,
     Uniform,
     Uniforms,
@@ -30,6 +32,7 @@ import type {
     EffectDims,
     EffectDrawOpts,
     EffectGeometry,
+    EffectPrepareOpts,
     EffectRenderTarget,
     EffectRenderTargetOpts,
     EffectTexture,
@@ -40,6 +43,10 @@ import type {
     EffectUniformValue,
     EffectVFXProps,
 } from "./types.js";
+import {
+    WGSL_BLIT_FRAGMENT,
+    WGSL_PASSTHROUGH_FRAGMENT,
+} from "./webgpu/shaders.js";
 
 // ---------------------------------------------------------------------------
 // Internal resolver shapes — hidden from the public EffectTexture /
@@ -112,6 +119,27 @@ function isTargetList(
     target: EffectDrawOpts["target"],
 ): target is readonly EffectRenderTarget[] {
     return Array.isArray(target);
+}
+
+function unsupportedOnWebGPU(feature: string): Error {
+    return new Error(
+        `[VFX-JS] ${feature} is not supported on the WebGPU backend yet.`,
+    );
+}
+
+/**
+ * A pipeline an effect prepared in `init()`.
+ * `blend: null` takes the stage output's default, which depends on where the
+ * stage sits: `"premultiplied"` on the canvas, `"none"` elsewhere.
+ */
+type DeclaredPipeline = {
+    program: BackendProgram;
+    blend: BlendMode | null;
+    format: TargetFormat;
+};
+
+function stageBlend(output: EffectRenderTarget | null): BlendMode {
+    return output === null ? "premultiplied" : "none";
 }
 
 const UV_FLIP = { height: 1 };
@@ -314,6 +342,15 @@ export class EffectHost {
     #multiFramebuffers = new Map<string, BackendTargetGroup>();
     #dims: HostFrameDims;
 
+    /** Pipelines prepared in `init()`: the effect waits for all of them. */
+    #declared: DeclaredPipeline[] = [];
+
+    /** A draw or clear of this frame skipped: its pipeline is not built yet. */
+    #frameSkipped = false;
+
+    /** Persistent targets swapped this frame, to undo when the frame is dropped. */
+    #frameSwaps: (() => void)[] = [];
+
     /**
      * Same object as `this.ctx`, typed as mutable for internal frame
      * updates. The chain writes to fields here; user effects see the
@@ -352,7 +389,7 @@ export class EffectHost {
             srcRect: [0, 0, 1, 1],
             canvasRect: [0, 0, 1, 1],
         };
-        const ctx: EffectContext = {
+        const ctx: Omit<EffectContext, "gl"> = {
             time: 0,
             deltaTime: 0,
             pixelRatio,
@@ -370,8 +407,8 @@ export class EffectHost {
             vfxProps: initialVfxProps,
             dims: initialDims,
             quad: EFFECT_QUAD_TOKEN,
-            // Public API is WebGL-only for now.
-            gl: backend.webgl?.gl as WebGL2RenderingContext,
+            backend: backend.shaderLanguage === "wgsl" ? "webgpu" : "webgl",
+            prepare: (opts) => this.#prepare(opts),
             createRenderTarget: (opts) => this.#createRenderTarget(opts),
             releaseGeometry: (geo) => this.#geometries.release(geo),
             wrapTexture: (source, opts) => this.#wrapTexture(source, opts),
@@ -386,6 +423,19 @@ export class EffectHost {
                 return unsub;
             },
         };
+        const webgl = backend.webgl;
+        if (webgl) {
+            (ctx as Mutable<EffectContext>).gl = webgl.gl;
+        } else {
+            // Not enumerable, so spreading the context does not throw.
+            Object.defineProperty(ctx, "gl", {
+                get() {
+                    throw new Error(
+                        "[VFX-JS] ctx.gl is only available on the WebGL backend. Check ctx.backend first.",
+                    );
+                },
+            });
+        }
         this.#mutCtx = ctx as Mutable<EffectContext>;
     }
 
@@ -451,6 +501,47 @@ export class EffectHost {
         this.#mutCtx.target = output;
     }
 
+    /**
+     * Whether every pipeline prepared in `init()` is built, for the stage's
+     * current output. Asks for all of them, so they build again after a
+     * device loss.
+     */
+    declaredReady(): boolean {
+        let ready = true;
+        const output = this.#mutCtx.target;
+        for (const d of this.#declared) {
+            const blend = d.blend ?? stageBlend(output);
+            const built = this.#backend.prepare(d.program, blend, [d.format]);
+            if (built && d.blend === null) {
+                // Build the other routing next, so moving the stage
+                // (a post effect turning on) does not wait.
+                const other = blend === "none" ? "premultiplied" : "none";
+                this.#backend.prepare(d.program, other, [d.format]);
+            }
+            ready = built && ready;
+        }
+        return ready;
+    }
+
+    /** Start recording what this frame's draws need, before the render phase. */
+    beginFrame(): void {
+        this.#frameSkipped = false;
+        this.#frameSwaps = [];
+    }
+
+    /** True when a draw or clear of this frame skipped. */
+    get frameSkipped(): boolean {
+        return this.#frameSkipped;
+    }
+
+    /** Swap back the persistent targets of a frame that was dropped. */
+    undoFrameSwaps(): void {
+        for (const swap of this.#frameSwaps.reverse()) {
+            swap();
+        }
+        this.#frameSwaps = [];
+    }
+
     // -- internal passthrough pass (used by chain for stageCount=0 / fallback)
 
     /**
@@ -476,6 +567,7 @@ export class EffectHost {
                     : PASSTHROUGH_FRAG_300;
             this.#doDraw({
                 frag,
+                wgsl: WGSL_PASSTHROUGH_FRAGMENT,
                 uniforms: { src },
                 target,
             });
@@ -488,7 +580,7 @@ export class EffectHost {
 
     /** Clears the given RT with `(0, 0, 0, 0)`. Device-px target. */
     clearRt(rt: EffectRenderTarget): void {
-        this.#backend.clear({
+        this.#submitClear({
             target: resolveRt(rt).getWriteFbo(),
             color: true,
             depth: false,
@@ -868,6 +960,7 @@ export class EffectHost {
                 : BLIT_FRAG_300;
         this.#doDraw({
             frag,
+            wgsl: WGSL_BLIT_FRAGMENT,
             uniforms: { src: source },
             target,
             blend: opts?.blend,
@@ -904,7 +997,7 @@ export class EffectHost {
         if (isStageOutput || resolver === null) {
             // Stage output (canvas or intermediate RT). Scissor to this
             // stage's viewport so we don't wipe neighbors sharing the FB.
-            this.#backend.clear({
+            this.#submitClear({
                 target: resolver === null ? null : resolver.getWriteFbo(),
                 color,
                 depth,
@@ -916,7 +1009,7 @@ export class EffectHost {
         // User RT: clear the whole buffer. Zero both sides of a ping-pong
         // so the next read side is cleared too.
         const clearWrite = () => {
-            this.#backend.clear({
+            this.#submitClear({
                 target: resolver.getWriteFbo(),
                 color,
                 depth,
@@ -946,7 +1039,83 @@ export class EffectHost {
         console.warn(message);
     }
 
-    #getProgram(opts: EffectDrawOpts): BackendProgram {
+    #submitClear(command: Parameters<Backend["clear"]>[0]): void {
+        if (this.#backend.clear(command) === false) {
+            this.#frameSkipped = true;
+        }
+    }
+
+    // -- prepare ------------------------------------------------------------
+
+    #prepare(opts: EffectPrepareOpts): boolean {
+        if (this.#phase === "disposed") {
+            return false;
+        }
+        if (this.#backend.shaderLanguage === "glsl") {
+            this.#glslOf(opts);
+            return true;
+        }
+        const program = this.#getProgram(opts);
+        const target = isTargetList(opts.target) ? opts.target[0] : opts.target;
+        const isStageOutput =
+            target === undefined ||
+            target === null ||
+            target === this.#mutCtx.target;
+        // Stage outputs (canvas, post-effect input, chain buffers) all use
+        // the canvas format. Their default blend follows the stage's output.
+        const format: TargetFormat = isStageOutput
+            ? "canvas"
+            : resolveRt(target).getWriteFbo().format;
+        const blend = opts.blend ?? (isStageOutput ? null : "none");
+        if (this.#phase === "init") {
+            this.#declared.push({ program, blend, format });
+        }
+        return this.#backend.prepare(
+            program,
+            blend ?? stageBlend(this.#mutCtx.target),
+            [format],
+        );
+    }
+
+    #glslOf(opts: EffectPrepareOpts): string {
+        if (opts.frag === undefined) {
+            throw new Error(
+                "[VFX-JS] The WebGL backend needs `frag` (GLSL) in ctx.draw(). Give both `frag` and `wgsl` to run on either backend.",
+            );
+        }
+        return opts.frag;
+    }
+
+    #wgslOf(opts: EffectPrepareOpts): string {
+        if (opts.wgsl === undefined) {
+            throw new Error(
+                "[VFX-JS] The WebGPU backend needs `wgsl` in ctx.draw(). Give both `frag` and `wgsl` to run on either backend.",
+            );
+        }
+        if (opts.vert !== undefined) {
+            throw unsupportedOnWebGPU("`vert` in ctx.draw()");
+        }
+        if (opts.geometry !== undefined && !isEffectQuad(opts.geometry)) {
+            throw unsupportedOnWebGPU("Custom `geometry` in ctx.draw()");
+        }
+        if (
+            opts.depthTest ||
+            opts.depthWrite ||
+            (opts.cull !== undefined && opts.cull !== "none")
+        ) {
+            throw unsupportedOnWebGPU("Depth and cull in ctx.draw()");
+        }
+        if (isTargetList(opts.target) && opts.target.length > 1) {
+            throw unsupportedOnWebGPU("Drawing to several targets");
+        }
+        return opts.wgsl;
+    }
+
+    #getProgram(opts: EffectPrepareOpts): BackendProgram {
+        if (this.#backend.shaderLanguage === "wgsl") {
+            return this.#programCache.getWgsl(this.#wgslOf(opts));
+        }
+        const frag = this.#glslOf(opts);
         const vert =
             opts.vert ??
             (this.#mutCtx.vfxProps.glslVersion === "100"
@@ -954,7 +1123,7 @@ export class EffectHost {
                 : DEFAULT_VERT_300);
         return this.#programCache.get(
             vert,
-            opts.frag,
+            frag,
             this.#mutCtx.vfxProps.glslVersion,
         );
     }
@@ -1040,6 +1209,7 @@ export class EffectHost {
         regenerateMipmaps?.();
         if (swap && opts.swap !== false) {
             swap();
+            this.#frameSwaps.push(swap);
         }
     }
 
@@ -1053,7 +1223,8 @@ export class EffectHost {
         }
         const program = this.#getProgram(opts);
         const glslVersion =
-            this.#mutCtx.vfxProps.glslVersion ?? detectGlslVersion(opts.frag);
+            this.#mutCtx.vfxProps.glslVersion ??
+            detectGlslVersion(this.#glslOf(opts));
         if (glslVersion === "100") {
             this.#warnOnce(
                 "glsl100",
@@ -1101,7 +1272,10 @@ export class EffectHost {
         }
         if (opts.swap !== false) {
             for (const resolver of resolvers) {
-                resolver.swap?.();
+                if (resolver.swap) {
+                    resolver.swap();
+                    this.#frameSwaps.push(resolver.swap);
+                }
             }
         }
     }
@@ -1196,10 +1370,16 @@ export class EffectHost {
     ): void {
         const drawState = this.#resolveDrawState(opts, hasDepth);
         const geometry = opts.geometry ?? EFFECT_QUAD_TOKEN;
-        const compiled = isEffectQuad(geometry)
-            ? this.#geometries.quad
-            : this.#geometries.resolve(geometry as EffectGeometry, program);
-        this.#backend.draw({
+        let compiled: BackendGeometry | undefined;
+        if (!isEffectQuad(geometry)) {
+            compiled = this.#geometries.resolve(
+                geometry as EffectGeometry,
+                program,
+            );
+        } else if (this.#backend.shaderLanguage === "glsl") {
+            compiled = this.#geometries.quad;
+        }
+        const drawn = this.#backend.draw({
             program,
             uniforms,
             target,
@@ -1208,6 +1388,9 @@ export class EffectHost {
             drawState,
             geometry: compiled,
         });
+        if (drawn === false) {
+            this.#frameSkipped = true;
+        }
     }
 
     /** Depth and cull state for a draw, or null when it needs none. */

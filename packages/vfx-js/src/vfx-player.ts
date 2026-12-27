@@ -260,25 +260,28 @@ export class VFXPlayer {
 
     #showPlainUntilReady(): void {
         for (const e of this.#elements) {
-            if (
-                e.chain ||
-                e.frozen ||
-                e.pendingOpacity !== undefined ||
-                e.hiddenOpacity === null ||
-                e.hiddenOpacity === undefined
-            ) {
-                continue;
-            }
-            e.pendingOpacity = e.hiddenOpacity;
-            e.element.style.setProperty(
-                "opacity",
-                e.originalOpacity.toString(),
-            );
+            this.#showPlain(e);
         }
+    }
+
+    /** Show the element as HTML until its pipelines are ready again. */
+    #showPlain(e: VFXElement): void {
+        if (
+            e.frozen ||
+            e.pendingOpacity !== undefined ||
+            e.hiddenOpacity === null ||
+            e.hiddenOpacity === undefined
+        ) {
+            return;
+        }
+        e.pendingOpacity = e.hiddenOpacity;
+        e.element.style.setProperty("opacity", e.originalOpacity.toString());
     }
 
     #initPasses(): void {
         this.#copyPass = new CopyPass(this.#backend);
+        // Start building it now: post-effect chains fall back to it.
+        this.#prepare(this.#copyPass.pass, "canvas");
         this.#initPostEffects(this.#opts.postEffects);
     }
 
@@ -785,7 +788,11 @@ export class VFXPlayer {
     // While its shaders build, the element stays visible.
     #register(elem: VFXElement, hiddenOpacity: string | null): void {
         elem.hiddenOpacity = hiddenOpacity;
-        if (this.#passesReady(elem)) {
+        // On WebGPU an effect chain is ready once it draws a whole frame.
+        const ready = elem.chain
+            ? this.#backend.shaderLanguage === "glsl"
+            : this.#passesReady(elem);
+        if (ready) {
             this.#hide(elem, hiddenOpacity);
         } else {
             elem.pendingOpacity = hiddenOpacity;
@@ -851,7 +858,6 @@ export class VFXPlayer {
         rawEffect: Effect | readonly Effect[],
         initialCapture?: OffscreenCanvas,
     ): Promise<void> {
-        this.#assertWebGL("`effect`");
         if (opts.shader !== undefined) {
             console.warn(
                 "[VFX-JS] Both `shader` and `effect` specified; `effect` takes precedence.",
@@ -1443,7 +1449,14 @@ export class VFXPlayer {
             }
 
             if (e.chain) {
-                this.#renderEffectElement(e, rect, hit, now);
+                if (this.#renderEffectElement(e, rect, hit, now)) {
+                    if (e.pendingOpacity !== undefined) {
+                        this.#hide(e, e.pendingOpacity);
+                        e.pendingOpacity = undefined;
+                    }
+                } else {
+                    this.#showPlain(e);
+                }
                 continue;
             }
 
@@ -1749,7 +1762,22 @@ export class VFXPlayer {
         // Apply post effects
         if (shouldUsePostEffect && this.#postEffectTarget) {
             if (this.#postEffectChain && this.#postEffectChainReady) {
-                this.#runPostEffectChain(viewportRect, now);
+                if (!this.#runPostEffectChain(viewportRect, now)) {
+                    // Show the scene without the post effect this frame.
+                    this.#copyPass.setUniforms(
+                        this.#postEffectTarget.texture,
+                        this.#pixelRatio,
+                        viewportRect,
+                        canvasH,
+                    );
+                    this.#render(
+                        this.#copyPass.pass,
+                        null,
+                        viewportRect,
+                        this.#copyPass.uniforms,
+                        false,
+                    );
+                }
             } else {
                 this.#renderPostEffects(viewportRect, now);
             }
@@ -1769,7 +1797,7 @@ export class VFXPlayer {
      * element and dispatches to its EffectChain.
      *
      * Hit-test is already done by the caller; `hit.isVisible === true`
-     * here.
+     * here. Returns true when the chain drew the frame.
      */
     #renderEffectElement(
         e: VFXElement,
@@ -1782,10 +1810,10 @@ export class VFXPlayer {
             leaveProgress: number;
         },
         now: number,
-    ): void {
+    ): boolean {
         const chain = e.chain;
         if (!chain) {
-            return;
+            return false;
         }
 
         const pr = this.#pixelRatio;
@@ -1832,7 +1860,7 @@ export class VFXPlayer {
                 ? makeEffectRenderTargetFromFb(this.#postEffectTarget)
                 : null;
 
-        chain.run({
+        return chain.run({
             time: now - e.startTime,
             deltaTime,
             mouse: [relMouseX * pr, relMouseY * pr],
@@ -1861,7 +1889,9 @@ export class VFXPlayer {
     #shouldUsePostEffect(): boolean {
         return (
             (this.#postEffectEntries.length > 0 && this.#postEffectsReady()) ||
-            (this.#postEffectChain !== null && this.#postEffectChainReady)
+            (this.#postEffectChain !== null &&
+                this.#postEffectChainReady &&
+                this.#postEffectChain.declaredReady())
         );
     }
 
@@ -2185,7 +2215,6 @@ export class VFXPlayer {
                 "[VFX-JS] Both `shader` and `effect` specified on post-effect; `effect` takes precedence.",
             );
         }
-        this.#assertWebGL("Post-effect `effect`");
         const effects: readonly Effect[] = Array.isArray(rawEffect)
             ? [...rawEffect]
             : [rawEffect];
@@ -2257,10 +2286,11 @@ export class VFXPlayer {
             });
     }
 
-    #runPostEffectChain(viewportRect: CanvasRect, now: number): void {
+    /** Returns true when the chain drew the frame. */
+    #runPostEffectChain(viewportRect: CanvasRect, now: number): boolean {
         const chain = this.#postEffectChain;
         if (!chain) {
-            return;
+            return false;
         }
 
         const pr = this.#pixelRatio;
@@ -2290,7 +2320,7 @@ export class VFXPlayer {
             h: viewportRect.h * pr,
         };
 
-        chain.run({
+        return chain.run({
             time: now,
             deltaTime,
             mouse: [this.#mouseX * pr, this.#mouseY * pr],
