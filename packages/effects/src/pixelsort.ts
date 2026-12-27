@@ -8,7 +8,7 @@ import type {
     EffectRenderTarget,
     EffectTexture,
 } from "@vfx-js/core";
-import { captureContent, copyRT } from "./_capture.js";
+import { captureContent, copyRT, prepareCapture } from "./_capture.js";
 
 const KEY_FUNC = `
 float key(vec3 c, int mode) {
@@ -338,6 +338,10 @@ export class PixelSortEffect implements Effect {
         // Own the tuple: the spread above shares the source array, so clone it
         // to keep in-place `range[0]` writes from leaking across instances.
         this.params.range = [...this.params.range];
+    }
+
+    init(ctx: EffectContext): void {
+        prepareCapture(ctx);
     }
 
     setParams(partial: Partial<PixelSortParams>): void {

@@ -11,7 +11,7 @@ import type {
     EffectRenderTarget,
     EffectTexture,
 } from "@vfx-js/core";
-import { captureContent } from "./_capture.js";
+import { captureContent, prepareCapture } from "./_capture.js";
 import { LOOKS } from "./_holo/data/looks.js";
 import { MATERIAL_PRESETS } from "./_holo/data/material-presets.js";
 import type { HoloSettingId } from "./_holo/data/params.js";
@@ -1159,6 +1159,7 @@ export class HoloEffect implements Effect {
     #life = 0;
 
     async init(ctx: EffectContext): Promise<void> {
+        prepareCapture(ctx);
         const life = ++this.#life;
         this.#disposed = false;
         this.#sync();

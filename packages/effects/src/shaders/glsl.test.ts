@@ -20,4 +20,20 @@ describe("generated GLSL", () => {
             Object.keys(wgsl),
         );
     });
+
+    test.each(sources)("%s: every GLSL chunk is up to date", async (name) => {
+        const { wgsl, glslChunks } = await import(`./${name}.wgsl.ts`);
+        if (!glslChunks) {
+            return;
+        }
+        for (const key of Object.keys(wgsl)) {
+            const chunk = await import(`./${name}.${key}.glsl.ts`).catch(
+                () => null,
+            );
+            expect(
+                chunk?.hash,
+                `src/shaders/${name}.${key}.glsl.ts is stale. Run: pnpm --filter @vfx-js/effects gen:glsl`,
+            ).toBe(sourceHash(wgsl));
+        }
+    });
 });

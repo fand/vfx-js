@@ -29,7 +29,7 @@ import type {
     EffectRenderTarget,
     EffectTexture,
 } from "@vfx-js/core";
-import { captureContent } from "./_capture.js";
+import { captureContent, prepareCapture } from "./_capture.js";
 
 // Passthrough of the live source to the canvas (used until the first
 // glitch result is ready). `src` is already premultiplied.
@@ -375,6 +375,7 @@ export class JPEGGlitchEffect implements Effect {
     }
 
     init(ctx: EffectContext): void {
+        prepareCapture(ctx);
         this.#supported =
             typeof createImageBitmap === "function" &&
             (typeof OffscreenCanvas !== "undefined" ||

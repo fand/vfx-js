@@ -22,7 +22,7 @@
 // The YCbCr 4:2:0 path swaps decode for luma (full res) + chroma (half
 // res, truncated MV); the truncation is what makes color drift off edges.
 import type { Effect, EffectContext, EffectRenderTarget } from "@vfx-js/core";
-import { captureContent } from "./_capture.js";
+import { captureContent, prepareCapture } from "./_capture.js";
 
 // Copy of an internal RT (premultiplied) to the canvas. `uvContent` maps
 // the content rect into the target buffer.
@@ -381,6 +381,10 @@ export class DatamoshEffect implements Effect {
     constructor(initial: Partial<DatamoshParams> = {}) {
         this.params = { ...DEFAULT_PARAMS, ...initial };
         this.#lastColorSpace = this.params.colorSpace;
+    }
+
+    init(ctx: EffectContext): void {
+        prepareCapture(ctx);
     }
 
     setParams(partial: Partial<DatamoshParams>): void {

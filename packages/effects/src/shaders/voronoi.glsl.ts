@@ -1,6 +1,6 @@
 // Generated from voronoi.wgsl.ts by packages/vfx-js/scripts/gen-glsl.mjs. Do not edit.
 // GLSL ES 3.00 for the WebGL2 backend, made by naga and patched to read top-left.
-export const hash = "c1f9b744dfaa603a";
+export const hash = "629af98d4a9adc93";
 
 export const glsl = {
     voronoi: `#version 300 es

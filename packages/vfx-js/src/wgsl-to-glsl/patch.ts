@@ -366,6 +366,13 @@ function checkCommon(glsl: string): void {
     if (badBuiltin) {
         fail(`unsupported builtin ${badBuiltin[1]}`);
     }
+    // naga renames a second WGSL name `gl` to `gl_1`, which GLSL reserves.
+    const reserved = glsl.match(/\b(gl_\d+)\b/);
+    if (reserved) {
+        fail(
+            `naga named a variable ${reserved[1]}, which GLSL reserves: rename the WGSL names \`gl\``,
+        );
+    }
 }
 
 function withHelpers(out: string, used: Set<Helper>): string {

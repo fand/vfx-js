@@ -130,6 +130,7 @@ function makeCtx(o: { w?: number; h?: number; pixels?: Uint8Array } = {}) {
         mouseViewport: [0, 0],
         dims,
         readPixels,
+        prepare: () => true,
         draw(d: Draw) {
             check("draw target", d.target);
             for (const v of Object.values(d.uniforms ?? {})) {

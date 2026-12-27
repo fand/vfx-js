@@ -102,6 +102,8 @@ A built-in effect has one shader source in WGSL. The build makes the GLSL for th
   ```
 
   The GLSL loads only on WebGL. Prepare every shader in `init()`, so the element shows as HTML until it has loaded.
+- An effect with many variants (such as `BubbleEffect`: containment mode × backdrop kind) adds `export const glslChunks = true` to its source.
+  The generator then writes each key's GLSL to `<name>.<key>.glsl.ts`, and the effect pairs them with `wgslChunkModules(wgsl, glsl)`, so an app loads only the GLSL of the variants it draws.
 - Uniforms are top-left on both backends; don't flip y for WebGL.
 - The generator lives in `packages/vfx-js/scripts/gen-glsl.mjs`; the patch it applies to naga's output is `packages/vfx-js/src/wgsl-to-glsl/patch.ts`.
   The patch fails on any texture or derivative builtin it does not know.

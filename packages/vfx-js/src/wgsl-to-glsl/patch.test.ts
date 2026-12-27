@@ -195,6 +195,10 @@ vec4 sampleT(highp sampler2D t, vec2 p) {
         ).toThrow("nested");
     });
 
+    test("throws on names that naga made from a WGSL name gl", () => {
+        expect(() => patch("    float gl_1 = 1.0;")).toThrow("gl_1");
+    });
+
     test("throws on gl_FragDepth and gl_PointCoord", () => {
         expect(() => patch("    gl_FragDepth = 0.5;")).toThrow("gl_FragDepth");
         expect(() => patch("    vec2 p = gl_PointCoord;")).toThrow(

@@ -1463,11 +1463,7 @@ export class WebGPUBackend implements Backend {
             const h = Math.max(1, height >> mipLevel);
             let data: Uint8Array | Uint16Array | Float32Array = level;
             if (desc.format === "rgba16f") {
-                const halves = new Uint16Array(w * h * 4);
-                for (let i = 0; i < halves.length; i++) {
-                    halves[i] = floatToHalf(level[i]);
-                }
-                data = halves;
+                data = toHalves(level as Float32Array, w * h * 4);
             }
             this.#gpu.device.queue.writeTexture(
                 { texture: texture.gpu as GPUTexture, mipLevel },
@@ -2001,4 +1997,21 @@ function depthState(state: DrawState | null): PipelineKey["depth"] {
         write: state.depthWrite,
         compare: state.depthTest ? DEPTH_COMPARE[state.depthFunc] : "always",
     };
+}
+
+type Float16Ctor = new (data: ArrayLike<number>) => ArrayBufferView;
+// The browser converts much faster than a loop: a large field takes
+// tens of ms to convert by hand, in the frame that first draws it.
+const Float16 = (globalThis as { Float16Array?: Float16Ctor }).Float16Array;
+
+/** The first `n` floats of `data` as IEEE half float bits. */
+function toHalves(data: Float32Array, n: number): Uint16Array {
+    if (Float16) {
+        return new Uint16Array(new Float16(data.subarray(0, n)).buffer);
+    }
+    const halves = new Uint16Array(n);
+    for (let i = 0; i < n; i++) {
+        halves[i] = floatToHalf(data[i]);
+    }
+    return halves;
 }

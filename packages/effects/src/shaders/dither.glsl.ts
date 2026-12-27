@@ -1,6 +1,6 @@
 // Generated from dither.wgsl.ts by packages/vfx-js/scripts/gen-glsl.mjs. Do not edit.
 // GLSL ES 3.00 for the WebGL2 backend, made by naga and patched to read top-left.
-export const hash = "d13f62f4cd645d08";
+export const hash = "8bb6ee058c3ddf26";
 
 export const glsl = {
     dither: `#version 300 es

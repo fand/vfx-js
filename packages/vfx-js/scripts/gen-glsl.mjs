@@ -40,7 +40,9 @@ const { patchFragment, patchVertex } = await import(
 );
 
 const nagaBin = process.env.NAGA ?? "naga";
-const version = execFileSync(nagaBin, ["--version"], { encoding: "utf8" }).trim();
+const version = execFileSync(nagaBin, ["--version"], {
+    encoding: "utf8",
+}).trim();
 if (!version.endsWith(NAGA_VERSION)) {
     throw new Error(
         `gen-glsl: needs naga ${NAGA_VERSION}, got "${version}". Run: cargo install naga-cli --version ${NAGA_VERSION}`,
@@ -105,32 +107,68 @@ function literal(text) {
     return `\`${escaped}\``;
 }
 
+const HEADER = (name) => [
+    `// Generated from ${name}.wgsl.ts by packages/vfx-js/scripts/gen-glsl.mjs. Do not edit.`,
+    "// GLSL ES 3.00 for the WebGL2 backend, made by naga and patched to read top-left.",
+];
+
+function value(glsl) {
+    return typeof glsl === "string"
+        ? literal(glsl)
+        : `{ vert: ${literal(glsl.vert)}, frag: ${literal(glsl.frag)} }`;
+}
+
+// With `glslChunks`, each key's GLSL goes in its own file,
+// `<name>.<key>.glsl.ts`, and `<name>.glsl.ts` maps keys to loaders,
+// so an app loads only the GLSL of the variant it draws.
 function generate(file) {
     const name = basename(file, ".wgsl.ts");
-    return import(pathToFileURL(file).href).then(({ wgsl }) => {
+    const dir = join(file, "..");
+    return import(pathToFileURL(file).href).then(({ wgsl, glslChunks }) => {
         if (!wgsl || typeof wgsl !== "object") {
             throw new Error(`gen-glsl: ${file} has no \`wgsl\` export`);
         }
         const lines = [
-            `// Generated from ${name}.wgsl.ts by packages/vfx-js/scripts/gen-glsl.mjs. Do not edit.`,
-            "// GLSL ES 3.00 for the WebGL2 backend, made by naga and patched to read top-left.",
+            ...HEADER(name),
             `export const hash = "${sourceHash(wgsl)}";`,
             "",
             "export const glsl = {",
         ];
+        const chunkRe = new RegExp(
+            `^${name.replace(/[.-]/g, "\\$&")}\\.(\\w+)\\.glsl\\.ts$`,
+        );
+        const stale = new Set(readdirSync(dir).filter((f) => chunkRe.test(f)));
         for (const key of Object.keys(wgsl)) {
             if (!/^[A-Za-z_]\w*$/.test(key)) {
-                throw new Error(`gen-glsl: ${file}: key "${key}" is not an identifier`);
+                throw new Error(
+                    `gen-glsl: ${file}: key "${key}" is not an identifier`,
+                );
             }
             const glsl = toGlsl(wgsl[key], `${name}.${key}`);
+            if (!glslChunks) {
+                lines.push(`    ${key}: ${value(glsl)},`);
+                continue;
+            }
+            const chunk = `${name}.${key}.glsl.ts`;
+            stale.delete(chunk);
+            writeFileSync(
+                join(dir, chunk),
+                [
+                    ...HEADER(name),
+                    `export const hash = "${sourceHash(wgsl)}";`,
+                    `export const glsl = ${value(glsl)};`,
+                    "",
+                ].join("\n"),
+            );
             lines.push(
-                typeof glsl === "string"
-                    ? `    ${key}: ${literal(glsl)},`
-                    : `    ${key}: { vert: ${literal(glsl.vert)}, frag: ${literal(glsl.frag)} },`,
+                `    ${key}: () => import("./${name}.${key}.glsl.js").then((m) => m.glsl),`,
             );
         }
+        for (const f of stale) {
+            rmSync(join(dir, f));
+        }
         lines.push("};", "");
-        const out = join(file, "..", `${name}.glsl.ts`);
+        const out = join(dir, `${name}.glsl.ts`);
         writeFileSync(out, lines.join("\n"));
         console.log(`${out}: ${Object.keys(wgsl).length} shaders`);
     });

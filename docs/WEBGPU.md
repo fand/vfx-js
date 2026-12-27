@@ -254,24 +254,62 @@ Rule for shaders:
 - Call `fwidth`, `dpdx` and `dpdy` only in uniform control flow, outside branches and loops.
   Then the WGSL needs no `diagnostic(off, derivative_uniformity)`, and the backends agree.
   None of the converted effects needed it.
+  Chrome's WGSL compiler also takes them after a loop that breaks on pixel data, and inside a loop whose bounds and breaks are uniform; not inside an `if` on pixel data.
 - `textureSample` needs uniform control flow too. Sample before the branch and `select`, or use `textureSampleLevel(..., 0.0)` where there are no mips.
 
-Bubble and Glass first:
+Effect API, step 3b: `BubbleEffect` and `GlassEffect` in WGSL (done).
 
-- These two are why we migrate, so they prove the Effect API.
-- Write the WGSL by hand, built from template strings per mode and backdrop kind, as the GLSL is today.
-- The build lists every variant and runs naga on each.
+- `shaders/bubble.wgsl.ts` builds one shader per containment mode (0 none, 1 cut flat, 2 squashed) and backdrop kind (none, 4 patterns, image): 18 keys, each built when first read.
+  The shared code is WGSL too: `_scene3d.wgsl.ts` (backdrop, palette, lights), `_silhouette.wgsl.ts` (the field and its extrusion), `_simplex3.wgsl.ts` (`snoiseD`), and the output passes (`scene3d.wgsl.ts`: tone map, FXAA, copy) and the capture copy (`capture.wgsl.ts`).
+  The structure tuned for compile time stays: films shaded in one place, the backdrop sampled in one place, only the mode's own path compiled in.
+- `shaders/glass.wgsl.ts` builds one shader per backdrop kind: 6 keys.
+- `glslChunks`: the generator writes each key's GLSL to its own file, and `<name>.glsl.ts` maps keys to dynamic imports, so WebGL loads only the variant it draws (one file of all 18 would be 1.2 MB, 274 KB gzipped).
+- Data: the field, the relief, the LUT, the palette (with its mip levels) and the sphere and grid tables are `createDataTexture`s; the drift calls `update()`.
+  The arrays did not change: row 0 was row 0 for `texelFetch` before, and is for `textureLoad` now.
+  Data textures restore themselves, so a lost context only restarts a readback in flight. `GlassEffect` no longer reads the element again, but keeps its field arrays.
+- The backdrop image is copied into its mipmapped target every frame, as videos were: a dropped frame (a pipeline still building, a lost device) loses a copy made in it, and an effect can't tell.
+- Derivatives: the backdrop a film reflects was filtered by `fwidth` of its hit point, called inside the walk's loops.
+  The WGSL computes that footprint with ray differentials instead: the film point slides along the film from pixel to pixel, and a round film turns its normal by 1 / radius with it.
+  The backdrop seen past the foam keeps `fwidth`, taken at the top of `main`.
+  `GlassEffect` keeps `fwidth` for all its backdrop lookups: it traces each layer inside a branch, then shades both layers on every pixel, outside any branch (only a layer that is there gets light), so `fwidth` of each ray's backdrop point runs in uniform control flow.
+  Where neighbouring pixels agree, the footprints are the ones before.
+  Its spectrum jitter hashes the pixel counted from the bottom (`sceneHeight - y`), as the GLSL did.
+- Variants: the first shader starts building on the first frame, while the bubbles are placed.
+  A change of mode or backdrop kind keeps drawing the current shader (with its own kind of backdrop) until `prepare()` of the next returns true.
+  On WebGL that is when its GLSL has loaded; the compile itself still blocks.
+- Until the scene shader is ready (or the foam is placed), the element shows as it is: the output passes blit `ctx.src`.
+  Before, the output was transparent until the foam was placed.
 
-To measure with them:
+Measured (M4 Max, Chrome headless on Metal, 1000×700 px at pixel ratio 2, the logo at 80 vw; a new browser per run and a salt in the shader, 4 runs each; median):
 
-- First-draw freeze of the generated GLSL in WebGL.
-  The current GLSL is tuned by hand to compile fast, and naga's output may lose that.
-- Image and frame time of the generated GLSL.
+| Bubble | WebGPU pipeline | WebGPU max rAF gap | WebGL compile+link, now / before | WebGL first-draw stall, now / before | WebGL switch stall, now / before | frame, WebGPU / WebGL now / before |
+| --- | --- | --- | --- | --- | --- | --- |
+| containment 0 | 311 ms | 18 ms | 171 / 153 ms | 176 / 306 ms | 178 / 139 ms | 1.31 / 2.50 / 2.18 ms |
+| containment 0.5 | 445 ms | 18 ms | 189 / 166 ms | 193 / 408 ms | 163 / 152 ms | 3.29 / 4.66 / 4.31 ms |
+| containment 1 | 368 ms | 18 ms | 180 / 159 ms | 184 / 353 ms | 177 / 142 ms | 2.31 / 3.51 / 3.19 ms |
+| 0.5, "flow" backdrop | 522 ms | 18 ms | 198 / 174 ms | 202 / 466 ms | 167 / 139 ms | 4.36 / 5.70 / 5.36 ms |
+
+- WebGPU: no frame drops, at start or on a switch. `createShaderModule` takes under 0.2 ms for these 41–47 KB modules.
+- WebGL: the generated GLSL compiles 1.1 times as long as the hand-written one. The first-draw stall is shorter than before because the compile now runs in an earlier frame, while the foam is placed; the hand-written shader compiled on the first frame that drew it, and that frame took 150–290 ms more than the compile. A switch stalls 1.1 to 1.3 times as long as before.
+- Frame time on WebGL is 6 to 15 % longer than before (naga's code and the ray differentials); WebGPU takes 24 to 48 % less than WebGL.
+- Generated GLSL is 57–75 KB per variant (14–17 KB gzipped) against 50 KB (15 KB) for the hand-written template.
+- Pictures (Storybook, deterministic mode, 600×600, pixel ratio 1 and 2): the backdrop and the foam's shape are the same as before on WebGL. Up to 0.4 % of the pixels differ by more than 16/255, along film edges and the container's wall, where the backdrop's footprint now comes from the ray differentials (they take the wall as flat). WebGPU matches the new WebGL up to rim speckle (at most 0.04 %). After a lost device the picture comes back the same.
+
+| Glass | WebGPU pipeline | WebGPU max rAF gap | WebGL compile+link, now / before | WebGL first-draw stall, now / before | WebGL switch stall, now / before | frame, WebGPU / WebGL now / before |
+| --- | --- | --- | --- | --- | --- | --- |
+| "stripes" | 272 ms | 18 ms | 146 / 125 ms | 151 / 285 ms | 134 / 102 ms | 1.17 / 1.39 / 0.99 ms |
+| "flow" | 294 ms | 18 ms | 150 / 126 ms | 154 / 328 ms | 149 / 114 ms | 1.36 / 1.60 / 1.24 ms |
+
+- The switch is "stripes" to "marble" and back. Generated GLSL is 40–41 KB per variant (10 KB gzipped) against 28 KB (9 KB).
+- The frame takes longer than before, on both backends: every pixel now runs the spectrum loop of both layers for the footprints (cheap, but on the whole target), and naga's code adds some on WebGL.
+- The first WebGPU runs showed one 36 ms gap: the 16-bit upload converted the 4 M floats of the field in a JS loop (26 ms). The backend now converts with `Float16Array` (3.5 ms, the same bits).
+- Pictures: the same as before on WebGL apart from refraction speckle and a few caustic edges (up to 0.25 % of the pixels over 16/255 at pixel ratio 1). WebGPU against the new WebGL: up to 0.8 % at pixel ratio 1 on the sharp patterns, fine speckle all over the glass, and 0.006 % at pixel ratio 2. The same after a lost device.
+- App bundle (esbuild, minified): the entry chunk with `BubbleEffect` grows by 2.5 KB (0.8 KB gzipped), with `GlassEffect` by 0.6 KB (0.4 KB): the WGSL templates replace the GLSL ones. On WebGL a page loads the scene passes (4 KB), the capture copy (1 KB) and the variant it draws.
 
 Then the rest:
 
 - Shader presets and the other effects.
-- Effects that call `ctx.gl` directly need a rewrite: particle, swirl-particle, jpeg-glitch, `_scene3d`, `_holo`. The API they need is in place (step 3).
+- Effects that call `ctx.gl` directly need a rewrite: particle, swirl-particle, jpeg-glitch, glass, `_holo`. The API they need is in place (step 3).
 - Move simulations to compute shaders.
   Each compute effect needs a WebGL2 answer: keep the old code, do nothing, or throw.
 - Transitions and capture on WebGPU.
@@ -290,5 +328,4 @@ Then the rest:
 
 - Whether the struct reader in PR 1 is enough for user WGSL. It does not take nested structs or field attributes.
 - esbuild writes a chunk for the GLSL of every effect in `@vfx-js/effects`, unused ones too: it keeps dynamic imports of modules it shook out. They are never loaded, but they sit in the output folder.
-- Whether the WebGL2 fallback of Bubble and Glass keeps the hand-written GLSL, if the generated one freezes too long.
 - Safari WebGPU and Windows behavior.

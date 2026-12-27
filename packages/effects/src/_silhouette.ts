@@ -12,10 +12,9 @@ export const MASK_LONG = 400;
 // The 3D shape is that silhouette extruded to [-halfDepth, halfDepth],
 // with edges rounded by \`rounding\`.
 //
-// GLSL_SD2 is the 2D lookup and the shape's uniforms, GLSL_EXTRUDE the
-// rounded extrusion; GLSL_SDF is both. An effect with its own extrusion
-// takes GLSL_SD2 and defines `extrude` and `sdf3` itself.
-export const GLSL_SD2 = `
+// GLSL_SDF is the 2D lookup with the shape's uniforms, and the rounded
+// extrusion (SwirlParticleEffect). The WGSL is in shaders/_silhouette.wgsl.ts.
+const GLSL_SD2 = `
 uniform sampler2D sdfTex;
 uniform vec4 sdfRect;
 uniform float halfDepth;
@@ -33,7 +32,7 @@ vec3 sd2(vec2 p) {
 }
 `;
 
-export const GLSL_EXTRUDE = `
+const GLSL_EXTRUDE = `
 // The extrusion of a 2D sample s (from sd2) at depth z.
 // x = distance, yzw = unit gradient.
 vec4 extrude(vec3 s, float z) {
