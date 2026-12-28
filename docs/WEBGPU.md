@@ -234,6 +234,7 @@ See "What PR 4 has to do" below.
 
 - Merge the stack once every effect, preset and story draws the same on both backends.
 - One major release with a migration note: the new origin for effects, `readPixels` rows, the Swipe uniform, and how to stay on WebGL2.
+- Versions: core, effects, react and react-vfx go to 2.0.0. vue, svelte and astro also go to 2.0.0: `changeset version` gives them 1.0.0 from 0.x, so set 2.0.0 by hand before publishing. transitions stays 0.x (a minor bump).
 
 ## Known differences between backends
 
