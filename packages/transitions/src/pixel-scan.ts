@@ -32,6 +32,7 @@ const SWEEPS: Record<PixelScanDirection, [number, number]> = {
  */
 export class PixelScan extends ShaderTransition<PixelScanParams> {
     readonly name = "pixel_scan";
+    /** @internal */
     readonly wgsl = SHADER;
 
     uniforms() {

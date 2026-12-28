@@ -12,6 +12,7 @@ const SHADER = wgslModules(
 export class Crosszoom extends ShaderTransition {
     readonly name = "crosszoom";
     overflow = true as const;
+    /** @internal */
     readonly wgsl = SHADER;
 
     uniforms(ctx: TransitionEffectContext) {

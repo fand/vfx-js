@@ -14,5 +14,6 @@ const SHADER = wgslModules(
  */
 export class SlitScan extends ShaderTransition {
     readonly name = "slit_scan";
+    /** @internal */
     readonly wgsl = SHADER;
 }

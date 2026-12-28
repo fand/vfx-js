@@ -156,7 +156,8 @@ fn main(@location(1) uvContent: vec2f) -> @location(0) vec4f {
     // Center the grid on the element so partial cells split evenly between
     // edges (matches AsciiEffect).
     let gridOrigin = u.elementPx * 0.5;
-    let cellIdx = floor((fragPx - gridOrigin) / u.cellPx);
+    // 1/100 px keeps a pixel centre on a cell edge from flipping with rounding.
+    let cellIdx = floor((fragPx - gridOrigin + 0.01) / u.cellPx);
     let cellOrigin = gridOrigin + cellIdx * u.cellPx;
     let colId = cellIdx.x;
     // Row from the top edge, so drops start at the top wherever the grid lands.
@@ -219,7 +220,8 @@ fn main(@location(1) uvContent: vec2f) -> @location(0) vec4f {
     let atlasRow = floor(idx / u.cols);
 
     // Contain-fit the glyph so non-square cells letterbox instead of stretching.
-    let local = (fragPx - cellOrigin) / u.cellPx;
+    // Clamped so a pixel on the cell's top or left edge stays in its glyph.
+    let local = max((fragPx - cellOrigin) / u.cellPx, vec2f(0.0));
     let cellAspect = u.cellPx.x / u.cellPx.y;
     let frac = min(vec2f(1.0), vec2f(u.glyphAspect / cellAspect, cellAspect / u.glyphAspect));
     let gloc = (local - 0.5) / frac + 0.5;

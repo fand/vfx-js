@@ -97,6 +97,7 @@ Same on both backends and in both languages, and the same as on `main` (checked 
 - Upload CPU data with `ctx.createDataTexture()`, not raw `ctx.gl`.
 - Uniforms are top-left on both backends; don't flip y for WebGL.
 - Where the look depends on absolute y (cell grids, noise, hash, scanlines, sort direction, Bayer dither), work in a bottom-up space (`1 - uv.y`) so the WebGL picture stays. The presets use `yUpWgsl` from `_common.wgsl.ts`.
+- Where a pixel centre can sit exactly on an edge (a cell edge, a shape edge, a diagonal), add 1/100 px toward the side exact math gives. Without it, rounding picks the side, and the backends round differently. `TilePixelateEffect`, `MatrixEffect` and the `halftone` preset do this.
 
 ### WebGL backend rules
 
@@ -206,7 +207,8 @@ Built-ins:
   - Effects with variants prepare only what their params draw, and prepare others when params change, keeping the old variant until the new one is ready. Preparing every variant in `init()` made WebGL compile them all in one frame (Datamosh: 11 programs, 0.5 s).
   - Effects that draw into targets made in `render()` (Datamosh, PixelSort, BadJpeg) prepare in `init()` on 1×1 stand-in targets of the same formats.
   - Params measured from the bottom stay so: `centerY` and `angle` of `PixelStretchEffect`, `PatternRefractionEffect`, `SliceShiftEffect` and `WarpEffect`.
-- Every core shader preset is WGSL with generated GLSL. The `shaders` export (preset GLSL strings) is gone.
+- Every core shader preset is WGSL with generated GLSL. A preset name runs that.
+  The `shaders` export stays, with the hand-written GLSL of `main`, for code that passes those strings as `shader`. It runs on WebGL only. It sits in its own module and builds its strings in a pure call, so bundlers drop it when it is unused (esbuild app with `shader: "rgbShift"`: 148.8 KB entry with or without the export; 167.7 KB when the app imports `shaders`).
 - `Crossfade` and every preset in `@vfx-js/transitions` are WGSL with generated GLSL. `createGLTransition` stays GLSL only. The Swipe uniform `move` is now `direction`.
 - Transitions, `capture()` and `captureLive()` run on WebGPU:
   - A transition waits for its pipelines while it holds the snapshot of the old content (5 s timeout, then a cut). The snapshot waits for the copy pipelines.
@@ -231,14 +233,18 @@ See "What PR 4 has to do" below.
 ### Release
 
 - Merge the stack once every effect, preset and story draws the same on both backends.
-- One major release with a migration note: the new origin for effects, the removed `shaders` export, `readPixels` rows, the Swipe uniform, and how to stay on WebGL2.
+- One major release with a migration note: the new origin for effects, `readPixels` rows, the Swipe uniform, and how to stay on WebGL2.
 
 ## Known differences between backends
 
 Pictures were compared in Storybook (M4 Max, headless Chrome on Metal, 600×600, pixel ratio 1 and 2), WebGL before against after, and WebGPU against WebGL.
 
 - Rounding: most converted effects match within 1–3/255.
-- Knife edges (a value exactly on an edge, so rounding picks a side): a few pixels differ in `TilePixelateEffect` with `gap: 0`, `HalftoneEffect` and the `halftone` preset (14–16 px), `PixelSortEffect` (rows where a cell edge falls on a pixel centre at pixel ratio 2, the element's edge row, a few cells of the rotated sort), `MatrixEffect` and `ScanlineEffect` at pixel ratio 2, and about 2 px in the `Pixelsort` transition.
+- Knife edges (a value exactly on an edge, so rounding picks a side):
+  - Fixed with the 1/100 px rule above: `TilePixelateEffect` (was 743–1,232 px; now 0 at pixel ratio 1 and 2), `MatrixEffect` (was 27 px at pixel ratio 2; now max 1), the `halftone` preset (was 14–16 px; now 0 px over 16, max 10/255 on dot rims).
+    The pictures changed on both backends: `TilePixelateEffect` at `gap: 0` lost the stray dark pixels on the diagonals, and shape edges that pixel centres hit exactly now take the side exact math gives. The `halftone` preset keeps the 45° dots centred on the element's left and bottom edge (before, rounding dropped some of them).
+  - Left: `PixelSortEffect` (rows where a cell edge falls on a pixel centre at pixel ratio 2, the element's edge row, a few cells of the rotated sort; multi-pass, not a local fix), one row in the CRT story at pixel ratio 2 (it comes from the Pixelate → Scanline → Bloom chain, not from `ScanlineEffect`'s band test), sampler ties in the mipmap-nearest story, and about 2 px in the `Pixelsort` transition.
+  - `HalftoneEffect` matches within 1/255 in every story and in RGB and CMYK at several angles and dot sizes, so it got no bias.
 - Chaotic feedback: `FluidEffect` and `DatamoshEffect` (ties in the motion search flip, up to 500 px).
 - Bubble: up to 0.4 % of pixels differ by more than 16/255 from the old WebGL, along film edges and the container wall, where the backdrop's footprint now comes from ray differentials. WebGPU matches the new WebGL up to rim speckle (at most 0.04 %).
 - Glass: refraction speckle and a few caustic edges, up to 0.33 % of pixels over 16/255 against the old WebGL. WebGPU against the new WebGL: up to 0.9 % at pixel ratio 1 on sharp patterns, 0.007 % at pixel ratio 2.
@@ -247,7 +253,7 @@ Pictures were compared in Storybook (M4 Max, headless Chrome on Metal, 600×600,
 - Sized sprites (`SwirlParticleEffect` fireflies) are quads instead of points: edge pixels differ, size and position don't.
 - Picture changes on both backends:
   - `BloomEffect` with `dither` > 0 and `GradientMapEffect` with `scatter` > 0 hash the top-left pixel position, so the noise pattern changed.
-  - `ParticleEffect`: the old raw `texSubImage2D` upload lost most fresh spawns. Particles now spawn within `radius` of the pointer, as the code says, so more show.
+  - `ParticleEffect` on WebGL: the old raw upload of the spawn table reset only `UNPACK_FLIP_Y_WEBGL` and left `UNPACK_PREMULTIPLY_ALPHA_WEBGL` on from the element upload. From the second frame the browser multiplied each entry's first three values by the fourth, so screen spawns were all lost and pointer spawns landed in the wrong place (checked by reading the spawn texture back). Every scheduled particle now spawns where the code says, so the effect looks denser.
 - Startup:
   - WebGPU: no frame drops at start (max rAF gap 20–40 ms). The element shows as HTML while pipelines build (up to 175 ms; Holo 540 ms).
   - WebGL with generated GLSL: the element shows as HTML until the GLSL chunk loads, then the compile blocks one frame as before. Before PR 3 the element hid at `add()`.
@@ -279,7 +285,7 @@ M4 Max, headless Chrome on Metal, 1000×700 at pixel ratio 2, a new browser per 
 | Holo emboss, default tier | 1.95 | 2.18 | 1.53 |
 | Bubble, containment 0 / 0.5 / 1 | 1.70 / 3.62 / 2.57 | 1.82 / 3.94 / 2.83 | 0.99 / 2.80 / 1.84 |
 | Glass, stripes / flow | 0.76 / 0.99 | 0.71 / 0.88 | 0.64 / 0.88 |
-| Duotone / Halftone / Bloom | 0.11 / 0.12 / 0.34 | 0.12 / 0.13 / 0.36 | 0.11 / 0.17 / 0.33 |
+| Duotone / Halftone / Bloom | 0.11 / 0.12 / 0.34 | 0.12 / 0.13 / 0.36 | 0.11 / 0.15 / 0.33 |
 
 Holo rows other than "default" use the card look (emboss: the image look) and a still pointer. Holo default and prism medium run at two speeds from one browser launch to the next (2.1 or 2.4 ms on WebGL), so a median of 3 can land on either.
 
@@ -289,7 +295,11 @@ Known gaps:
 
 - WebGL against the old GLSL: Holo 0 to +12 % (prism and emboss at the default tier +11–12 %), Bubble +7 to +10 %. The causes are naga's code shape and, for Bubble, the ray differentials.
 - WebGPU against the old WebGL: Holo nebula +12 % (4.43 against 3.96 ms). Timestamp queries put it all in the card pass.
-- Halftone on WebGPU: 0.17 ms against 0.12 on WebGL. Not investigated.
+- Halftone on WebGPU: 0.15 ms against 0.11 on WebGL (re-measured, median of 5: old WebGL 0.107, WebGL before 0.113, WebGL now 0.107, WebGPU before 0.17, now 0.153).
+  The WebGL frame is bound by CPU work: Duotone takes as long (0.083 ms). On WebGPU a pass of the same size with a one-line shader takes 0.10 ms, so the Halftone shader costs about 0.05 ms there (0.07 before).
+  At pixel ratio 4 the WebGPU frame went from 0.62 to 0.45 ms; WebGL is 0.23–0.25.
+  Fixes: constant loop bounds with `break`, and the 2x2 block of dot centres around the pixel instead of 9 cells while a dot's radius is under one cell (12 dots per pixel instead of 27, same picture).
+  Tried with no effect: `disable_robustness`, one sin/cos per pixel instead of one per channel, comparing squared distances. The rest seems to be how Dawn's Metal code runs this branchy loop; no local change found.
 
 Compile and startup:
 

@@ -10,5 +10,6 @@ const SHADER = wgslModules(
 /** Simplex noise warps the content, peaking halfway, while crossfading. */
 export class DistortFade extends ShaderTransition {
     readonly name = "distort_fade";
+    /** @internal */
     readonly wgsl = SHADER;
 }

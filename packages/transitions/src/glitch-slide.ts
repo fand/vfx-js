@@ -10,5 +10,6 @@ const SHADER = wgslModules(
 /** Horizontal stripes slide sideways with RGB split, from the old content into the new. */
 export class GlitchSlide extends ShaderTransition {
     readonly name = "glitch_slide";
+    /** @internal */
     readonly wgsl = SHADER;
 }

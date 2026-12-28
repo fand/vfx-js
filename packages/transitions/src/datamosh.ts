@@ -21,6 +21,7 @@ const DEFAULT_BLOCK_SIZE = 32;
 // The cut always lands on the new content, in both directions.
 class Cut extends ShaderTransition {
     readonly name = "datamosh";
+    /** @internal */
     readonly wgsl = CUTS.datamosh;
 }
 

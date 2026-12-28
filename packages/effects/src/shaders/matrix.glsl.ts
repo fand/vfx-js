@@ -1,6 +1,6 @@
 // Generated from matrix.wgsl.ts by packages/vfx-js/scripts/gen-glsl.mjs. Do not edit.
 // GLSL ES 3.00 for the WebGL2 backend, made by naga and patched to read top-left.
-export const hash = "d399c0bcd0957d8e";
+export const hash = "dfbfe0a58c9b0be7";
 
 export const glsl = {
     matrix: `#version 300 es
@@ -203,131 +203,131 @@ void main() {
     vec2 fragPx = (uvContent * _e18);
     vec2 _e22 = _group_0_binding_0_fs.elementPx;
     vec2 gridOrigin = (_e22 * 0.5);
-    vec2 _e28 = _group_0_binding_0_fs.cellPx;
-    vec2 cellIdx = floor(((fragPx - gridOrigin) / _e28));
-    vec2 _e33 = _group_0_binding_0_fs.cellPx;
-    vec2 cellOrigin = (gridOrigin + (cellIdx * _e33));
+    vec2 _e31 = _group_0_binding_0_fs.cellPx;
+    vec2 cellIdx = floor((((fragPx - gridOrigin) + vec2(0.01)) / _e31));
+    vec2 _e36 = _group_0_binding_0_fs.cellPx;
+    vec2 cellOrigin = (gridOrigin + (cellIdx * _e36));
     float colId = cellIdx.x;
-    float _e42 = _group_0_binding_0_fs.cellPx.y;
-    float topRow = floor((-(gridOrigin.y) / _e42));
+    float _e45 = _group_0_binding_0_fs.cellPx.y;
+    float topRow = floor((-(gridOrigin.y) / _e45));
     float rowId = (cellIdx.y - topRow);
-    float _e49 = _group_0_binding_0_fs.speed;
-    float _e56 = _group_0_binding_0_fs.seed;
-    float _e58 = hash11_((((colId * 1.37) + 3.1) + _e56));
-    float colSpeed = max(0.0001, (_e49 * mix(0.5, 1.5, _e58)));
-    float _e71 = _group_0_binding_0_fs.seed;
-    float _e75 = hash11_((((colId * 0.71) + 7.3) + (_e71 * 7.77)));
-    float _e78 = _group_0_binding_0_fs.birthRate;
-    float spawnInterval = (1.0 / max(_e78, 0.0001));
-    float _e87 = _group_0_binding_0_fs.time;
-    float headSlot = (((_e87 - (rowId / colSpeed)) / spawnInterval) - _e75);
+    float _e52 = _group_0_binding_0_fs.speed;
+    float _e59 = _group_0_binding_0_fs.seed;
+    float _e61 = hash11_((((colId * 1.37) + 3.1) + _e59));
+    float colSpeed = max(0.0001, (_e52 * mix(0.5, 1.5, _e61)));
+    float _e74 = _group_0_binding_0_fs.seed;
+    float _e78 = hash11_((((colId * 0.71) + 7.3) + (_e74 * 7.77)));
+    float _e81 = _group_0_binding_0_fs.birthRate;
+    float spawnInterval = (1.0 / max(_e81, 0.0001));
+    float _e90 = _group_0_binding_0_fs.time;
+    float headSlot = (((_e90 - (rowId / colSpeed)) / spawnInterval) - _e78);
     float kStart = (floor(headSlot) + 1.0);
     bool loop_init = true;
     while(true) {
         if (!loop_init) {
-            int _e152 = i;
-            i = (_e152 + 1);
+            int _e155 = i;
+            i = (_e155 + 1);
         }
         loop_init = false;
-        int _e97 = i;
-        if ((_e97 < 5)) {
+        int _e100 = i;
+        if ((_e100 < 5)) {
         } else {
             break;
         }
         {
-            int _e100 = i;
-            float kk = (kStart - float(_e100));
-            float _e110 = _group_0_binding_0_fs.seed;
-            float _e114 = hash11_((((kk * 3.7) + (colId * 1.9)) + (_e110 * 11.13)));
-            float jit = ((_e114 - 0.5) * 0.6);
-            float tb = (((kk + _e75) + jit) * spawnInterval);
-            float _e124 = _group_0_binding_0_fs.time;
-            float elapsed = (_e124 - tb);
+            int _e103 = i;
+            float kk = (kStart - float(_e103));
+            float _e113 = _group_0_binding_0_fs.seed;
+            float _e117 = hash11_((((kk * 3.7) + (colId * 1.9)) + (_e113 * 11.13)));
+            float jit = ((_e117 - 0.5) * 0.6);
+            float tb = (((kk + _e78) + jit) * spawnInterval);
+            float _e127 = _group_0_binding_0_fs.time;
+            float elapsed = (_e127 - tb);
             if ((elapsed < 0.0)) {
                 continue;
             }
             float d = ((elapsed * colSpeed) - rowId);
             if (!((d < 0.0))) {
-                float _e137 = _group_0_binding_0_fs.tail;
-                local_1 = (d > _e137);
+                float _e140 = _group_0_binding_0_fs.tail;
+                local_1 = (d > _e140);
             } else {
                 local_1 = true;
             }
-            bool _e140 = local_1;
-            if (_e140) {
+            bool _e143 = local_1;
+            if (_e143) {
                 continue;
             }
-            float _e141 = bestD;
-            if (!((_e141 < 0.0))) {
-                float _e147 = bestD;
-                local_2 = (d < _e147);
+            float _e144 = bestD;
+            if (!((_e144 < 0.0))) {
+                float _e150 = bestD;
+                local_2 = (d < _e150);
             } else {
                 local_2 = true;
             }
-            bool _e150 = local_2;
-            if (_e150) {
+            bool _e153 = local_2;
+            if (_e153) {
                 bestD = d;
             }
         }
     }
-    float _e160 = bestD;
-    if ((_e160 >= 0.0)) {
-        float _e163 = bestD;
-        float _e166 = _group_0_binding_0_fs.tail;
-        float fade = pow((1.0 - (_e163 / _e166)), 1.5);
-        float _e174 = _group_0_binding_0_fs.tailFade;
-        trail = mix(1.0, fade, _e174);
-        float _e177 = bestD;
-        headMix = clamp((1.0 - (_e177 * 0.6)), 0.0, 1.0);
-        float _e185 = bestD;
-        float _e188 = _group_0_binding_0_fs.tail;
-        gradT = clamp((_e185 / _e188), 0.0, 1.0);
+    float _e163 = bestD;
+    if ((_e163 >= 0.0)) {
+        float _e166 = bestD;
+        float _e169 = _group_0_binding_0_fs.tail;
+        float fade = pow((1.0 - (_e166 / _e169)), 1.5);
+        float _e177 = _group_0_binding_0_fs.tailFade;
+        trail = mix(1.0, fade, _e177);
+        float _e180 = bestD;
+        headMix = clamp((1.0 - (_e180 * 0.6)), 0.0, 1.0);
+        float _e188 = bestD;
+        float _e191 = _group_0_binding_0_fs.tail;
+        gradT = clamp((_e188 / _e191), 0.0, 1.0);
     }
-    float _e195 = _group_0_binding_0_fs.time;
-    float _e198 = _group_0_binding_0_fs.glyphSpeed;
-    float _e202 = _group_0_binding_0_fs.seed;
-    float _e206 = hash11_((colId + (_e202 * 3.3)));
-    float gstep = floor(((_e195 * _e198) + (_e206 * 17.0)));
-    float _e213 = _group_0_binding_0_fs.seed;
-    float _e218 = hash13_(vec3((colId + (_e213 * 13.0)), rowId, gstep));
-    float _e221 = _group_0_binding_0_fs.glyphCount;
-    float _e226 = _group_0_binding_0_fs.glyphCount;
-    float idx = clamp(floor((_e218 * _e221)), 0.0, (_e226 - 1.0));
-    float _e233 = _group_0_binding_0_fs.cols;
-    float _e234 = modulo(idx, _e233);
-    float _e237 = _group_0_binding_0_fs.cols;
-    float atlasRow = floor((idx / _e237));
-    vec2 _e243 = _group_0_binding_0_fs.cellPx;
-    vec2 local_4 = ((fragPx - cellOrigin) / _e243);
-    float _e248 = _group_0_binding_0_fs.cellPx.x;
-    float _e252 = _group_0_binding_0_fs.cellPx.y;
-    float cellAspect = (_e248 / _e252);
-    float _e258 = _group_0_binding_0_fs.glyphAspect;
-    float _e262 = _group_0_binding_0_fs.glyphAspect;
-    vec2 frac = min(vec2(1.0), vec2((_e258 / cellAspect), (cellAspect / _e262)));
+    float _e198 = _group_0_binding_0_fs.time;
+    float _e201 = _group_0_binding_0_fs.glyphSpeed;
+    float _e205 = _group_0_binding_0_fs.seed;
+    float _e209 = hash11_((colId + (_e205 * 3.3)));
+    float gstep = floor(((_e198 * _e201) + (_e209 * 17.0)));
+    float _e216 = _group_0_binding_0_fs.seed;
+    float _e221 = hash13_(vec3((colId + (_e216 * 13.0)), rowId, gstep));
+    float _e224 = _group_0_binding_0_fs.glyphCount;
+    float _e229 = _group_0_binding_0_fs.glyphCount;
+    float idx = clamp(floor((_e221 * _e224)), 0.0, (_e229 - 1.0));
+    float _e236 = _group_0_binding_0_fs.cols;
+    float _e237 = modulo(idx, _e236);
+    float _e240 = _group_0_binding_0_fs.cols;
+    float atlasRow = floor((idx / _e240));
+    vec2 _e246 = _group_0_binding_0_fs.cellPx;
+    vec2 local_4 = max(((fragPx - cellOrigin) / _e246), vec2(0.0));
+    float _e254 = _group_0_binding_0_fs.cellPx.x;
+    float _e258 = _group_0_binding_0_fs.cellPx.y;
+    float cellAspect = (_e254 / _e258);
+    float _e264 = _group_0_binding_0_fs.glyphAspect;
+    float _e268 = _group_0_binding_0_fs.glyphAspect;
+    vec2 frac = min(vec2(1.0), vec2((_e264 / cellAspect), (cellAspect / _e268)));
     vec2 gloc = (((local_4 - vec2(0.5)) / frac) + vec2(0.5));
     if (all(greaterThanEqual(gloc, vec2(0.0)))) {
         local_3 = all(lessThanEqual(gloc, vec2(1.0)));
     } else {
         local_3 = false;
     }
-    bool _e286 = local_3;
-    if (_e286) {
-        float _e291 = _group_0_binding_0_fs.cols;
-        float _e294 = _group_0_binding_0_fs.rows;
-        vec2 atlasUv = ((vec2(_e234, atlasRow) + gloc) / vec2(_e291, _e294));
-        vec4 _e300 = vfxTextureLod(atlas, vec2(atlasUv), 0.0);
-        cover = _e300.w;
+    bool _e292 = local_3;
+    if (_e292) {
+        float _e297 = _group_0_binding_0_fs.cols;
+        float _e300 = _group_0_binding_0_fs.rows;
+        vec2 atlasUv = ((vec2(_e237, atlasRow) + gloc) / vec2(_e297, _e300));
+        vec4 _e306 = vfxTextureLod(atlas, vec2(atlasUv), 0.0);
+        cover = _e306.w;
     }
     bool loop_init_1 = true;
     while(true) {
         if (!loop_init_1) {
-            int _e342 = y;
-            y = (_e342 + 1);
+            int _e348 = y;
+            y = (_e348 + 1);
         }
         loop_init_1 = false;
-        int _e307 = y;
-        if ((_e307 < 2)) {
+        int _e313 = y;
+        if ((_e313 < 2)) {
         } else {
             break;
         }
@@ -336,62 +336,62 @@ void main() {
             bool loop_init_2 = true;
             while(true) {
                 if (!loop_init_2) {
-                    int _e339 = x;
-                    x = (_e339 + 1);
+                    int _e345 = x;
+                    x = (_e345 + 1);
                 }
                 loop_init_2 = false;
-                int _e312 = x;
-                if ((_e312 < 2)) {
+                int _e318 = x;
+                if ((_e318 < 2)) {
                 } else {
                     break;
                 }
                 {
-                    int _e315 = x;
-                    int _e317 = y;
-                    vec2 o = ((vec2(float(_e315), float(_e317)) + vec2(0.5)) / vec2(2.0));
-                    vec4 _e326 = acc;
-                    vec2 _e329 = _group_0_binding_0_fs.cellPx;
-                    vec2 _e334 = _group_0_binding_0_fs.elementPx;
-                    vec4 _e336 = readSrc(((cellOrigin + (o * _e329)) / _e334));
-                    acc = (_e326 + _e336);
+                    int _e321 = x;
+                    int _e323 = y;
+                    vec2 o = ((vec2(float(_e321), float(_e323)) + vec2(0.5)) / vec2(2.0));
+                    vec4 _e332 = acc;
+                    vec2 _e335 = _group_0_binding_0_fs.cellPx;
+                    vec2 _e340 = _group_0_binding_0_fs.elementPx;
+                    vec4 _e342 = readSrc(((cellOrigin + (o * _e335)) / _e340));
+                    acc = (_e332 + _e342);
                 }
             }
         }
     }
-    vec4 _e344 = acc;
-    acc = (_e344 / vec4(4.0));
     vec4 _e350 = acc;
-    float _e353 = acc.w;
-    float _e357 = acc.w;
-    vec3 accRgb = ((_e357 > 0.0) ? (_e350.xyz / vec3(_e353)) : vec3(0.0));
+    acc = (_e350 / vec4(4.0));
+    vec4 _e356 = acc;
+    float _e359 = acc.w;
+    float _e363 = acc.w;
+    vec3 accRgb = ((_e363 > 0.0) ? (_e356.xyz / vec3(_e359)) : vec3(0.0));
     lum = dot(accRgb, vec3(0.299, 0.587, 0.114));
-    float _e367 = lum;
-    float _e372 = _group_0_binding_0_fs.contrast;
-    lum = clamp((((_e367 - 0.5) * _e372) + 0.5), 0.0, 1.0);
-    int _e381 = _group_0_binding_0_fs.invert;
-    if ((_e381 == 1)) {
-        float _e384 = lum;
-        lum = (1.0 - _e384);
+    float _e373 = lum;
+    float _e378 = _group_0_binding_0_fs.contrast;
+    lum = clamp((((_e373 - 0.5) * _e378) + 0.5), 0.0, 1.0);
+    int _e387 = _group_0_binding_0_fs.invert;
+    if ((_e387 == 1)) {
+        float _e390 = lum;
+        lum = (1.0 - _e390);
     }
-    float _e387 = gradT;
-    vec4 _e388 = sampleGradient(_e387);
-    vec4 _e392 = _group_0_binding_0_fs.headColor;
-    float _e394 = headMix;
-    vec3 hue = mix(_e388.xyz, _e392.xyz, _e394);
-    float _e400 = _group_0_binding_0_fs.headColor.w;
-    float _e401 = headMix;
-    float colA = mix(_e388.w, _e400, _e401);
-    float _e403 = cover;
-    float _e404 = trail;
-    float _e406 = lum;
-    float _e409 = acc.w;
-    float _e414 = _group_0_binding_0_fs.brightness;
-    float fgA = clamp((((((_e403 * _e404) * _e406) * _e409) * colA) * _e414), 0.0, 1.0);
-    float _e422 = _group_0_binding_0_fs.background.w;
-    float outA = (fgA + (_e422 * (1.0 - fgA)));
-    vec4 _e430 = _group_0_binding_0_fs.background;
-    float _e435 = _group_0_binding_0_fs.background.w;
-    vec3 premul = ((hue * fgA) + ((_e430.xyz * _e435) * (1.0 - fgA)));
+    float _e393 = gradT;
+    vec4 _e394 = sampleGradient(_e393);
+    vec4 _e398 = _group_0_binding_0_fs.headColor;
+    float _e400 = headMix;
+    vec3 hue = mix(_e394.xyz, _e398.xyz, _e400);
+    float _e406 = _group_0_binding_0_fs.headColor.w;
+    float _e407 = headMix;
+    float colA = mix(_e394.w, _e406, _e407);
+    float _e409 = cover;
+    float _e410 = trail;
+    float _e412 = lum;
+    float _e415 = acc.w;
+    float _e420 = _group_0_binding_0_fs.brightness;
+    float fgA = clamp((((((_e409 * _e410) * _e412) * _e415) * colA) * _e420), 0.0, 1.0);
+    float _e428 = _group_0_binding_0_fs.background.w;
+    float outA = (fgA + (_e428 * (1.0 - fgA)));
+    vec4 _e436 = _group_0_binding_0_fs.background;
+    float _e441 = _group_0_binding_0_fs.background.w;
+    vec3 premul = ((hue * fgA) + ((_e436.xyz * _e441) * (1.0 - fgA)));
     _fs2p_location0 = vec4(premul, outA);
     return;
 }

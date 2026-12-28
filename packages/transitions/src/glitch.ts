@@ -17,6 +17,7 @@ export type GlitchParams = {
 /** Jittery RGB-split blocks; the content swaps halfway. */
 export class Glitch extends ShaderTransition<GlitchParams> {
     readonly name = "glitch";
+    /** @internal */
     readonly wgsl = SHADER;
 
     uniforms() {

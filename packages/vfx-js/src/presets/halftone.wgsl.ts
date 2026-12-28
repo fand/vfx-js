@@ -21,7 +21,12 @@ const originOffsets = array<vec2f, 4>(
 
 // Coverage of a dot at \`dotLoc\` (px from the element's bottom-left corner).
 fn dotCoverage(fragCoord: vec2f, dotLoc: vec2f, channel: i32, radiusScale: f32) -> f32 {
-    let amount = readTex(dotLoc / u.resolution)[channel];
+    // Dots centred on the element's edge (45° grid) count as inside: 1/100 px beats rounding.
+    let inside = all(dotLoc >= vec2f(-0.01)) && all(dotLoc <= u.resolution + 0.01);
+    if (u.autoCrop != 0u && !inside) {
+        return 0.0;
+    }
+    let amount = sampleSrc(dotLoc / u.resolution)[channel];
     let radius = amount * radiusScale;
     let dist = distance(fragCoord, dotLoc);
     if (dist < radius) {

@@ -9,6 +9,7 @@ export type { CaptureOpts } from "./html-in-canvas.js";
 export { setupCapture, teardownCapture } from "./html-in-canvas.js";
 export { supportsHtmlInCanvas } from "./html-in-canvas-support.js";
 export type { MarginOpts } from "./rect.js";
+export { shaders } from "./shaders.js";
 export { Crossfade } from "./transition/crossfade.js";
 export { ShaderTransition } from "./transition/shader.js";
 export type {

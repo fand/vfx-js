@@ -248,5 +248,5 @@ fn main(@builtin(position) pos: vec4f) -> @location(0) vec4f {
 - On WebGPU, a GLSL string as `shader`, or a pass with no `wgsl`, makes `add()` reject. A post effect needs a preset name or passes with `wgsl` too; a GLSL one makes `new VFX()` throw. Pass `[{ wgsl }]` (or `[{ frag, wgsl }]`) instead.
 - Transitions, `capture()`, `captureLive()` and `addHTML` work on WebGPU too. A transition written only in GLSL needs `wgsl` there (see [transitions.md](transitions.md)).
 - Each `VFX` gets its own GPU device.
-- Shader presets (`shader: "glitch"`, `postEffect: { shader: "invert" }`) run on both backends. Each preset's shader loads on first use; the element shows as HTML until then.
+- Shader presets (`shader: "glitch"`, `postEffect: { shader: "invert" }`) run on both backends. Each preset's shader loads on first use; the element shows as HTML until then. The `shaders` export holds the presets' GLSL, so its strings run on WebGL only.
 - Device creation is async: `add()` waits for it, and rejects when no GPU device is available. While an element's shaders compile, the original element stays visible.

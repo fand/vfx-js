@@ -1,3 +1,7 @@
+/**
+ * Options of {@link transitionWgsl}.
+ * @experimental
+ */
 export type TransitionWgslOpts = {
     /**
      * Your uniforms, as members of the WGSL uniform struct, e.g.
@@ -33,6 +37,7 @@ export type TransitionWgslOpts = {
  * }`);
  * }
  * ```
+ * @experimental
  */
 export function transitionWgsl(
     body: string,

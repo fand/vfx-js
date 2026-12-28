@@ -8,5 +8,6 @@ const SHADER = wgslModules(wgsl, () => import("./shaders/zoom.glsl.js")).zoom;
 export class Zoom extends ShaderTransition {
     readonly name = "zoom";
     overflow = true as const;
+    /** @internal */
     readonly wgsl = SHADER;
 }

@@ -12,6 +12,7 @@ const SHADER = wgslModules(
 export class ZoomBlur extends ShaderTransition {
     readonly name = "zoom_blur";
     overflow = true as const;
+    /** @internal */
     readonly wgsl = SHADER;
 
     uniforms(ctx: TransitionEffectContext) {

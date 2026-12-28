@@ -1,6 +1,6 @@
 // Generated from halftone.wgsl.ts by packages/vfx-js/scripts/gen-glsl.mjs. Do not edit.
 // GLSL ES 3.00 for the WebGL2 backend, made by naga and patched to read top-left.
-export const hash = "d7f6fdef0a77cc05";
+export const hash = "f57e39baf4751464";
 
 export const glsl = {
     halftone: `#version 300 es
@@ -71,9 +71,28 @@ vec4 readTex(vec2 uv_1) {
 }
 
 float dotCoverage(vec2 fragCoord, vec2 dotLoc, int channel, float radiusScale) {
-    vec2 _e6 = _group_0_binding_0_fs.resolution;
-    vec4 _e8 = readTex((dotLoc / _e6));
-    float amount = _e8[channel];
+    bool local_2 = false;
+    bool local_3 = false;
+    if (all(greaterThanEqual(dotLoc, vec2(-0.01)))) {
+        vec2 _e12 = _group_0_binding_0_fs.resolution;
+        local_2 = all(lessThanEqual(dotLoc, (_e12 + vec2(0.01))));
+    } else {
+        local_2 = false;
+    }
+    bool inside = local_2;
+    uint _e22 = _group_0_binding_0_fs.autoCrop;
+    if ((_e22 != 0u)) {
+        local_3 = !(inside);
+    } else {
+        local_3 = false;
+    }
+    bool _e29 = local_3;
+    if (_e29) {
+        return 0.0;
+    }
+    vec2 _e33 = _group_0_binding_0_fs.resolution;
+    vec4 _e35 = sampleSrc((dotLoc / _e33));
+    float amount = _e35[channel];
     float radius = (amount * radiusScale);
     float dist = distance(fragCoord, dotLoc);
     if ((dist < radius)) {

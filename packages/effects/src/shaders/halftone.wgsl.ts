@@ -33,6 +33,8 @@ struct Uniforms {
 const RGB_ANGLES = vec3f(15.0, 45.0, 75.0);
 const CMYK_ANGLES = vec4f(15.0, 75.0, 0.0, 45.0);
 
+// The 2x2 dot centres around the fragment: enough while a dot's radius is under one cell.
+const BLOCK_OFFSETS = array<vec2f, 4>(vec2f(0.0), vec2f(1.0, 0.0), vec2f(0.0, 1.0), vec2f(1.0));
 const CELL_OFFSETS = array<vec2f, 9>(
     vec2f(0.0),
     vec2f(-1.0, 0.0), vec2f(1.0, 0.0), vec2f(0.0, -1.0), vec2f(0.0, 1.0),
@@ -77,17 +79,21 @@ fn main(@location(1) uvContent: vec2f) -> @location(0) vec4f {
     let channelCount = select(4, 3, isRgb);
     let maxDotRadius = u.gridSize * u.dotSize * 0.7071068;
 
-    // 5 cells once axis neighbours are in reach, 9 once diagonals are.
+    // Own cell while dots stay inside it, the 2x2 block while they reach under one cell, else 9 cells.
+    let useBlock = u.dotSize >= 0.7071068 && maxDotRadius < u.gridSize;
     var cellCount = 9;
     if (u.dotSize < 0.7071068) {
         cellCount = 1;
-    } else if (u.dotSize < 1.0) {
-        cellCount = 5;
+    } else if (useBlock) {
+        cellCount = 4;
     }
 
     var amounts = vec4f(0.0);
 
-    for (var i = 0; i < channelCount; i++) {
+    for (var i = 0; i < 4; i++) {
+        if (i >= channelCount) {
+            break;
+        }
         let channelAngle = select(CMYK_ANGLES[i], RGB_ANGLES[min(i, 2)], isRgb);
         let rotRad = radians(channelAngle + u.angle);
         let c = cos(rotRad);
@@ -98,18 +104,23 @@ fn main(@location(1) uvContent: vec2f) -> @location(0) vec4f {
         let cTrans = mat2x2f(c, -s, s, c);
 
         let gridFragLoc = cTrans * (fragCoord - gridCenter);
-        let gridOriginLoc = floor(gridFragLoc / u.gridSize);
+        let gridOriginLoc = floor(gridFragLoc / u.gridSize - select(0.0, 0.5, useBlock));
 
-        for (var j = 0; j < cellCount; j++) {
-            let cell = gridOriginLoc + CELL_OFFSETS[j];
+        for (var j = 0; j < 9; j++) {
+            if (j >= cellCount) {
+                break;
+            }
+            let cell = gridOriginLoc + select(CELL_OFFSETS[j], BLOCK_OFFSETS[min(j, 3)], useBlock);
             let gridDotLoc = cell * u.gridSize + vec2f(u.gridSize / 2.0);
             let renderDotLoc = ccTrans * gridDotLoc + gridCenter;
 
             // Skip texture fetch if fragment can't be covered.
-            let fragDistanceToDotCenter = distance(fragCoord, renderDotLoc);
-            if (fragDistanceToDotCenter > maxDotRadius) {
+            let toDot = fragCoord - renderDotLoc;
+            let distanceSq = dot(toDot, toDot);
+            if (distanceSq > maxDotRadius * maxDotRadius) {
                 continue;
             }
+            let fragDistanceToDotCenter = sqrt(distanceSq);
 
             if (u.trimEdge == 1 && (
                 any(renderDotLoc < vec2f(maxDotRadius)) ||

@@ -89,6 +89,7 @@ A built-in effect has one shader source in WGSL. The build makes the GLSL for th
   In hot loops, use a `const` bound and break on the real count: `for (var i = 0; i < MAX_N; i++) { if (i >= n) { break; } ... }`.
   Keep a dynamic bound on a large loop nest that should not be unrolled.
   `select(a, b, cond)` computes both `a` and `b`; don't put divisions or calls in both arms.
+  Where a pixel centre can land exactly on an edge (a cell edge, a shape edge, a diagonal), add 1/100 px toward the side exact math gives, so rounding can't flip it.
   Measure both backends after such a change: the same edit can make one shader faster and another slower.
 - Make the GLSL and commit it with the WGSL:
 

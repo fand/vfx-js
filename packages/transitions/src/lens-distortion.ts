@@ -24,6 +24,7 @@ export type LensDistortionParams = {
  */
 export class LensDistortion extends ShaderTransition<LensDistortionParams> {
     readonly name = "lens_distortion";
+    /** @internal */
     readonly wgsl = SHADER;
 
     uniforms(ctx: TransitionEffectContext) {

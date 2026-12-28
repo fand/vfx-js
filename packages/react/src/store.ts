@@ -11,7 +11,10 @@ export type VFXConfig = {
      * exposed through `VFXContext`.
      */
     autoplay?: boolean;
-    /** Renderer, picked once per instance. See `VFXOpts.backend`. */
+    /**
+     * Renderer, picked once per instance. See `VFXOpts.backend`.
+     * @experimental
+     */
     backend?: VFXOpts["backend"];
 };
 

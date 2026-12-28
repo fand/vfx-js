@@ -1189,6 +1189,7 @@ export type EffectWgslModule = {
 /**
  * What {@link EffectContext.prepare} needs to build a draw's pipeline:
  * a draw without its uniforms.
+ * @experimental
  */
 export type EffectPrepareOpts = Omit<EffectDrawOpts, "uniforms" | "swap">;
 
@@ -1275,6 +1276,7 @@ export type EffectContext = {
      * The backend this effect runs on, as picked with `new VFX({ backend })`.
      * Use it to pass values in the space each shader language expects,
      * or to skip `ctx.gl` work on WebGPU.
+     * @experimental
      */
     readonly backend: "webgl" | "webgpu";
 

@@ -18,6 +18,7 @@ export const CUTS = wgslModules(wgsl, () => import("./shaders/cut.glsl.js"));
 /** Hard cut at halfway, under effects that draw the glitch on top. */
 export class HardCut extends ShaderTransition {
     readonly name = "hard_cut";
+    /** @internal */
     readonly wgsl = CUTS.hardCut;
 }
 

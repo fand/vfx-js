@@ -13,5 +13,6 @@ const SHADER = wgslModules(
  */
 export class PixelStretch extends ShaderTransition {
     readonly name = "pixel_stretch";
+    /** @internal */
     readonly wgsl = SHADER;
 }

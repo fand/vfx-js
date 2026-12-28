@@ -489,6 +489,8 @@ export class SceneBackdrop {
  * The render targets of a 3D scene: the float scene at `resolution`, and
  * the tone-mapped copy that FXAA reads.
  */
+const SCENE_TARGET = { float: true, filter: "linear" } as const;
+
 export class ScenePasses {
     #scene: EffectRenderTarget | null = null;
     #ldr: EffectRenderTarget | null = null;
@@ -530,9 +532,8 @@ export class ScenePasses {
         ) {
             this.#scene?.dispose();
             this.#scene = ctx.createRenderTarget({
+                ...SCENE_TARGET,
                 size: [sw, sh],
-                float: true,
-                filter: "linear",
             });
         }
         return this.#scene;

@@ -10,5 +10,6 @@ const module: EffectWgslModule = {
 
 export class Crossfade extends ShaderTransition {
     readonly name = "crossfade";
+    /** @internal */
     readonly wgsl = module;
 }

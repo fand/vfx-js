@@ -43,12 +43,12 @@ fn hexDist(q: vec2f) -> f32 {
 
 // Nearest hexagon in a pointy-top honeycomb: local position (xy) and cell
 // center (zw), in grid units.
-fn hexCoords(g: vec2f) -> vec4f {
+fn hexCoords(g: vec2f, eps: f32) -> vec4f {
     let r = vec2f(1.0, 1.7320508);
     let h = r * 0.5;
     let a = modulo(g, r) - h;
     let b = modulo(g - h, r) - h;
-    let gv = select(b, a, dot(a, a) < dot(b, b));
+    let gv = select(b, a, dot(a, a) < dot(b, b) - eps);
     return vec4f(gv, g - gv);
 }
 
@@ -59,6 +59,10 @@ fn main(@location(1) uvContent: vec2f) -> @location(0) vec4f {
     let px = uvUp * u.resolution;
     let g = px / u.cellPx; // grid units (1 = one cell)
     let gapHalf = u.gap * 0.5;
+    // A pixel exactly on an edge keeps the side exact math gives: 1/100 px in grid units beats rounding.
+    let eps = 0.01 / min(u.cellPx.x, u.cellPx.y);
+    // With no gap, square, hexagon and triangle cells cover everything.
+    let noGap = u.gap <= 0.0;
 
     // Per shape: the cell center (grid units) and the coverage mask.
     var centerCell: vec2f;
@@ -70,15 +74,15 @@ fn main(@location(1) uvContent: vec2f) -> @location(0) vec4f {
         let lc = g - centerCell;
         let th = 0.5 - gapHalf;
         if (u.shape == 0) {
-            mask = select(0.0, 1.0, max(abs(lc.x), abs(lc.y)) < th);
+            mask = select(0.0, 1.0, noGap || max(abs(lc.x), abs(lc.y)) < th - eps);
         } else {
-            mask = select(0.0, 1.0, length(lc) < th);
+            mask = select(0.0, 1.0, length(lc) < th - eps);
         }
     } else if (u.shape == 2) {
         // Pointy-top honeycomb; Voronoi boundary sits at 0.5 for this lattice.
-        let hc = hexCoords(g);
+        let hc = hexCoords(g, eps);
         centerCell = hc.zw;
-        mask = select(0.0, 1.0, hexDist(hc.xy) < 0.5 * (1.0 - u.gap));
+        mask = select(0.0, 1.0, noGap || hexDist(hc.xy) < 0.5 * (1.0 - u.gap) - eps);
     } else {
         // Right triangles: each square cell is split by a diagonal whose
         // direction flips per cell, tiling the plane with 45° triangles.
@@ -86,7 +90,7 @@ fn main(@location(1) uvContent: vec2f) -> @location(0) vec4f {
         let lc = g - (id + 0.5);
         let diag = modulo(vec2f(id.x + id.y), vec2f(2.0)).x;
         let s = select(lc.x - lc.y, lc.x + lc.y, diag < 0.5);
-        let tri = step(0.0, s);
+        let tri = step(0.0, s + eps);
         // Centroid of the selected triangle, for a distinct per-cell color.
         var cen: vec2f;
         if (diag < 0.5) {
@@ -97,7 +101,7 @@ fn main(@location(1) uvContent: vec2f) -> @location(0) vec4f {
         centerCell = id + 0.5 + cen;
         let dEdge = 0.5 - max(abs(lc.x), abs(lc.y));
         let dDiag = abs(s) / 1.4142136;
-        mask = select(0.0, 1.0, min(dEdge, dDiag) > gapHalf);
+        mask = select(0.0, 1.0, noGap || min(dEdge, dDiag) > gapHalf + eps);
     }
 
     let centerUv = centerCell * u.cellPx / u.resolution;

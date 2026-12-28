@@ -10,7 +10,10 @@ export type VFXConfig = {
     postEffect?: VFXPostEffect | VFXPass[];
     /** Start the render loop by itself. Default `true`. */
     autoplay?: boolean;
-    /** Renderer, picked once per instance. See `VFXOpts.backend`. */
+    /**
+     * Renderer, picked once per instance. See `VFXOpts.backend`.
+     * @experimental
+     */
     backend?: VFXOpts["backend"];
 };
 

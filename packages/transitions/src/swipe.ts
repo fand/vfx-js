@@ -26,6 +26,7 @@ const MOVES: Record<SwipeDirection, [number, number]> = {
  */
 export class Swipe extends ShaderTransition<SwipeParams> {
     readonly name = "swipe";
+    /** @internal */
     readonly wgsl = SHADER;
 
     uniforms(ctx: TransitionEffectContext) {
