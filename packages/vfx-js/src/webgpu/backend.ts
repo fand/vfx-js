@@ -42,6 +42,7 @@ import {
     WGSL_CLEAR_FRAGMENT,
     WGSL_DEPTH_RESOLVE,
     WGSL_MIP_BLIT,
+    WGSL_MSAA_RESTORE,
     WGSL_VERTEX,
     WGSL_VERTEX_INPUT_SIZE,
 } from "./shaders.js";
@@ -238,6 +239,9 @@ class GPUTextureHandle implements BackendTexture {
     /** A depth texture: bound for `textureLoad` only. */
     depth = false;
 
+    /** The render target whose color or depth this is. */
+    owner: GPURenderTargetHandle | null = null;
+
     /** Null for a render target's color texture, whose storage it owns. */
     gpu: GPUTexture | null = null;
     view: GPUTextureView | null = null;
@@ -278,6 +282,12 @@ class GPURenderTargetHandle implements BackendRenderTarget {
     /** The multisampled depth changed since the last resolve. */
     depthDirty = false;
 
+    /** The last pass discarded the multisampled color; the texture holds the resolved picture. */
+    msaaLost = false;
+
+    /** The frame of the last pass that loaded the multisampled color; -1 before the first pass. */
+    msaaLoadFrame = -1;
+
     readonly #backend: WebGPUBackend;
 
     constructor(
@@ -295,10 +305,12 @@ class GPURenderTargetHandle implements BackendRenderTarget {
         this.mipmap = opts.mipmap;
         this.texture = new GPUTextureHandle(backend, null);
         this.texture.needsUpdate = false;
+        this.texture.owner = this;
         if (opts.depth) {
             const depth = new GPUTextureHandle(backend, null);
             depth.needsUpdate = false;
             depth.depth = true;
+            depth.owner = this;
             depth.minFilter = "nearest";
             depth.magFilter = "nearest";
             this.depthTexture = depth;
@@ -439,7 +451,33 @@ type Attachment = {
 };
 
 /** A readback recorded in the open batch: encoded again if the batch is dropped. */
-type BatchRead = { read: GPUPixelRead; encode: (e: GPUCommandEncoder) => void };
+type BatchRead = {
+    read: GPUPixelRead;
+    target: GPURenderTargetHandle;
+    encode: (e: GPUCommandEncoder) => void;
+};
+
+/** A whole-target clear not encoded yet. The next pass into the target loads it as a clear. */
+type PendingClear = {
+    color: Attachment | null;
+    depthView: GPUTextureView | null;
+    /** Made in the open batch, so dropped with it. */
+    inBatch: boolean;
+};
+
+/** The render pass left open, so the next draw into the same attachments joins it. */
+type OpenPass = {
+    encoder: GPUCommandEncoder;
+    pass: GPURenderPassEncoder;
+    views: GPUTextureView[];
+    depthView: GPUTextureView | null;
+    scissored: boolean;
+};
+
+const CLEAR_COLOR = { r: 0, g: 0, b: 0, a: 0 };
+
+// A multisampled target that no pass loaded for this many frames drops its samples at the end of each pass.
+const MSAA_KEEP_FRAMES = 2;
 
 async function requestDevice(context: GPUCanvasContext): Promise<Device> {
     const adapter = await navigator.gpu.requestAdapter();
@@ -530,8 +568,16 @@ export class WebGPUBackend implements Backend {
     #inFrame = false;
 
     /** Open between beginBatch() and endBatch(). */
-    #batch: { encoder: GPUCommandEncoder | null; reads: BatchRead[] } | null =
-        null;
+    #batch: {
+        encoder: GPUCommandEncoder | null;
+        reads: BatchRead[];
+        /** Undoes this batch's changes to pending clears and sample state when it is dropped. */
+        undo: (() => void)[];
+    } | null = null;
+
+    #pass: OpenPass | null = null;
+    #pending = new Map<GPURenderTargetHandle | null, PendingClear>();
+    #frame = 0;
 
     /** Finished work of this frame, submitted in order at endFrame(). */
     #commandBuffers: GPUCommandBuffer[] = [];
@@ -541,6 +587,7 @@ export class WebGPUBackend implements Backend {
 
     /** The canvas texture of the current frame. */
     #canvasTexture: GPUTexture | null = null;
+    #canvasView: GPUTextureView | null = null;
 
     // Freed after the frame that may still use them is submitted.
     #garbage: (GPUTexture | GPUBuffer)[] = [];
@@ -770,14 +817,23 @@ export class WebGPUBackend implements Backend {
             pool.used = 0;
         }
         this.#canvasTexture = null;
+        this.#canvasView = null;
         this.#inFrame = true;
+        this.#frame++;
     }
 
     endFrame(): void {
+        this.#endPass();
+        this.#batch = null;
+        if (!this.#isLost) {
+            for (const key of [...this.#pending.keys()]) {
+                this.#flushClear(key);
+            }
+        }
         const encoder = this.#encoder;
         this.#encoder = null;
-        this.#batch = null;
         this.#canvasTexture = null;
+        this.#canvasView = null;
         this.#inFrame = false;
         if (encoder) {
             this.#commandBuffers.push(encoder.finish());
@@ -800,19 +856,34 @@ export class WebGPUBackend implements Backend {
     }
 
     beginBatch(): void {
-        this.#batch = { encoder: null, reads: [] };
+        this.#endPass();
+        this.#batch = { encoder: null, reads: [], undo: [] };
     }
 
     endBatch(commit: boolean): void {
+        this.#endPass();
         const batch = this.#batch;
         this.#batch = null;
         if (!batch || this.#isLost) {
             return;
         }
+        for (const [key, clear] of this.#pending) {
+            if (!clear.inBatch) {
+                continue;
+            }
+            if (commit) {
+                this.#pending.set(key, { ...clear, inBatch: false });
+            } else {
+                this.#pending.delete(key);
+            }
+        }
         if (!commit) {
+            for (const undo of batch.undo.reverse()) {
+                undo();
+            }
             // The frame's draws are dropped, but a read still reads the target.
-            for (const { read, encode } of batch.reads) {
-                encode(this.#getEncoder());
+            for (const { read, target, encode } of batch.reads) {
+                encode(this.#encoderFor(target));
                 this.#readsToMap.push(read);
             }
             return;
@@ -895,22 +966,15 @@ export class WebGPUBackend implements Backend {
         ];
 
         const bindGroup = this.#bindGroup(entry, command, members, depth);
-        const pass = this.#getEncoder().beginRenderPass({
-            colorAttachments: attachments.map((a) => ({
-                view: a.view,
-                resolveTarget: a.resolveTarget,
-                loadOp: "load",
-                storeOp: "store",
-            })),
-            depthStencilAttachment:
-                depth && depthTarget?.depthView
-                    ? {
-                          view: depthTarget.depthView,
-                          depthLoadOp: "load",
-                          depthStoreOp: "store",
-                      }
-                    : undefined,
-        });
+        this.#flushReads(entry, command);
+        const pass = this.#renderPass(
+            members,
+            attachments,
+            depth && depthTarget?.depthView ? depthTarget : null,
+        );
+        if (!pass) {
+            return false;
+        }
         pass.setPipeline(pipeline);
         pass.setBindGroup(0, bindGroup);
         pass.setBindGroup(1, this.#vertexBindGroup(command, quad));
@@ -930,7 +994,6 @@ export class WebGPUBackend implements Backend {
         } else {
             pass.draw(6);
         }
-        pass.end();
         if (depth && depthTarget && depthTarget.samples === 4) {
             depthTarget.depthDirty = true;
         }
@@ -973,8 +1036,8 @@ export class WebGPUBackend implements Backend {
             if (!whole) {
                 // Only stage outputs clear part of themselves, and they have no depth.
                 return this.#clearRect(
+                    target,
                     attachment,
-                    target?.samples ?? 1,
                     x0,
                     y0,
                     x1 - x0,
@@ -982,29 +1045,21 @@ export class WebGPUBackend implements Backend {
                 );
             }
         }
-        this.#getEncoder()
-            .beginRenderPass({
-                colorAttachments: attachment
-                    ? [
-                          {
-                              view: attachment.view,
-                              resolveTarget: attachment.resolveTarget,
-                              loadOp: "clear",
-                              clearValue: { r: 0, g: 0, b: 0, a: 0 },
-                              storeOp: "store",
-                          },
-                      ]
-                    : [],
-                depthStencilAttachment: depthView
-                    ? {
-                          view: depthView,
-                          depthClearValue: 1,
-                          depthLoadOp: "clear",
-                          depthStoreOp: "store",
-                      }
-                    : undefined,
-            })
-            .end();
+        // Draws before the clear keep their pass; the clear waits for the next one.
+        const open = this.#pass;
+        if (
+            open &&
+            ((attachment && open.views.includes(attachment.view)) ||
+                (depthView && open.depthView === depthView))
+        ) {
+            this.#endPass();
+        }
+        const pending = this.#pending.get(target);
+        this.#setPending(target, {
+            color: attachment ?? pending?.color ?? null,
+            depthView: depthView ?? pending?.depthView ?? null,
+            inBatch: !!this.#batch,
+        });
         if (depthView && target?.samples === 4) {
             target.depthDirty = true;
         }
@@ -1013,8 +1068,8 @@ export class WebGPUBackend implements Backend {
 
     // WebGPU clears only whole attachments, so part of one takes a draw.
     #clearRect(
+        target: GPURenderTargetHandle | null,
         attachment: Attachment,
-        samples: 1 | 4,
         x: number,
         y: number,
         w: number,
@@ -1026,7 +1081,7 @@ export class WebGPUBackend implements Backend {
         }) as GPUProgramHandle;
         const entry = this.#clearProgram.entry;
         const pipeline = this.#pipeline(entry, "none", [attachment.format], {
-            samples,
+            samples: target?.samples ?? 1,
             depth: null,
             cull: "none",
             layout: null,
@@ -1034,16 +1089,12 @@ export class WebGPUBackend implements Backend {
         if (!pipeline) {
             return false;
         }
-        const pass = this.#getEncoder().beginRenderPass({
-            colorAttachments: [
-                {
-                    view: attachment.view,
-                    resolveTarget: attachment.resolveTarget,
-                    loadOp: "load",
-                    storeOp: "store",
-                },
-            ],
-        });
+        const pass = this.#renderPass([target], [attachment], null);
+        if (!pass || !this.#pass) {
+            return false;
+        }
+        this.#pass.scissored = true;
+        pass.setViewport(0, 0, attachment.width, attachment.height, 0, 1);
         pass.setPipeline(pipeline);
         pass.setBindGroup(
             0,
@@ -1055,7 +1106,6 @@ export class WebGPUBackend implements Backend {
         pass.setBindGroup(1, this.#vertexBindGroup(null, [1, 1, 0, 0]));
         pass.setScissorRect(x, y, w, h);
         pass.draw(6);
-        pass.end();
         return true;
     }
 
@@ -1093,10 +1143,10 @@ export class WebGPUBackend implements Backend {
                 [width, height],
             );
         if (this.#batch) {
-            encode(this.#getEncoder());
-            this.#batch.reads.push({ read, encode });
+            encode(this.#encoderFor(rt));
+            this.#batch.reads.push({ read, target: rt, encode });
         } else if (this.#inFrame) {
-            encode(this.#getEncoder());
+            encode(this.#encoderFor(rt));
             this.#readsToMap.push(read);
         } else {
             const encoder = device.createCommandEncoder();
@@ -1110,6 +1160,8 @@ export class WebGPUBackend implements Backend {
     dispose(): void {
         this.#disposed = true;
         this.#encoder = null;
+        this.#pass = null;
+        this.#pending.clear();
         this.#context.unconfigure();
         this.#gpu.device.destroy();
     }
@@ -1152,10 +1204,15 @@ export class WebGPUBackend implements Backend {
                 usage: TextureUsage.RENDER_ATTACHMENT,
             });
             target.msaaView = target.msaa.createView();
+            this.#msaaRestorePipeline(format);
         } else {
             target.msaa = null;
             target.msaaView = null;
         }
+        target.msaaLost = false;
+        target.msaaLoadFrame = -1;
+        // A clear of the old storage has nothing left to clear.
+        this.#pending.delete(target);
         const depthTexture = target.depthTexture;
         if (depthTexture) {
             const sampled = device.createTexture({
@@ -1190,6 +1247,7 @@ export class WebGPUBackend implements Backend {
     /** @internal */
     releaseTarget(target: GPURenderTargetHandle): void {
         this.#targets.delete(target);
+        this.#pending.delete(target);
         this.#retire(target.texture.gpu);
         this.#retire(target.msaa);
         this.#retire(target.depth);
@@ -1246,7 +1304,7 @@ export class WebGPUBackend implements Backend {
         }
         const { device } = this.#gpu;
         const sampler = this.#samplerFor("clamp", "clamp", "linear", "linear");
-        const encoder = this.#getEncoder();
+        const encoder = this.#encoderFor(target);
         for (let level = 1; level < gpu.mipLevelCount; level++) {
             const pass = encoder.beginRenderPass({
                 colorAttachments: [
@@ -1298,7 +1356,7 @@ export class WebGPUBackend implements Backend {
             return false;
         }
         target.depthDirty = false;
-        const pass = this.#getEncoder().beginRenderPass({
+        const pass = this.#encoderFor(target).beginRenderPass({
             colorAttachments: [],
             depthStencilAttachment: {
                 view,
@@ -1372,9 +1430,10 @@ export class WebGPUBackend implements Backend {
             return null;
         }
         this.#canvasTexture ??= this.#context.getCurrentTexture();
+        this.#canvasView ??= this.#canvasTexture.createView();
         const texture = this.#canvasTexture;
         return {
-            view: texture.createView(),
+            view: this.#canvasView,
             width: texture.width,
             height: texture.height,
             format: this.#gpu.canvasFormat,
@@ -1389,6 +1448,268 @@ export class WebGPUBackend implements Backend {
         }
         this.#encoder ??= this.#gpu.device.createCommandEncoder();
         return this.#encoder;
+    }
+
+    /** The encoder for work outside a render pass that reads or writes `target`. */
+    #encoderFor(target: GPURenderTargetHandle): GPUCommandEncoder {
+        this.#flushClear(target);
+        this.#endPass();
+        return this.#getEncoder();
+    }
+
+    #endPass(): void {
+        this.#pass?.pass.end();
+        this.#pass = null;
+    }
+
+    #setPending(
+        target: GPURenderTargetHandle | null,
+        clear: PendingClear | null,
+    ): void {
+        const old = this.#pending.get(target);
+        if (this.#batch && old && !old.inBatch) {
+            this.#batch.undo.push(() => this.#pending.set(target, old));
+        }
+        if (clear) {
+            this.#pending.set(target, clear);
+        } else {
+            this.#pending.delete(target);
+        }
+    }
+
+    #setMsaaLost(target: GPURenderTargetHandle, lost: boolean): void {
+        const was = target.msaaLost;
+        if (was === lost) {
+            return;
+        }
+        this.#batch?.undo.push(() => {
+            target.msaaLost = was;
+        });
+        target.msaaLost = lost;
+    }
+
+    /** Encode a pending clear in a pass of its own. */
+    #flushClear(target: GPURenderTargetHandle | null): void {
+        const pending = this.#pending.get(target);
+        if (!pending) {
+            return;
+        }
+        this.#setPending(target, null);
+        // A target made again since the clear starts blank anyway.
+        const color =
+            pending.color &&
+            (!target || pending.color.view === this.#attachment(target)?.view)
+                ? pending.color
+                : null;
+        const depthView =
+            pending.depthView && pending.depthView === target?.depthView
+                ? pending.depthView
+                : null;
+        if (!color && !depthView) {
+            return;
+        }
+        this.#endPass();
+        this.#getEncoder()
+            .beginRenderPass({
+                colorAttachments: color
+                    ? [
+                          {
+                              view: color.view,
+                              resolveTarget: color.resolveTarget,
+                              loadOp: "clear",
+                              clearValue: CLEAR_COLOR,
+                              storeOp: "store",
+                          },
+                      ]
+                    : [],
+                depthStencilAttachment: depthView
+                    ? {
+                          view: depthView,
+                          depthClearValue: 1,
+                          depthLoadOp: "clear",
+                          depthStoreOp: "store",
+                      }
+                    : undefined,
+            })
+            .end();
+        if (color && target?.msaa) {
+            this.#setMsaaLost(target, false);
+        }
+    }
+
+    /** Encode the pending clears of the targets a draw samples. */
+    #flushReads(entry: ShaderEntry, command: DrawCommand): void {
+        if (this.#pending.size === 0) {
+            return;
+        }
+        for (const t of entry.bindings.textures) {
+            const value = command.uniforms[t.name]?.value;
+            if (value instanceof GPUTextureHandle && value.owner) {
+                this.#flushClear(value.owner);
+            }
+        }
+    }
+
+    /**
+     * The render pass for a draw: the open one when it has the same attachments,
+     * else a new one that folds in their pending clears.
+     * Null while a pipeline the pass needs builds.
+     */
+    #renderPass(
+        members: readonly (GPURenderTargetHandle | null)[],
+        attachments: readonly Attachment[],
+        depthTarget: GPURenderTargetHandle | null,
+    ): GPURenderPassEncoder | null {
+        const depthView = depthTarget?.depthView ?? null;
+        const open = this.#pass;
+        if (
+            open &&
+            open.encoder ===
+                (this.#batch ? this.#batch.encoder : this.#encoder) &&
+            open.depthView === depthView &&
+            open.views.length === attachments.length &&
+            attachments.every((a, i) => a.view === open.views[i])
+        ) {
+            if (open.scissored) {
+                open.scissored = false;
+                const { width, height } = attachments[0];
+                open.pass.setScissorRect(0, 0, width, height);
+            }
+            return open.pass;
+        }
+        this.#endPass();
+
+        const clears = members.map(
+            (m, i) => this.#pending.get(m)?.color?.view === attachments[i].view,
+        );
+        // A pass that loads samples a pass before it dropped gets them back from the resolved texture.
+        const restores = members.filter(
+            (m, i): m is GPURenderTargetHandle => !!m?.msaaLost && !clears[i],
+        );
+        for (const m of restores) {
+            if (
+                !this.#msaaRestorePipeline(this.#gpuFormat(m.format)).pipeline
+            ) {
+                return null;
+            }
+        }
+        const encoder = this.#getEncoder();
+        for (const m of restores) {
+            this.#restoreMsaa(encoder, m);
+        }
+
+        const colorAttachments = members.map(
+            (m, i): GPURenderPassColorAttachment => {
+                const a = attachments[i];
+                const clear = clears[i];
+                if (clear) {
+                    const pending = this.#pending.get(m);
+                    this.#setPending(
+                        m,
+                        pending?.depthView ? { ...pending, color: null } : null,
+                    );
+                }
+                let storeOp: GPUStoreOp = "store";
+                if (m?.msaa) {
+                    // The first pass counts as a load, so a new target keeps its samples for a few frames.
+                    if (!clear || m.msaaLoadFrame < 0) {
+                        m.msaaLoadFrame = this.#frame;
+                    }
+                    // Only the resolved texture is read; the samples matter only to a later pass that loads them.
+                    if (this.#frame - m.msaaLoadFrame > MSAA_KEEP_FRAMES) {
+                        storeOp = "discard";
+                    }
+                    this.#setMsaaLost(m, storeOp === "discard");
+                }
+                return clear
+                    ? {
+                          view: a.view,
+                          resolveTarget: a.resolveTarget,
+                          loadOp: "clear",
+                          clearValue: CLEAR_COLOR,
+                          storeOp,
+                      }
+                    : {
+                          view: a.view,
+                          resolveTarget: a.resolveTarget,
+                          loadOp: "load",
+                          storeOp,
+                      };
+            },
+        );
+
+        let depthStencilAttachment:
+            | GPURenderPassDepthStencilAttachment
+            | undefined;
+        if (depthTarget && depthView) {
+            const pending = this.#pending.get(depthTarget);
+            const clear = pending?.depthView === depthView;
+            if (clear) {
+                this.#setPending(
+                    depthTarget,
+                    pending.color ? { ...pending, depthView: null } : null,
+                );
+            }
+            depthStencilAttachment = clear
+                ? {
+                      view: depthView,
+                      depthClearValue: 1,
+                      depthLoadOp: "clear",
+                      depthStoreOp: "store",
+                  }
+                : {
+                      view: depthView,
+                      depthLoadOp: "load",
+                      depthStoreOp: "store",
+                  };
+        }
+
+        const pass = encoder.beginRenderPass({
+            colorAttachments,
+            depthStencilAttachment,
+        });
+        this.#pass = {
+            encoder,
+            pass,
+            views: attachments.map((a) => a.view),
+            depthView,
+            scissored: false,
+        };
+        return pass;
+    }
+
+    #restoreMsaa(
+        encoder: GPUCommandEncoder,
+        target: GPURenderTargetHandle,
+    ): void {
+        const pipeline = this.#msaaRestorePipeline(
+            this.#gpuFormat(target.format),
+        ).pipeline;
+        if (!pipeline || !target.msaaView || !target.renderView) {
+            return;
+        }
+        const pass = encoder.beginRenderPass({
+            colorAttachments: [
+                {
+                    view: target.msaaView,
+                    loadOp: "clear",
+                    clearValue: CLEAR_COLOR,
+                    storeOp: "store",
+                },
+            ],
+        });
+        pass.setPipeline(pipeline);
+        pass.setBindGroup(
+            0,
+            this.#gpu.device.createBindGroup({
+                layout: pipeline.getBindGroupLayout(0),
+                entries: [{ binding: 0, resource: target.renderView }],
+            }),
+        );
+        pass.draw(3);
+        pass.end();
+        target.msaaLoadFrame = this.#frame;
+        this.#setMsaaLost(target, false);
     }
 
     #allocateTexture(
@@ -1705,6 +2026,21 @@ export class WebGPUBackend implements Backend {
         });
     }
 
+    #msaaRestorePipeline(format: GPUTextureFormat): PipelineState {
+        return this.#internalPipeline(`msaa restore ${format}`, (device) => {
+            const module = device.createShaderModule({
+                code: WGSL_MSAA_RESTORE,
+            });
+            return {
+                layout: "auto",
+                vertex: { module },
+                fragment: { module, targets: [{ format }] },
+                primitive: { topology: "triangle-list" },
+                multisample: { count: 4 },
+            };
+        });
+    }
+
     #depthResolvePipeline(): PipelineState {
         return this.#internalPipeline("depth resolve", (device) => {
             const module = device.createShaderModule({
@@ -1906,6 +2242,9 @@ export class WebGPUBackend implements Backend {
             this.#isLost = true;
             this.#encoder = null;
             this.#batch = null;
+            this.#pass = null;
+            this.#pending.clear();
+            this.#canvasView = null;
             this.#commandBuffers = [];
             this.#readsToMap = [];
             this.#canvasTexture = null;

@@ -150,3 +150,16 @@ fn fs(in: FullscreenOut) -> @builtin(frag_depth) f32 {
     return textureLoad(depthSamples, vec2i(in.position.xy), 0);
 }
 `;
+
+/**
+ * Writes the resolved color into every sample of a multisampled target.
+ * @internal
+ */
+export const WGSL_MSAA_RESTORE = /* wgsl */ `${FULLSCREEN_TRIANGLE}
+@group(0) @binding(0) var resolved: texture_2d<f32>;
+
+@fragment
+fn fs(in: FullscreenOut) -> @location(0) vec4f {
+    return textureLoad(resolved, vec2i(in.position.xy), 0);
+}
+`;

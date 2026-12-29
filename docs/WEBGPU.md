@@ -178,8 +178,14 @@ Effect API:
 - A chain frame draws whole or not at all. The backend has `beginBatch()` / `endBatch(commit)`, and `draw()` / `clear()` return false when their pipeline is not built.
   WebGPU records the chain's frame in its own command encoder and drops it when a draw skipped; the host undoes that frame's persistent swaps, and the element shows as HTML for that frame (`pendingOpacity`).
 - A post-effect chain takes over only once its declared pipelines are ready. Until then the scene goes straight to the canvas.
-- Internal passes that build async (mip blits, the depth resolve) drop a frame like an unready draw. Their pipelines start building when such a target is made. The `ctx.blit` pipeline starts building when `init()` ends.
+- Internal passes that build async (mip blits, the depth resolve, the sample write-back below) drop a frame like an unready draw. Their pipelines start building when such a target is made. The `ctx.blit` pipeline starts building when `init()` ends.
 - Clearing part of a target (`ctx.clear()` on a stage output) draws with a clear pipeline.
+- Render passes on WebGPU:
+  - A whole-target clear is not a pass of its own. It waits, and the next pass into that target starts with `loadOp: "clear"` (color and depth). It goes out as a clear-only pass when something reads the target first (a draw that samples it, `readPixels`, mipmaps, the depth resolve) and at the end of the frame, so a clear with no draw after it still happens.
+  - Draws into the same attachments back to back share one pass, partial clears included. Anything else in between (another target, a copy, a mip blit) ends the pass.
+  - A batch that is dropped gives back the clears it took, so the next frame still clears.
+  - A 4-sample target keeps its samples (`storeOp: "store"`) until no pass has loaded them for 3 frames. Then each pass stores only the resolved texture (`storeOp: "discard"`). If a pass later loads the samples, an internal pass writes the resolved texture into every sample first, and the target keeps its samples again. Edge pixels of that one frame can then differ slightly.
+  - WebGL is unchanged.
 - `ctx.backend` is `"webgl"` or `"webgpu"`.
 - `ctx.gl` keeps its type. On WebGPU it is a non-enumerable getter that throws, so GLSL effects compile unchanged and spreading the context works.
 - `ctx.device` is not exposed: it changes on every device loss, and effects can't encode into the frame's command encoder. No built-in effect needs it. Decide with compute shaders.
@@ -269,38 +275,104 @@ Pictures were compared in Storybook (M4 Max, headless Chrome on Metal, 600×600,
 
 ## Performance
 
-M4 Max, headless Chrome on Metal, 1000×700 at pixel ratio 2, a new browser per run, median of 3, GPU-complete frame time. "Old" is the hand-written GLSL (7bd1b1bf for Holo, 4020dd36 for Bubble and Glass, a6f47a5b for Duotone, Halftone and Bloom).
+M4 Max, Chrome 159 headless on Metal, a 1000×700 page at pixel ratio 2. The element is the VFX-JS logo, 600 CSS px wide (1200×497 px). Times are ms per frame.
 
-| Case | old WebGL | WebGL now | WebGPU now |
-| --- | --- | --- | --- |
-| Holo default | 2.01 | 2.09 | 1.67 |
-| Holo prism medium | 2.01 | 2.14 | 1.68 |
-| Holo sparkle high | 4.77 | 4.79 | 4.69 |
-| Holo nebula medium | 3.96 | 4.06 | 4.43 |
-| Holo shatter high | 4.34 | 4.35 | 3.89 |
-| Holo prism, default tier | 1.65 | 1.83 | 1.43 |
-| Holo sparkle, default tier | 4.77 | 4.77 | 4.73 |
-| Holo nebula, default tier | 3.96 | 4.07 | 4.43 |
-| Holo shatter, default tier | 3.94 | 3.95 | 3.56 |
-| Holo vortex, default tier | 1.67 | 1.83 | 1.37 |
-| Holo emboss, default tier | 1.95 | 2.18 | 1.53 |
-| Bubble, containment 0 / 0.5 / 1 | 1.70 / 3.62 / 2.57 | 1.82 / 3.94 / 2.83 | 0.99 / 2.80 / 1.84 |
-| Glass, stripes / flow | 0.76 / 0.99 | 0.71 / 0.88 | 0.64 / 0.88 |
-| Duotone / Halftone / Bloom | 0.11 / 0.12 / 0.34 | 0.12 / 0.13 / 0.36 | 0.11 / 0.15 / 0.33 |
+How each number is taken:
 
-Holo rows other than "default" use the card look (emboss: the image look) and a still pointer. Holo default and prism medium run at two speeds from one browser launch to the next (2.1 or 2.4 ms on WebGL), so a median of 3 can land on either.
+- Each frame is `vfx.render()`. On WebGL, `gl.flush()` follows it, so each frame is its own unit of GPU work. On WebGPU, each `render()` already submits its own command buffer.
+- After N frames, one sync: a 1-px `readPixels` on WebGL, `queue.onSubmittedWorkDone()` on WebGPU. A sample is the elapsed time over N. N is set so a sample takes about 150 ms (10 to 500 frames).
+- Each page: 0.6 s of warm-up, then 11 samples; the page's number is their median.
+- A fresh browser per run, 5 runs. In each run, the four columns of a row load one after the other in the same browser, and their order rotates from run to run. The table shows the median of the 5 runs.
+- Run-to-run spread (slowest run over fastest) is under 5 % for most cells. Holo cells reach 10–20 %: one run in five lands on a slower speed, as before. Tile, `rgbShift` and Duotone cells reach 7–18 % because the numbers are tiny.
 
-Other effects (same method, before the loop work): `LightStreakEffect`, `ParticleExplodeEffect`, `ParticleEffect` and `JPEGGlitchEffect` are no slower than the old WebGL on either backend (Particle explode: 0.16 ms on WebGL, 0.09 on WebGPU). `SwirlParticleEffect` is 1.13 ms on WebGL (old 1.19–1.21) and 0.91–0.93 ms on WebGPU.
+Check against real presentation, on WebGL: with `--disable-gpu-vsync --disable-frame-rate-limit`, the page's own rAF loop ran for 3 s, and the frame cost is the time to the end of the GPU work over the frame count.
 
-Known gaps:
+- Halftone at pixel ratio 4 (element 4800×1988 px): rAF 1.76 ms, this method 1.54 ms, the old method (no flush) 0.058 ms. The 0.2 ms left is the browser compositing the 6400×4000 canvas each frame.
+- Holo sparkle/high: rAF 5.08 ms, this method 5.01 ms. Datamosh 3.22 against 3.23, Bubble 0.5 3.96 against 3.83.
+- On WebGPU the same check does not work: without vsync, rAF does not wait for the GPU, so frames pile up and the number grows with the backlog. WebGPU numbers are checked only by the fact that each frame is its own submit.
 
-- WebGL against the old GLSL: Holo 0 to +12 % (prism and emboss at the default tier +11–12 %), Bubble +7 to +10 %. The causes are naga's code shape and, for Bubble, the ray differentials.
-- WebGPU against the old WebGL: Holo nebula +12 % (4.43 against 3.96 ms). Timestamp queries put it all in the card pass.
-- Halftone on WebGPU: 0.15 ms against 0.11 on WebGL (re-measured, median of 5: old WebGL 0.107, WebGL before 0.113, WebGL now 0.107, WebGPU before 0.17, now 0.153).
-  The WebGL frame is bound by CPU work: Duotone takes as long (0.083 ms). On WebGPU a pass of the same size with a one-line shader takes 0.10 ms, so the Halftone shader costs about 0.05 ms there (0.07 before).
-  At pixel ratio 4 the WebGPU frame went from 0.62 to 0.45 ms; WebGL is 0.23–0.25.
-  Fixes: constant loop bounds with `break`, and the 2x2 block of dot centres around the pixel instead of 9 cells while a dot's radius is under one cell (12 dots per pixel instead of 27, same picture).
-  Tried with no effect: `disable_robustness`, one sin/cos per pixel instead of one per channel, comparing squared distances. The rest seems to be how Dawn's Metal code runs this branchy loop; no local change found.
+Rules for timing:
+
+- On Apple GPUs, flush or present after each WebGL frame. Without it ANGLE puts many frames into one Metal render pass. Each frame starts with a clear of the whole canvas, which hides the frame before it, so the GPU never shades that frame's last canvas pass. Single-pass effects that draw straight to the canvas then look about 10× cheaper than they are: Halftone 0.013 ms instead of 0.117, TilePixelate 0.010 instead of 0.044. Effects whose last pass is cheap barely change (Holo default 2.10 against 2.19, Bubble 0.5 3.79 against 3.79). The WebGL numbers in "Tried and rejected" and "Why some old numbers changed" were taken without the flush. They compare passes that do not draw to the canvas, so they still hold.
+- Don't trust GPU timestamp queries for short passes on Apple GPUs.
+
+"Old" is the hand-written GLSL on WebGL, from the commit before each port: 7bd1b1bf (Holo, SwirlParticle, Particle, LightStreak), 4020dd36 (Bubble, Glass), a6f47a5b (Bloom, Fluid, Halftone, TilePixelate, Duotone, the post-effect row), 2f85826e (Datamosh, PixelSort, presets), 4fa47d3f (the transition). "WebGPU before" is the backend before clears were folded into passes; "WebGPU now" is after.
+
+| Case | old WebGL | WebGL now | WebGPU before | WebGPU now | WebGL now vs old | WebGPU now vs old |
+| --- | --- | --- | --- | --- | --- | --- |
+| Holo default | 1.99 | 2.19 | 1.64 | 1.61 | +10 % | −19 % |
+| Holo prism medium | 2.02 | 2.13 | 1.66 | 1.69 | +6 % | −16 % |
+| Holo sparkle high | 4.84 | 4.88 | 4.76 | 4.68 | +1 % | −3 % |
+| Holo nebula medium | 4.01 | 4.12 | 4.53 | 4.47 | +3 % | +12 % |
+| Holo shatter high | 4.39 | 4.39 | 3.52 | 3.50 | 0 % | −20 % |
+| Holo prism, default tier | 1.63 | 1.77 | 1.41 | 1.38 | +9 % | −15 % |
+| Holo sparkle, default tier | 4.82 | 4.85 | 4.79 | 4.73 | +1 % | −2 % |
+| Holo nebula, default tier | 3.99 | 4.10 | 4.54 | 4.47 | +3 % | +12 % |
+| Holo shatter, default tier | 3.98 | 3.96 | 3.20 | 3.17 | −1 % | −21 % |
+| Holo vortex, default tier | 1.66 | 1.77 | 1.36 | 1.33 | +7 % | −20 % |
+| Holo emboss, default tier | 1.94 | 2.17 | 1.50 | 1.49 | +12 % | −23 % |
+| Bubble, containment 0 | 1.62 | 1.77 | 0.961 | 0.935 | +9 % | −42 % |
+| Bubble, containment 0.5 | 3.57 | 3.79 | 2.80 | 2.85 | +6 % | −20 % |
+| Bubble, containment 1 | 2.59 | 2.77 | 1.82 | 1.82 | +7 % | −30 % |
+| Glass, stripes | 0.724 | 0.678 | 0.593 | 0.583 | −6 % | −19 % |
+| Glass, flow | 0.975 | 0.848 | 0.815 | 0.804 | −13 % | −17 % |
+| Bloom | 0.329 | 0.340 | 0.304 | 0.303 | +3 % | −8 % |
+| Fluid | 0.123 | 0.127 | 0.130 | 0.116 | +3 % | −5 % |
+| SwirlParticle | 1.20 | 1.23 | 0.920 | 0.892 | +2 % | −26 % |
+| Particle | 1.58 | 1.61 | 1.60 | 1.58 | +2 % | 0 % |
+| LightStreak | 1.18 | 1.18 | 1.15 | 1.14 | 0 % | −4 % |
+| Datamosh, mosh on | 3.21 | 3.24 | 2.25 | 2.24 | +1 % | −30 % |
+| PixelSort | 0.893 | 1.09 | 1.08 | 1.18 | +21 % | +32 % |
+| Halftone | 0.184 | 0.117 | 0.109 | 0.114 | −37 % | −38 % |
+| TilePixelate | 0.032 | 0.044 | 0.050 | 0.039 | +35 % | +22 % |
+| Duotone | 0.021 | 0.022 | 0.048 | 0.036 | +4 % | +70 % |
+| Duotone + `rgbShift` post effect | 0.136 | 0.128 | 0.155 | 0.118 | −6 % | −14 % |
+| `halftone` preset | 0.086 | 0.081 | 0.071 | 0.070 | −6 % | −19 % |
+| `rgbShift` preset | 0.035 | 0.035 | 0.051 | 0.041 | −2 % | +17 % |
+| `ZoomBlur` transition, mid-run (600×400 px element) | 0.750 | 0.740 | 0.760 | 0.754 | −1 % | 0 % |
+
+Holo rows other than "default" use the card look (emboss: the image look) and a still pointer. The old Halftone is the GLSL before the 2x2 dot-centre change, so its gap is mostly that change.
+
+Larger element (1200 CSS px wide, 2400×994 px, in a 1600×1000 page):
+
+| Case | old WebGL | WebGL now | WebGPU before | WebGPU now | WebGL now vs old | WebGPU now vs old |
+| --- | --- | --- | --- | --- | --- | --- |
+| Holo default | 7.21 | 7.62 | 5.57 | 5.44 | +6 % | −24 % |
+| Holo sparkle high | 17.39 | 17.43 | 17.85 | 17.37 | 0 % | 0 % |
+| Holo nebula medium | 14.78 | 15.22 | 17.68 | 17.63 | +3 % | +19 % |
+| Bubble, containment 0.5 | 7.59 | 8.05 | 5.09 | 5.00 | +6 % | −34 % |
+| Glass, flow | 1.78 | 1.97 | 1.61 | 1.57 | +11 % | −12 % |
+| Bloom | 0.832 | 0.840 | 0.679 | 0.659 | +1 % | −21 % |
+| Fluid | 0.391 | 0.394 | 0.191 | 0.172 | +1 % | −56 % |
+| Halftone | 0.597 | 0.379 | 0.368 | 0.358 | −37 % | −40 % |
+| Datamosh, mosh on | 3.96 | 3.95 | 2.46 | 2.42 | 0 % | −39 % |
+
+Fixed cost per frame on WebGPU: the CPU time of `render()` is about 0.01–0.02 ms higher than on WebGL for a one-pass effect (Duotone 0.017 against 0.007 ms; Holo 0.11 against 0.07). It comes from the command encoder, two bind groups and two `writeBuffer` per draw, and the submit. It shows only in very cheap effects: Duotone, TilePixelate and the `rgbShift` preset are 0.005–0.015 ms slower than WebGL. Folding the canvas clear into the draw (below) cut it from about 0.03 to 0.015 ms.
+
+Folding clears into passes (WebGPU before against now, same method, 3 runs, with builds that turn each part off):
+
+- One pass instead of a clear pass plus a draw pass saves 0.01–0.04 ms on cheap frames: Duotone 0.050 → 0.036, the post-effect row 0.155 → 0.118, TilePixelate 0.050 → 0.039, `rgbShift` 0.051 → 0.041.
+- Holo: 1.64 → 1.61. Folding the 4-sample scene clear saves 0.03 ms; dropping the samples (`storeOp: "discard"`) adds nothing measurable here.
+- Folding the canvas clear into a heavy single pass that draws to the canvas is slower: PixelSort 1.08 → 1.18 (+10 %), Halftone 0.109 → 0.114 (+4 %). With the canvas clear left as its own pass, both are back to the old number and the other gains stay, except Duotone (0.049). Why is not known; it was seen only with this method (no presentation).
+- Merging back-to-back draws changed nothing measurable in these cases: no built-in effect draws twice in a row into one target.
+
+What changed from the earlier conclusions:
+
+- WebGL with generated GLSL against the old GLSL: still holds. Holo 0 to +12 % (default +10 %, emboss +12 %, prism default tier +9 %), Bubble +6 to +9 %, Glass −6 to −13 %. These effects end with a cheap canvas pass, so the missing flush hid little.
+- Newly found on WebGL: PixelSort +21 % and TilePixelate +35 % (0.012 ms). Both draw their last, heavy pass straight to the canvas, which the old method did not count.
+- WebGPU against the old WebGL:
+  - Halftone +38 % was an artifact. It is −38 % (the old number left out the shading of its only pass).
+  - Holo nebula +12 % is real, and grows with size (+19 % at 2400 px). As before, it is in the card pass: the other passes are the same as in prism, which is faster than WebGL.
+  - PixelSort +32 % is real. +21 % comes from the generated shader (WebGL has it too); the rest is the canvas-clear folding above.
+  - Duotone, TilePixelate and `rgbShift` (+17 to +70 %) are the fixed cost per frame, 0.006–0.015 ms.
+  - Everything else is as fast or faster on WebGPU.
+
+Known gaps (over ~10 %):
+
+- Holo nebula on WebGPU: +12 % (+19 % at 2400 px), in the card pass.
+- PixelSort: +21 % on WebGL (generated shader), +32 % on WebGPU (plus the canvas clear in its gather pass).
+- Holo on WebGL: default +10 %, emboss +12 % (naga's code shape).
+- Very cheap effects on WebGPU: the fixed 0.01–0.02 ms per frame.
 
 Compile and startup:
 
@@ -329,7 +401,8 @@ Memory: `GlassEffect` makes its field and relief with `keepData: false`, so the 
 - esbuild writes a chunk for the GLSL of every effect in `@vfx-js/effects`, unused ones too: it keeps dynamic imports of modules it shook out. They are never loaded but sit in the output folder.
 - When to expose `ctx.device`. Decide together with compute shaders.
 - Each compute-shader effect needs a WebGL2 answer: keep the old code, do nothing, or throw.
-- Are the remaining gaps acceptable for the release (Holo and Bubble on WebGL, nebula and Halftone on WebGPU)?
+- Are the remaining gaps acceptable for the release (Holo nebula and PixelSort on WebGPU, PixelSort and Holo default on WebGL)?
+- Should the canvas clear stay its own pass on WebGPU? Folding it made PixelSort 10 % slower and Duotone 0.013 ms faster.
 - Should storybook's `gen:glsl` output get a hash test like the other packages?
 
 ## What PR 4 has to do

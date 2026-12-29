@@ -196,8 +196,18 @@ struct Uniforms { offset: vec2f, resolution: vec2f, mouse: vec2f };
         });
         backend.endFrame();
 
-        // One pass for the clear, one for the draw, and no present pass.
-        expect(encoder.beginRenderPass).toHaveBeenCalledTimes(2);
+        // The clear folds into the draw's pass, and there is no present pass.
+        expect(encoder.beginRenderPass).toHaveBeenCalledTimes(1);
+        expect(encoder.beginRenderPass).toHaveBeenCalledWith(
+            expect.objectContaining({
+                colorAttachments: [
+                    expect.objectContaining({
+                        loadOp: "clear",
+                        storeOp: "store",
+                    }),
+                ],
+            }),
+        );
         expect(context.getCurrentTexture).toHaveBeenCalledTimes(1);
         expect(pass.setViewport).toHaveBeenCalledWith(2, 3, 8, 4, 0, 1);
         expect(Array.from(new Float32Array(writes[0]))).toEqual([
@@ -265,7 +275,8 @@ struct Uniforms { offset: vec2f, resolution: vec2f, mouse: vec2f };
         backend.endBatch(true);
         draw();
         backend.endFrame();
-        expect(device.queue.submit.mock.calls[1][0]).toHaveLength(3);
+        // The batch, with the clear folded in, then the draw after it.
+        expect(device.queue.submit.mock.calls[1][0]).toHaveLength(2);
     });
 
     it("clips a viewport to the target and stretches the quad to match", async () => {
