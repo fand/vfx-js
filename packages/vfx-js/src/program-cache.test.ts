@@ -31,7 +31,7 @@ vi.mock("./gl/program.js", () => {
             this.disposed = true;
         }
     }
-    return { Program };
+    return { Program, GENERATED_VERTEX_SHADER: "GENERATED_VERT" };
 });
 
 import type { Backend } from "./backend.js";
@@ -119,5 +119,56 @@ describe("ProgramCache", () => {
         expect(programs).toHaveLength(2);
         expect(programs[0].disposed).toBe(true);
         expect(programs[1].disposed).toBe(false);
+    });
+
+    describe("getModule", () => {
+        const WGSL = `struct Uniforms { strength: f32 };
+@group(0) @binding(0) var<uniform> u: Uniforms;
+@fragment fn main() -> @location(0) vec4f { return vec4f(u.strength); }`;
+
+        it("loads the GLSL once on WebGL and compiles it after", async () => {
+            programs.length = 0;
+            const cache = new ProgramCache(makeCtx());
+            const glsl = vi.fn(() => Promise.resolve("GLSL"));
+            const module = { code: WGSL, glsl };
+            expect(cache.getModule(module)).toBeNull();
+            expect(cache.getModule(module)).toBeNull();
+            await Promise.resolve();
+            const program = cache.getModule(module);
+            expect(program).not.toBeNull();
+            expect(cache.getModule(module)).toBe(program);
+            expect(glsl).toHaveBeenCalledTimes(1);
+            expect(programs).toHaveLength(1);
+            expect(programs[0].frag).toBe("GLSL");
+            expect(programs[0].vert).toBe("GENERATED_VERT");
+        });
+
+        it("throws the load error", async () => {
+            const cache = new ProgramCache(makeCtx());
+            const module = {
+                code: WGSL,
+                glsl: () => Promise.reject(new Error("offline")),
+            };
+            expect(cache.getModule(module)).toBeNull();
+            await Promise.resolve();
+            await Promise.resolve();
+            expect(() => cache.getModule(module)).toThrow("offline");
+        });
+
+        it("runs the WGSL on WebGPU without loading the GLSL", () => {
+            const createProgram = vi.fn(() => ({ dispose() {} }));
+            const backend = {
+                shaderLanguage: "wgsl",
+                createProgram,
+            } as unknown as Backend;
+            const cache = new ProgramCache(backend);
+            const glsl = vi.fn(() => Promise.resolve("GLSL"));
+            expect(cache.getModule({ code: WGSL, glsl })).not.toBeNull();
+            expect(glsl).not.toHaveBeenCalled();
+            expect(createProgram).toHaveBeenCalledWith({
+                language: "wgsl",
+                frag: WGSL,
+            });
+        });
     });
 });

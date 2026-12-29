@@ -2,45 +2,10 @@
 // Ported from the `chromatic` shader preset.
 // Zero-runtime-dep effect — imports ONLY types from @vfx-js/core.
 import type { Effect, EffectContext } from "@vfx-js/core";
+import { wgslModules } from "./_wgsl-module.js";
+import { wgsl } from "./shaders/chromatic.wgsl.js";
 
-const FRAG_CHROMATIC = `#version 300 es
-precision highp float;
-in vec2 uvContent;
-out vec4 outColor;
-uniform sampler2D src;
-uniform vec4 srcRectUv;
-uniform float aspect;
-uniform float intensity;
-uniform float radius;
-uniform float power;
-
-// Sample at a content-space UV mirror-wrapped into [0, 1], remapped into
-// the padded src buffer via srcRectUv.
-vec4 mirrorTex(vec2 uv) {
-    vec2 uv2 = 1. - abs(1. - mod(uv, 2.0));
-    return texture(src, srcRectUv.xy + uv2 * srcRectUv.zw);
-}
-
-void main() {
-    vec2 uv = uvContent;
-
-    vec2 p = uv * 2.0 - 1.0;
-    p.x *= aspect;
-
-    float l = max(length(p) - radius, 0.);
-    float d = pow(l, power) * (intensity * 0.1);
-
-    vec2 uvR = (uv - .5) / (1.0 + d * 1.) + 0.5;
-    vec2 uvG = (uv - .5) / (1.0 + d * 2.) + 0.5;
-    vec2 uvB = (uv - .5) / (1.0 + d * 3.) + 0.5;
-
-    vec4 cr = mirrorTex(uvR);
-    vec4 cg = mirrorTex(uvG);
-    vec4 cb = mirrorTex(uvB);
-
-    outColor = vec4(cr.r, cg.g, cb.b, (cr.a + cg.a + cb.a) / 3.0);
-}
-`;
+const SHADERS = wgslModules(wgsl, () => import("./shaders/chromatic.glsl.js"));
 
 export type ChromaticParams = {
     /** Strength of the colour separation. */
@@ -68,10 +33,14 @@ export class ChromaticEffect implements Effect {
         Object.assign(this.params, updates);
     }
 
+    init(ctx: EffectContext): void {
+        ctx.prepare({ wgsl: SHADERS.chromatic });
+    }
+
     render(ctx: EffectContext): void {
         const [w, h] = ctx.dims.element;
         ctx.draw({
-            frag: FRAG_CHROMATIC,
+            wgsl: SHADERS.chromatic,
             uniforms: {
                 src: ctx.src,
                 aspect: (w || 1) / (h || 1),

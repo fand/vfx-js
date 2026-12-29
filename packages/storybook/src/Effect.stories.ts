@@ -421,6 +421,10 @@ async function driveVrt(
     const cy = rect.top + rect.height / 2;
     const radius = Math.min(rect.width, rect.height) * 0.3;
 
+    // Frames drawn before the effect's shaders load are dropped,
+    // so give them time to load before the fixed steps.
+    await new Promise<void>((r) => setTimeout(r, 300));
+
     const realRandom = Math.random;
     Math.random = makeSeededRandom(0x9e3779b9);
     try {

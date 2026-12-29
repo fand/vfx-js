@@ -78,7 +78,28 @@ The post effect shader automatically receives these uniforms:
 - `vec2 offset`: Element origin inside the render target in physical pixels (0 for post effects)
 - `vec4 viewport`: Render target rect `(x, y, w, h)` in physical pixels
 - `float time`: Time in seconds since VFX started
-- `vec2 mouse`: Mouse position in pixels
+- `vec2 mouse`: Mouse position in physical pixels, in the same space as `gl_FragCoord` (y = 0 at the bottom)
+
+`src` is premultiplied alpha, and the output must be too. `texture(src, uv)`
+passes the canvas through.
+
+A `shader` string is GLSL, so it runs on the WebGL backend only. With
+`new VFX({ backend: "webgpu" })` (experimental), use a preset name or pass
+`VFXPass[]` with `wgsl` (see [MULTIPASS.md](./MULTIPASS.md#vfxpass-reference)).
+
+A post effect the backend can't run makes `new VFX()` throw a `[VFX-JS]`
+error, whether or not a preset is in the list:
+
+- GLSL (a `shader` string or a pass without `wgsl`) on WebGPU.
+- A pass without `frag` on WebGL.
+- A one-word `shader` that is not a preset name.
+
+A shader that fails to compile after the constructor (on WebGPU, or once a
+preset in the list has loaded) is logged, and the canvas draws without the
+post effect. On WebGL without presets, a compile error throws from the
+constructor, as before. An `effect` that throws in `init()` is logged and
+dropped; one that throws in `render()` (a GLSL-only one on WebGPU, say) is
+logged once and passes the canvas through.
 
 You can also define custom uniforms in the `uniforms` object, including dynamic uniforms using functions:
 

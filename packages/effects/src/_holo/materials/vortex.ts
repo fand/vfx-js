@@ -1,6 +1,8 @@
 // A2-3 Gilded Vortex (holospot engine/materials/vortex.ts, MIT © 2026 Dmitry Kurash): one chirped multi-start spiral
 // grating over the object under a gold (long-pass) lacquer: spirals that seem to turn as it tilts.
-import fragmentMain from "../glsl/holo-vortex.js";
+import { wgslChunkModules } from "../../_wgsl-module.js";
+import { glsl } from "../../shaders/holo-vortex.glsl.js";
+import { wgsl } from "../../shaders/holo-vortex.wgsl.js";
 import type {
     GratingSummary,
     ParamValues,
@@ -51,8 +53,7 @@ function centreOf(v: ParamValues): Vec2 {
 
 export const vortex: MaterialDef = {
     id: "vortex",
-    fragmentMain,
-    extraChunks: [],
+    shaders: wgslChunkModules(wgsl, glsl),
 
     uniforms(values: ParamValues): Uniforms {
         const d0 = pitchNm(values);
@@ -92,10 +93,6 @@ export const vortex: MaterialDef = {
                 1,
             ),
         };
-    },
-
-    defines(): Record<string, string | number> {
-        return {};
     },
 
     // Families: 0 = the eye (300 nm), 1 = 0.7·d₀, 2 = d₀; ĝ ∥ q for the orders and orientation means for mirrors and

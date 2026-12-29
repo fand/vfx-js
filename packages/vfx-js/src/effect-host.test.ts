@@ -167,15 +167,19 @@ vi.mock("./gl/texture.js", () => {
         autoRegister = true;
         disposed = false;
         texture = { _brand: "mock-tex" };
+        data: unknown;
+        uploads = 0;
         constructor(
             _ctx: unknown,
             source?: unknown,
             opts?: {
                 autoRegister?: boolean;
                 externalHandle?: unknown;
+                data?: unknown;
             },
         ) {
             this.source = source ?? null;
+            this.data = opts?.data ?? null;
             this.externalHandle = opts?.externalHandle;
             this.autoRegister = opts?.autoRegister !== false;
             this.gl = (_ctx as { gl: unknown }).gl;
@@ -184,6 +188,9 @@ vi.mock("./gl/texture.js", () => {
         }
         dispose() {
             this.disposed = true;
+        }
+        upload() {
+            this.uploads++;
         }
     }
     return { Texture };
@@ -360,14 +367,23 @@ vi.mock("./gl/program.js", () => {
         use() {
             this.useCount += 1;
         }
+        get isGenerated() {
+            return this.vert === "GENERATED_VERT";
+        }
         uploadUniforms(u: Record<string, { value: unknown }>) {
             this.uploads.push(u);
+        }
+        uploadGeneratedUniforms(
+            u: Record<string, { value: unknown }>,
+            targetHeight: number,
+        ) {
+            this.uploads.push({ ...u, targetHeight: { value: targetHeight } });
         }
         dispose() {
             this.disposed = true;
         }
     }
-    return { Program };
+    return { Program, GENERATED_VERTEX_SHADER: "GENERATED_VERT" };
 });
 
 type MockPixelRead = {
@@ -1307,6 +1323,75 @@ describe("EffectHost.draw", () => {
 // ---------------------------------------------------------------------------
 // clear — fast GPU clear (no draw)
 // ---------------------------------------------------------------------------
+
+describe("EffectHost with a WGSL module", () => {
+    const WGSL = `struct Uniforms { srcRectUv: vec4f, strength: f32 };
+@group(0) @binding(0) var<uniform> u: Uniforms;
+@group(0) @binding(1) var src: texture_2d<f32>;
+@group(0) @binding(2) var srcSampler: sampler;
+@fragment fn main() -> @location(0) vec4f { return vec4f(u.strength); }`;
+    const GLSL = "#version 300 es\n// generated";
+
+    function makeModule() {
+        const glsl = vi.fn(() => Promise.resolve(GLSL));
+        return { module: { code: WGSL, glsl }, glsl };
+    }
+
+    it("waits for the GLSL on WebGL, then draws it", async () => {
+        const { host } = makeHost();
+        const { module, glsl } = makeModule();
+        expect(host.ctx.prepare({ wgsl: module })).toBe(false);
+        expect(host.declaredReady()).toBe(false);
+
+        host.setPhase("render");
+        host.beginFrame();
+        host.ctx.draw({ wgsl: module });
+        expect(host.frameSkipped).toBe(true);
+        expect(programs).toHaveLength(0);
+
+        await Promise.resolve();
+        expect(host.declaredReady()).toBe(true);
+        host.beginFrame();
+        host.ctx.draw({ wgsl: module, uniforms: { strength: 0.5 } });
+        expect(host.frameSkipped).toBe(false);
+        expect(programs).toHaveLength(1);
+        expect(programs[0].frag).toBe(GLSL);
+        expect(programs[0].vert).toBe("GENERATED_VERT");
+        expect(glsl).toHaveBeenCalledTimes(1);
+    });
+
+    it("gives generated GLSL top-left uniforms and the target height", async () => {
+        const { host } = makeHost();
+        const { module } = makeModule();
+        host.ctx.prepare({ wgsl: module });
+        await Promise.resolve();
+        host.setFrameDims({
+            outputBufferW: 100,
+            outputBufferH: 100,
+            canvasBufferSize: [200, 200],
+            outputViewport: { x: 0, y: 0, w: 100, h: 100 },
+            elementBufferW: 100,
+            elementBufferH: 100,
+            contentRectUv: [0.1, 0.2, 0.5, 0.25],
+            srcRectUv: [0, 0, 1, 1],
+        });
+        host.setPhase("render");
+        host.ctx.draw({ wgsl: module });
+        const upload = programs[0].uploads[0];
+        expect(upload["contentRectUv"].value).toEqual([0.1, 0.2, 0.5, 0.25]);
+        // The canvas is 200 px tall.
+        expect(upload["targetHeight"].value).toBe(200);
+    });
+
+    it("throws on frag next to a WGSL module", () => {
+        const { host } = makeHost();
+        const { module } = makeModule();
+        host.setPhase("render");
+        expect(() =>
+            host.ctx.draw({ frag: "void main(){}", wgsl: module }),
+        ).toThrow("drop `frag`");
+    });
+});
 
 describe("EffectHost.clear", () => {
     it("clears a user RT with no draw", () => {
@@ -2481,5 +2566,128 @@ describe("EffectHost.readPixels", () => {
             "context is lost",
         );
         expect(pixelReads).toHaveLength(2);
+    });
+});
+
+describe("EffectHost on WebGL: prepare and backend", () => {
+    it("prepare is always ready and compiles nothing", () => {
+        const { host } = makeHost();
+        host.setPhase("init");
+        expect(host.ctx.prepare({ frag: "void main(){}", wgsl: "x" })).toBe(
+            true,
+        );
+        expect(host.declaredReady()).toBe(true);
+        expect(programs).toHaveLength(0);
+    });
+
+    it("throws when GLSL is missing", () => {
+        const { host } = makeHost();
+        expect(() => host.ctx.prepare({ wgsl: "x" })).toThrow(/needs `frag`/);
+        host.setPhase("render");
+        expect(() => host.ctx.draw({ wgsl: "x" })).toThrow(/needs `frag`/);
+    });
+
+    it("reports the backend and keeps ctx.gl a plain property", () => {
+        const { host, glCtx } = makeHost();
+        expect(host.ctx.backend).toBe("webgl");
+        expect({ ...host.ctx }.gl).toBe(glCtx.gl);
+    });
+});
+
+describe("EffectHost.createDataTexture", () => {
+    it("creates a texture from the data, nearest by default, and re-uploads on update()", () => {
+        const { host } = makeHost();
+        const data = new Float32Array(2 * 3 * 4);
+        const tex = host.ctx.createDataTexture(data, {
+            size: [2, 3],
+            wrap: ["repeat", "clamp"],
+        });
+        expect(tex.width).toBe(2);
+        expect(tex.height).toBe(3);
+        const call = textureCtorCalls.at(-1) as unknown as {
+            opts: { data: unknown };
+        };
+        expect(call.opts.data).toEqual({
+            data,
+            width: 2,
+            height: 3,
+            format: "rgba32f",
+            levels: [],
+            wrap: ["repeat", "clamp"],
+            keep: true,
+        });
+        const texture = textures.at(-1) as unknown as {
+            minFilter: string;
+            wrapS: string;
+            wrapT: string;
+            needsUpdate: boolean;
+            disposed: boolean;
+        };
+        expect(texture.minFilter).toBe("nearest");
+        expect([texture.wrapS, texture.wrapT]).toEqual(["repeat", "clamp"]);
+        texture.needsUpdate = false;
+        tex.update();
+        expect(texture.needsUpdate).toBe(true);
+        tex.dispose();
+        expect(texture.disposed).toBe(true);
+    });
+
+    it("drops the data with keepData: false, and update() throws", () => {
+        const { host } = makeHost();
+        const tex = host.ctx.createDataTexture(new Float32Array(4), {
+            size: [1, 1],
+            keepData: false,
+        });
+        const call = textureCtorCalls.at(-1) as unknown as {
+            opts: { data: { keep: boolean } };
+        };
+        expect(call.opts.data.keep).toBe(false);
+        // The WebGL backend uploads at once and lets go of the array.
+        const texture = textures.at(-1) as unknown as {
+            data: unknown;
+            uploads: number;
+        };
+        expect(texture.uploads).toBe(1);
+        expect(texture.data).toBeNull();
+        expect(() => tex.update()).toThrow(/keepData: false/);
+    });
+
+    it("picks rgba8 for bytes and checks the array type and length", () => {
+        const { host } = makeHost();
+        host.ctx.createDataTexture(new Uint8Array(4), { size: [1, 1] });
+        expect(
+            (
+                textureCtorCalls.at(-1) as unknown as {
+                    opts: { data: { format: string } };
+                }
+            ).opts.data.format,
+        ).toBe("rgba8");
+        expect(() =>
+            host.ctx.createDataTexture(new Uint8Array(4), {
+                size: [1, 1],
+                format: "rgba16f",
+            }),
+        ).toThrow(/takes a Float32Array/);
+        expect(() =>
+            host.ctx.createDataTexture(new Float32Array(4), {
+                size: [1, 1],
+                format: "rgba8",
+            }),
+        ).toThrow(/takes a Uint8Array/);
+        expect(() =>
+            host.ctx.createDataTexture(new Float32Array(7), { size: [2, 1] }),
+        ).toThrow(/needs 8 values; got 7/);
+        expect(() =>
+            host.ctx.createDataTexture(new Float32Array(16), {
+                size: [4, 1],
+                mipmaps: [new Float32Array(8), new Float32Array(3)],
+            }),
+        ).toThrow(/mip level 2 needs a Float32Array of 4 values/);
+        expect(() =>
+            host.ctx.createDataTexture(new Float32Array(16), {
+                size: [4, 1],
+                mipmaps: [new Float32Array(8), new Float32Array(4)],
+            }),
+        ).not.toThrow();
     });
 });

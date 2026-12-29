@@ -55,6 +55,10 @@ const Cube = createGLTransition(transitions.find((t) => t.name === "Cube")!);
 await t.show("#about", { transition: Cube, params: { persp: 0.5 } });
 ```
 
+gl-transitions are GLSL, so they run on the WebGL backend only.
+On WebGPU the run cuts to the new content and logs an error.
+Every preset above runs on both backends.
+
 See the [transition guide](https://github.com/fand/vfx-js/blob/main/docs/TRANSITION.md) for the full API and the preset list.
 
 ## License

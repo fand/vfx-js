@@ -1,7 +1,6 @@
 // The extruded silhouette shared by the 3D shape effects: a 2D signed
 // distance field built on the CPU from the element's alpha (or another
-// channel, see SourceChannel) and its GLSL lookup. The camera is in
-// _orbit-camera.ts.
+// channel, see SourceChannel). The camera is in _orbit-camera.ts.
 
 import type { SourceChannel } from "./_source.js";
 
@@ -10,51 +9,8 @@ export const MASK_LONG = 400;
 
 // sdfTex: r = 2D signed distance (world units), gb = its gradient.
 // The 3D shape is that silhouette extruded to [-halfDepth, halfDepth],
-// with edges rounded by \`rounding\`.
-//
-// GLSL_SD2 is the 2D lookup and the shape's uniforms, GLSL_EXTRUDE the
-// rounded extrusion; GLSL_SDF is both. An effect with its own extrusion
-// takes GLSL_SD2 and defines `extrude` and `sdf3` itself.
-export const GLSL_SD2 = `
-uniform sampler2D sdfTex;
-uniform vec4 sdfRect;
-uniform float halfDepth;
-uniform float rounding;
-
-vec3 sd2(vec2 p) {
-    vec2 uv = (p - sdfRect.xy) / sdfRect.zw;
-    vec2 cuv = clamp(uv, 0.0, 1.0);
-    vec4 s = texture(sdfTex, cuv);
-    vec2 outside = (uv - cuv) * sdfRect.zw;
-    float lo = length(outside);
-    vec2 g = lo > 0.0 ? normalize(outside + s.gb * 0.05) : s.gb;
-    float gl = length(g);
-    return vec3(s.r + lo, gl > 1e-5 ? g / gl : vec2(0.0, 1.0));
-}
-`;
-
-export const GLSL_EXTRUDE = `
-// The extrusion of a 2D sample s (from sd2) at depth z.
-// x = distance, yzw = unit gradient.
-vec4 extrude(vec3 s, float z) {
-    float sz = z >= 0.0 ? 1.0 : -1.0;
-    vec2 w = vec2(s.x + rounding, abs(z) - halfDepth + rounding);
-    if (w.x > 0.0 && w.y > 0.0) {
-        float l = length(w);
-        return vec4(l - rounding, vec3(s.yz * w.x, sz * w.y) / l);
-    }
-    if (w.x > w.y) {
-        return vec4(w.x - rounding, s.yz, 0.0);
-    }
-    return vec4(w.y - rounding, 0.0, 0.0, sz);
-}
-
-vec4 sdf3(vec3 p) {
-    return extrude(sd2(p.xy), p.z);
-}
-`;
-
-export const GLSL_SDF = GLSL_SD2 + GLSL_EXTRUDE;
+// with edges rounded by `rounding`. The lookups are in
+// shaders/_silhouette.wgsl.ts.
 
 export type ShapeData = {
     /** RGBA: sd (world), gradient xy, 0. */

@@ -5,7 +5,9 @@
 // neither premultiplication nor colour management changes the bytes. Zero (and anything below 2^-62) is (0, 0, 0).
 // Relative precision 2^-17 ≈ 7.6e-6, finer than the half floats holospot stores.
 
-const BIAS = 63;
+/** Exponent bias of the bytes. */
+export const FLOAT24_BIAS = 63;
+const BIAS = FLOAT24_BIAS;
 
 /** Packs v into out[o], out[o + 1], out[o + 2]. */
 export function encodeFloat24(
@@ -35,7 +37,7 @@ export function encodeFloat24(
     out[o + 2] = m & 255;
 }
 
-/** CPU twin of the GLSL decoder. */
+/** CPU twin of the shader decoder. */
 export function decodeFloat24(b0: number, b1: number, b2: number): number {
     const e = b0 & 127;
     if (e === 0) {
@@ -44,17 +46,6 @@ export function decodeFloat24(b0: number, b1: number, b2: number): number {
     const v = (1 + (b1 * 256 + b2) / 65536) * 2 ** (e - BIAS);
     return b0 >= 128 ? -v : v;
 }
-
-/** GLSL decoder of one canvas texel (bytes as read through a UNORM8 texture). */
-export const GLSL_DECODE_FLOAT24 = `
-float decodeFloat24(vec3 c) {
-    vec3 b = floor(c * 255.0 + 0.5);
-    float e = mod(b.x, 128.0);
-    if (e < 0.5) return 0.0;
-    float v = (1.0 + (b.y * 256.0 + b.z) / 65536.0) * exp2(e - ${BIAS.toFixed(1)});
-    return b.x >= 128.0 ? -v : v;
-}
-`;
 
 /** Half float → float. */
 export function fromHalf(h: number): number {

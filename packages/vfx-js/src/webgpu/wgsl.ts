@@ -118,9 +118,9 @@ function splitFields(body: string): string[] {
     let start = 0;
     for (let i = 0; i < body.length; i++) {
         const ch = body[i];
-        if (ch === "<") {
+        if (ch === "<" || ch === "(") {
             depth++;
-        } else if (ch === ">") {
+        } else if (ch === ">" || ch === ")") {
             depth--;
         } else if (ch === "," && depth === 0) {
             out.push(body.slice(start, i));
@@ -237,6 +237,183 @@ export function reflectWgsl(source: string): WgslBindings {
         }
     }
     return result;
+}
+
+/** A `@location` input of a `@vertex` entry point. @internal */
+export type VertexInput = {
+    name: string;
+    location: number;
+    /** WGSL type, e.g. `vec3f` or `vec2<u32>`. */
+    type: string;
+};
+
+/** The `@vertex` entry point of a module. @internal */
+export type VertexEntry = {
+    name: string;
+    inputs: VertexInput[];
+};
+
+/** Index of the bracket that closes the one at `open`. */
+function closing(code: string, open: number, pair = "()"): number {
+    let depth = 0;
+    for (let i = open; i < code.length; i++) {
+        if (code[i] === pair[0]) {
+            depth++;
+        } else if (code[i] === pair[1] && --depth === 0) {
+            return i;
+        }
+    }
+    return fail("unbalanced brackets");
+}
+
+type Param = { attrs: string; name: string; type: string };
+
+/** `@location(0) @interpolate(flat) name: type` → attrs, name and type. */
+function parseParam(decl: string): Param {
+    const m = /^((?:@\w+\s*(?:\([^)]*\))?\s*)*)(\w+)\s*:\s*([\s\S]+)$/.exec(
+        decl.trim(),
+    );
+    if (!m) {
+        return fail(`cannot read "${decl.trim()}"`);
+    }
+    return { attrs: m[1].trim(), name: m[2], type: m[3].trim() };
+}
+
+function locationOf(attrs: string): number | null {
+    const m = /@location\s*\(\s*(\d+)\s*\)/.exec(attrs);
+    return m ? Number(m[1]) : null;
+}
+
+function structFields(code: string, name: string): Param[] | null {
+    const m = new RegExp(`struct\\s+${name}\\s*\\{`).exec(code);
+    if (!m) {
+        return null;
+    }
+    const open = m.index + m[0].length - 1;
+    const body = code.slice(open + 1, closing(code, open, "{}"));
+    return splitFields(body)
+        .filter((f) => f.trim() !== "")
+        .map(parseParam);
+}
+
+type VertexSignature = {
+    name: string;
+    /** From `@vertex` to the end of the `{` that opens the body. */
+    start: number;
+    end: number;
+    params: Param[];
+    /** Return type, attributes included. */
+    returns: string;
+};
+
+function vertexSignature(code: string): VertexSignature | null {
+    const m = /@vertex\s+fn\s+(\w+)\s*\(/.exec(code);
+    if (!m) {
+        return null;
+    }
+    const open = m.index + m[0].length - 1;
+    const close = closing(code, open);
+    const params = splitFields(code.slice(open + 1, close))
+        .filter((p) => p.trim() !== "")
+        .map(parseParam);
+    const brace = code.indexOf("{", close);
+    const ret = /^\s*->\s*([\s\S]*?)\s*$/.exec(code.slice(close + 1, brace));
+    if (brace < 0 || !ret) {
+        return fail(`@vertex fn ${m[1]} must return the position`);
+    }
+    return {
+        name: m[1],
+        start: m.index,
+        end: brace + 1,
+        params,
+        returns: ret[1],
+    };
+}
+
+/**
+ * Read the `@vertex` entry point of a module, or null when it has none.
+ * Inputs in a struct parameter are listed by member name.
+ * @internal
+ */
+export function reflectVertex(source: string): VertexEntry | null {
+    const code = stripComments(source);
+    const sig = vertexSignature(code);
+    if (!sig) {
+        return null;
+    }
+    const inputs: VertexInput[] = [];
+    for (const p of sig.params) {
+        const location = locationOf(p.attrs);
+        if (location !== null) {
+            inputs.push({ name: p.name, location, type: p.type });
+        } else if (!p.attrs.includes("@builtin")) {
+            for (const f of structFields(code, p.type) ?? []) {
+                const at = locationOf(f.attrs);
+                if (at !== null) {
+                    inputs.push({ name: f.name, location: at, type: f.type });
+                }
+            }
+        }
+    }
+    return { name: sig.name, inputs };
+}
+
+/** Entry point VFX-JS adds around a user's `@vertex`. @internal */
+export const VERTEX_WRAPPER_ENTRY = "vfx_vertex_main";
+
+const stripAttrs = (s: string) =>
+    s.replace(/@\w+\s*(?:\([^)]*\))?\s*/g, "").trim();
+
+/**
+ * Wrap the module's `@vertex` entry point, so the library can map its clip
+ * position into a viewport clipped to the target (group 1, `quad`).
+ * The user's function stays as a plain function; a new entry point calls it.
+ * Returns the code unchanged when it has no `@vertex`.
+ * @internal
+ */
+export function wrapVertexEntry(source: string): string {
+    const code = stripComments(source);
+    const sig = vertexSignature(code);
+    if (!sig) {
+        return source;
+    }
+    const params = sig.params.map((p) => `${p.name}: ${p.type}`).join(", ");
+    const plainReturn = stripAttrs(sig.returns);
+    const head = `fn ${sig.name}(${params}) -> ${plainReturn} {`;
+    const pad = "\n".repeat(
+        (code.slice(sig.start, sig.end).match(/\n/g) ?? []).length,
+    );
+    const args = sig.params.map((p) => p.name).join(", ");
+    const entryParams = sig.params
+        .map((p) => `${p.attrs} ${p.name}: ${p.type}`)
+        .join(", ");
+    let body: string;
+    if (/@builtin\s*\(\s*position\s*\)/.test(sig.returns)) {
+        body = `return vfxClip(${sig.name}(${args}));`;
+    } else {
+        const position = structFields(code, plainReturn)?.find((f) =>
+            /@builtin\s*\(\s*position\s*\)/.test(f.attrs),
+        );
+        if (!position) {
+            return fail(
+                `@vertex fn ${sig.name} must return @builtin(position)`,
+            );
+        }
+        body = `var o = ${sig.name}(${args});\n    o.${position.name} = vfxClip(o.${position.name});\n    return o;`;
+    }
+    return `${code.slice(0, sig.start)}${head}${pad}${code.slice(sig.end)}
+
+struct VfxVertexInput { contentRectUv: vec4f, srcRectUv: vec4f, quad: vec4f };
+@group(1) @binding(0) var<uniform> vfxVertexInput: VfxVertexInput;
+fn vfxClip(p: vec4f) -> vec4f {
+    let q = vfxVertexInput.quad;
+    return vec4f(p.xy * q.xy + q.zw * p.w, p.zw);
+}
+@vertex
+fn ${VERTEX_WRAPPER_ENTRY}(${entryParams}) -> ${sig.returns} {
+    ${body}
+}
+`;
 }
 
 /** Sampler paired with a texture: `<name>Sampler`. @internal */

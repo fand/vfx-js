@@ -182,13 +182,13 @@ interface Effect {
 
 ### Default varyings
 
-The default vertex shader gives three varyings, all 0..1:
+The default vertex shader gives three varyings, all 0..1, y = 0 at the bottom (GL convention; WGSL inputs have y = 0 at the top):
 
 - `uvSrc` — over the source texture. Use it to read `ctx.src`.
 - `uvContent` — over the element. Outside 0..1 is the padding from `outputRect`.
 - `uv` — over the whole destination buffer.
 
-Always declare `#version 300 es` in `ctx.draw` shaders.
+Always declare `#version 300 es` in GLSL `ctx.draw` shaders.
 
 ### Context
 
@@ -204,11 +204,15 @@ Always declare `#version 300 es` in `ctx.draw` shaders.
 | `dims` | Sizes: `elementPixel`, `canvasPixel`, `pixelRatio`, `contentRect`, `srcRect`, `canvasRect`. |
 | `createRenderTarget(opts)` | `{ size?, float?, format?, persistent?, wrap?, filter?, mipmap?, depth?, samples? }`. `format` is `"rgba8" \| "r16f" \| "rg16f" \| "rgba16f" \| "rgba32f" \| "rg32f"` and overrides `float`. Call in `init`. |
 | `wrapTexture(source, opts)` | Wrap an image, canvas, video or `WebGLTexture`. Call in `init`. With `autoUpdate: false`, call `tex.update()` after the source changes. |
-| `draw(opts)` | `{ frag, vert?, geometry?, uniforms?, target?, blend?, swap?, depthTest?, depthFunc?, depthWrite?, cull? }`. `target` can be an array to write several targets in one draw. |
+| `createDataTexture(data, opts)` | Texture from a `Uint8Array` (`"rgba8"`) or `Float32Array` (`"rgba32f"`, or `format: "rgba16f"`), 4 values per texel. `opts: EffectDataTextureOpts` is `{ size, format?, filter?, wrap?, mipmaps?, keepData? }`, filter defaults to `"nearest"`. Row 0 is row 0 for WGSL `textureLoad` on both backends. Change the array in place, then `tex.update()`. `keepData: false` frees the array after upload, for large static data: `update()` then throws, and after a lost context the texture is blank, so make it again in `ctx.onContextRestored(cb)`. Use it instead of raw `ctx.gl` uploads. |
+| `capabilities` | `EffectCapabilities`: `{ maxTextureSize, maxDrawTargets, float32Filterable, float32Blendable, renderer }`, same on both backends. Use it instead of `gl.getParameter` / `gl.getExtension`. |
+| `draw(opts)` | `{ frag?, wgsl?, vert?, geometry?, uniforms?, target?, blend?, swap?, depthTest?, depthFunc?, depthWrite?, cull? }`. `frag` is GLSL (WebGL), `wgsl` is WGSL (WebGPU). `target` can be an array to write several targets in one draw. |
+| `prepare(opts)` | `EffectPrepareOpts`: the draw options without `uniforms` / `swap`. Starts building the pipeline and returns `true` once it is ready. Pipelines prepared in `init` must all be ready before the effect shows. Always `true` on WebGL. See [WebGPU](#webgpu). |
+| `backend` | `"webgl"` or `"webgpu"`. |
 | `blit(source, target?)` | Copy a texture into a target. |
 | `clear(target?, opts?)` | Clear a render target. `opts: EffectClearOpts` is `{ color?, depth? }`, both default `true`. |
 | `readPixels(target)` | Read a render target back to the CPU, async (no GPU stall). Resolves with a `Uint8Array` (8-bit) or `Float32Array` (float formats), RGBA (also for R/RG formats), premultiplied, rows top-down (like `ImageData`). Resolves MSAA targets and reads the side last written of a `persistent` one. |
-| `gl` | Raw `WebGL2RenderingContext`. |
+| `gl` | Raw `WebGL2RenderingContext`. Reading it throws on WebGPU: check `ctx.backend` first. |
 | `resetState()` | Restore the GL state VFX-JS assumes after raw `ctx.gl` calls. Write-only, no queries. |
 
 ### Two passes
@@ -268,11 +272,27 @@ render(ctx) {
 - `samples: 4` uses about 5 times the memory of a plain target, or 10 times with `depth: true`.
 - With `persistent: true`, depth does not carry over between frames: the side you draw into holds depth from two frames ago. Clear it every frame with `ctx.clear(rt, { color: false })` before drawing.
 - Depth and cull state only lasts for that draw. Other draws stay depth-off.
+- In WGSL, write the vertex stage as `@vertex` in the same module as the `@fragment`:
+
+  ```ts
+  const MESH = /* wgsl */ `
+  struct Uniforms { time: f32, aspect: f32 };
+  @group(0) @binding(0) var<uniform> u: Uniforms;
+  struct VertexOut { @builtin(position) position: vec4f, @location(0) normal: vec3f };
+  @vertex fn vs(@location(0) position: vec3f, @location(1) normal: vec3f) -> VertexOut {
+      // Clip space as WebGPU defines it: y up, z from 0 (near) to 1 (far).
+      return VertexOut(vec4f(position.xy / vec2f(u.aspect, 1.0), position.z * 0.5 + 0.5, 1.0), normal);
+  }
+  @fragment fn fs(in: VertexOut) -> @location(0) vec4f { return vec4f(normalize(in.normal) * 0.5 + 0.5, 1.0); }`;
+  ctx.draw({ wgsl: MESH, geometry: this.#mesh, uniforms: { time: ctx.time, aspect }, target: this.#rt, depthTest: true, cull: "back" });
+  ```
+
+  Both backends then store the same depth, and `front_facing` and `cull` agree. On WebGPU points are 1 px wide, and MSAA edges can differ by a sample from WebGL (the sample pattern is mirrored).
 
 ### Multiple render targets
 
 Pass an array as `target` to write several targets in one draw.
-Target `i` gets the output declared with `layout(location = i) out`.
+Target `i` gets the output declared with `layout(location = i) out` in GLSL, or `@location(i)` of the fragment's output struct in WGSL.
 Use it when state needs more than one vec4 per texel and the outputs share work, so it runs once.
 
 ```ts
@@ -310,8 +330,8 @@ render(ctx) {
 - These rules apply. If one breaks, the draw warns once and is skipped:
   - All targets have the same size and the same `samples`.
   - No `null`, no `ctx.target`, and no target twice.
-  - At most `MAX_DRAW_BUFFERS` targets. Every WebGL2 GPU takes at least 4.
-  - The shader is GLSL 300 es.
+  - At most `ctx.capabilities.maxDrawTargets` targets. Every GPU takes at least 4.
+  - The shader is GLSL 300 es or WGSL.
 
 ### Drawing outside the element
 
@@ -375,17 +395,70 @@ page.dispose();      // free it and restore the element
 - Effect path only: with `shader`, a texture uniform is ignored with a warning.
 - Post effect `uniforms` can't take it (the capture needs the `VFX` first). Set the capture on the post effect instance after `await vfx.capture()`.
 - One capture per element, across all `VFX` instances. `capture` rejects for an element `addHTML` or a transition wraps, and the other way round. It also excludes `add` on the same element (both ways, even before `add` resolves), except for an `<img>` / `<video>` / `<canvas>` captured without `hide`.
-- An HTML element needs a width and height when captured; an empty one rejects. So does a source with no pixels, one larger than `vfx.maxTextureSize`, or one WebGL can't read (a cross-origin image without CORS).
+- An HTML element needs a width and height when captured; an empty one rejects. So does a source with no pixels, one larger than `vfx.maxTextureSize`, or one the GPU can't read (a cross-origin image without CORS).
 - `capture` rejects `<html>`, `<body>` and any element that contains a VFX canvas.
 - The texture belongs to its `VFX`; drawing it in another instance throws.
 - For a `position: fixed` target (e.g. a minimap), draw it with its own `new VFX({ scrollPadding: false })`. With scroll padding the canvas moves with the page and a fixed drawing lags on scroll. Capture the source in that instance too: capture draws nothing, and the texture only works in its own instance.
 - To map `rect` in a post effect, add the scroll padding: the canvas is the viewport plus the same padding on each side, so `pad = (ctx.dims.canvas - [clientWidth, clientHeight]) / 2` with the size of `document.documentElement`, and the canvas position is `rect.xy + pad` (CSS px, top-left origin).
 
+### WebGPU
+
+Experimental: `new VFX({ backend: "webgpu" })`.
+An effect runs on WebGPU when every draw has `wgsl`. Give both `frag` and `wgsl` to run on both backends.
+Each backend throws when its language is missing.
+
+```ts
+const WGSL = /* wgsl */ `
+struct Uniforms { strength: f32 };
+@group(0) @binding(0) var<uniform> u: Uniforms;
+@group(0) @binding(1) var src: texture_2d<f32>;
+@group(0) @binding(2) var srcSampler: sampler;
+
+@fragment
+fn main(@location(2) uvSrc: vec2f) -> @location(0) vec4f {
+    let c = textureSample(src, srcSampler, uvSrc);
+    let gray = dot(c.rgb, vec3f(0.299, 0.587, 0.114));
+    return vec4f(mix(c.rgb, vec3f(gray), u.strength), c.a);
+}
+`;
+
+class DesaturateEffect implements Effect {
+    constructor(public strength = 1) {}
+
+    init(ctx: EffectContext) {
+        ctx.prepare({ frag: FRAG, wgsl: WGSL });
+    }
+
+    render(ctx: EffectContext) {
+        ctx.draw({
+            frag: FRAG,
+            wgsl: WGSL,
+            uniforms: { src: ctx.src, strength: this.strength },
+        });
+    }
+}
+```
+
+- WGSL is a complete module with one `@fragment` entry point. Without a `@vertex` entry point, VFX-JS supplies the vertex stage.
+- Inputs, all 0..1 with y = 0 at the top: `@location(0) uv`, `@location(1) uvContent`, `@location(2) uvSrc`. `@builtin(position)` is in target px from the top.
+- Uniforms: one struct as `var<uniform>` at group 0, filled by field name (`contentRectUv` and `srcRectUv` too). A texture `<name>` is sampled with `<name>Sampler`; a texture with no sampler is read with `textureLoad` (data and depth textures). Group 1 is reserved.
+- Group 0 takes only one `var<uniform>` struct, `texture_2d<f32>` and `sampler`. Struct fields: `f32` / `i32` / `u32`, their vectors, `f32` matrices, arrays with a 16-byte stride (`array<vec4f, N>`); no `bool`, no field attributes. Other bindings throw.
+- A `@vertex` entry point in the same module replaces VFX-JS's vertex stage; the draw then needs `geometry`, whose attribute names match the `@location` inputs. It returns WebGPU clip space (y up, z 0..1, CCW front faces) and reads the same uniforms and textures as the fragment stage. Points are 1 px; draw instanced quads for bigger ones.
+- Several targets: return a struct with `@location(0)` .. `@location(n - 1)`. `rt.depthTexture` is read with `textureLoad` (no sampler).
+- Top-left everywhere: pass `ctx.mouse[1] / dims.elementPixel[1]` to WGSL, `1 - ...` to GLSL. Branch on `ctx.backend`.
+- Call `fwidth`, `dpdx`, `dpdy` only outside branches and loops.
+- Pipelines build in the background, so the page never freezes. Until the effect can draw a whole frame, the element shows as plain HTML. A frame where any draw is not ready is dropped whole.
+- Prepare every pipeline in `init` with `ctx.prepare()`: the effect then appears with all of them. To switch shaders later without a blink, keep drawing the old one until `ctx.prepare(next)` returns `true`.
+- Not on WebGPU (throws a `[VFX-JS]` error): `vert` (GLSL; use `@vertex` in `wgsl`), `ctx.gl`, `wrapTexture(WebGLTexture)`. Transitions and `capture()` work.
+- Every built-in effect runs on WebGPU. None uses `ctx.gl`.
+- `EffectWgslModule` (experimental, for built-in effects): WGSL plus GLSL (`EffectGlsl`: the fragment shader, or `{ vert, frag }` with a `@vertex`) that the `@vfx-js/effects` build makes from it with naga. Pass it as `wgsl` with no `frag`; WebGL loads its GLSL on first use and shows the element as HTML until then. Don't write one by hand: the GLSL follows build conventions that may change. User effects give `frag` and `wgsl` strings.
+
 ### Rules
 
 - One instance per element. Use a factory: `const make = () => new MyEffect()`.
 - `shader` and `effect` are mutually exclusive.
-- Free anything you allocate with raw `ctx.gl` in `dispose`, and rebuild it in `ctx.onContextRestored(cb)`.
+- Prefer `ctx.createDataTexture` and `ctx.capabilities` to raw `ctx.gl`: they run on both backends.
+- Free anything you allocate with raw `ctx.gl` in `dispose`, and rebuild it in `ctx.onContextRestored(cb)`. It runs after a lost WebGL context or WebGPU device comes back.
 - After drawing with raw `ctx.gl` (depth test, culling, own framebuffers, pixel store), call `ctx.resetState()` before the next `ctx.draw` / `ctx.blit` / `ctx.clear`, and before `render` returns. End transform feedback first.
 - Use `ctx.dims` for pixel sizes. Don't read DOM sizes in `render`.
 - Read pixels with `ctx.readPixels`, not raw `gl.readPixels`. It copies the target as it is when you call it, so call it in `render` after the draw you want to read. The promise rejects when the effect is disposed or the context is lost: always handle the rejection.

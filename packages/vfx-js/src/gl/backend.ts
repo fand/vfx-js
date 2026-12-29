@@ -1,30 +1,48 @@
 import type {
     Backend,
+    BackendCapabilities,
     BackendGeometry,
     BackendProgram,
     BackendRenderTarget,
     BackendTargetGroup,
     BackendTexture,
     ClearCommand,
+    DataTextureDesc,
     DrawCommand,
     PendingRead,
     RenderTargetFormat,
     RenderTargetOpts,
     ShaderSource,
+    TextureFilter,
     TextureSource,
     WebGLAccess,
 } from "../backend.js";
 import type { EffectGeometry } from "../types.js";
+import { reflectVertex, reflectWgsl } from "../webgpu/wgsl.js";
 import { GLContext } from "./context.js";
 import { flipRect, toBottomLeft } from "./flip.js";
 import { Framebuffer, floatFormat } from "./framebuffer.js";
 import { CompiledGeometry } from "./geometry.js";
 import { MultiFramebuffer } from "./multi-framebuffer.js";
 import { applyBlend, applyDrawState, resetDrawState } from "./pass.js";
-import { Program } from "./program.js";
+import { GENERATED_VERTEX_SHADER, Program } from "./program.js";
 import { Quad } from "./quad.js";
 import { PixelRead } from "./read-pixels.js";
 import { Texture } from "./texture.js";
+
+/** Same rule as the WebGPU backend: custom geometry goes with a `@vertex`. */
+function checkGeneratedGeometry(program: Program, custom: boolean): void {
+    if (program.ownVertex && !custom) {
+        throw new Error(
+            "[VFX-JS] A WGSL module with a @vertex entry point needs custom `geometry` in ctx.draw().",
+        );
+    }
+    if (!program.ownVertex && custom) {
+        throw new Error(
+            "[VFX-JS] Custom geometry needs a @vertex entry point in the WGSL module.",
+        );
+    }
+}
 
 /**
  * Create a WebGL2 backend on `canvas`.
@@ -82,6 +100,34 @@ export class WebGLBackend implements Backend {
         return this.#maxDrawTargets;
     }
 
+    get capabilities(): BackendCapabilities {
+        const backend = this;
+        return {
+            // A getter, so the GL query runs only when read.
+            get renderer() {
+                return backend.#renderer();
+            },
+            maxTextureSize: this.maxTextureSize,
+            maxDrawTargets: this.maxDrawTargets,
+            float32Filterable: this.#ctx.floatLinearFilter,
+            float32Blendable: this.#ctx.floatBlend,
+        };
+    }
+
+    #rendererName: string | undefined;
+
+    #renderer(): string {
+        if (this.#rendererName === undefined) {
+            const gl = this.#gl;
+            const ext = gl.getExtension("WEBGL_debug_renderer_info");
+            const name = ext
+                ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL)
+                : gl.getParameter(gl.RENDERER);
+            this.#rendererName = typeof name === "string" ? name : "";
+        }
+        return this.#rendererName;
+    }
+
     get isLost(): boolean {
         return this.#ctx.isContextLost;
     }
@@ -104,6 +150,30 @@ export class WebGLBackend implements Backend {
 
     createTexture(source?: TextureSource): BackendTexture {
         return new Texture(this.#ctx, source);
+    }
+
+    createDataTexture(
+        desc: DataTextureDesc,
+        filter: TextureFilter,
+    ): BackendTexture {
+        if (
+            desc.format === "rgba32f" &&
+            filter === "linear" &&
+            !this.#ctx.floatLinearFilter
+        ) {
+            throw new Error(
+                "[VFX-JS] Linear rgba32f data textures need OES_texture_float_linear. Use rgba16f or nearest.",
+            );
+        }
+        const texture = new Texture(this.#ctx, undefined, { data: desc });
+        texture.minFilter = filter;
+        texture.magFilter = filter;
+        [texture.wrapS, texture.wrapT] = desc.wrap ?? ["clamp", "clamp"];
+        if (desc.keep === false) {
+            texture.upload(0);
+            texture.data = null;
+        }
+        return texture;
     }
 
     uploadTexture(texture: BackendTexture): void {
@@ -148,6 +218,23 @@ export class WebGLBackend implements Backend {
     }
 
     createProgram(source: ShaderSource): BackendProgram {
+        if (source.language === "glsl-from-wgsl") {
+            const vertex = source.vert ? reflectVertex(source.wgsl) : null;
+            return new Program(
+                this.#ctx,
+                source.vert ?? GENERATED_VERTEX_SHADER,
+                source.frag,
+                "300 es",
+                {
+                    layout: reflectWgsl(source.wgsl).uniform?.layout ?? null,
+                    attributes: vertex
+                        ? new Map(
+                              vertex.inputs.map((i) => [i.name, i.location]),
+                          )
+                        : null,
+                },
+            );
+        }
         if (source.language !== "glsl") {
             throw new Error("[VFX-JS] The WebGL backend runs GLSL only.");
         }
@@ -168,6 +255,10 @@ export class WebGLBackend implements Backend {
 
     endFrame(): void {}
 
+    beginBatch(): void {}
+
+    endBatch(): void {}
+
     createGeometry(
         geometry: EffectGeometry,
         program: BackendProgram,
@@ -175,7 +266,7 @@ export class WebGLBackend implements Backend {
         return new CompiledGeometry(this.#ctx, geometry, program as Program);
     }
 
-    draw(command: DrawCommand): void {
+    draw(command: DrawCommand): boolean {
         const gl = this.#gl;
         const target = command.target;
         if (target instanceof MultiFramebuffer) {
@@ -184,14 +275,20 @@ export class WebGLBackend implements Backend {
             const fb = target as Framebuffer | null;
             gl.bindFramebuffer(gl.FRAMEBUFFER, fb ? fb.fbo : null);
         }
-        const vp = flipRect(command.viewport, this.#targetHeight(target));
+        const targetHeight = this.#targetHeight(target);
+        const vp = flipRect(command.viewport, targetHeight);
         gl.viewport(vp.x, vp.y, vp.w, vp.h);
         gl.disable(gl.SCISSOR_TEST);
         applyBlend(gl, command.blend);
 
         const program = command.program as Program;
         program.use();
-        program.uploadUniforms(toBottomLeft(command.uniforms));
+        if (program.isGenerated) {
+            // Generated GLSL reads top-left, like the WGSL it came from.
+            program.uploadGeneratedUniforms(command.uniforms, targetHeight);
+        } else {
+            program.uploadUniforms(toBottomLeft(command.uniforms));
+        }
 
         const drawState = command.drawState;
         if (drawState) {
@@ -200,6 +297,12 @@ export class WebGLBackend implements Backend {
         const geometry = (command.geometry ?? this.#quad) as
             | Quad
             | CompiledGeometry;
+        if (program.isGenerated) {
+            checkGeneratedGeometry(
+                program,
+                geometry instanceof CompiledGeometry,
+            );
+        }
         geometry.draw();
         if (drawState) {
             resetDrawState(gl);
@@ -212,9 +315,10 @@ export class WebGLBackend implements Backend {
         } else {
             (target as Framebuffer | null)?.markDirty();
         }
+        return true;
     }
 
-    clear(command: ClearCommand): void {
+    clear(command: ClearCommand): boolean {
         const gl = this.#gl;
         let bits = 0;
         if (command.color) {
@@ -226,7 +330,7 @@ export class WebGLBackend implements Backend {
             bits |= gl.DEPTH_BUFFER_BIT;
         }
         if (bits === 0) {
-            return;
+            return true;
         }
         const fb = command.target as Framebuffer | null;
         gl.bindFramebuffer(gl.FRAMEBUFFER, fb ? fb.fbo : null);
@@ -245,6 +349,7 @@ export class WebGLBackend implements Backend {
             gl.disable(gl.SCISSOR_TEST);
         }
         gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        return true;
     }
 
     readPixels(

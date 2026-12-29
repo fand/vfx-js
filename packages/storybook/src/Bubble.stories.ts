@@ -47,6 +47,8 @@ const BACKDROP_KEYS = [...PATTERNS, ...Object.keys(IMAGES)];
 const PALETTE_KEYS = Object.keys(BACKDROP_PALETTES);
 
 type Args = {
+    /** The VFX backend; both must draw the same image. */
+    backend?: "webgl" | "webgpu";
     source: SourceKey;
     /** A pattern name or a key of `IMAGES`. */
     backdrop?: string;
@@ -90,11 +92,12 @@ function whenLoaded(el: HTMLElement): Promise<void> {
 export default {
     title: "Effect/Bubble",
     parameters: { layout: "fullscreen", controls: { disable: true } },
+    args: { backend: "webgl" },
     render: (args) => {
         const root = document.createElement("div");
         root.style.cssText = `position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; background: ${args.background ?? "#000"}`;
 
-        const vfx = initVFX();
+        const vfx = initVFX({ backend: args.backend });
         const still = isChromatic();
         const defaults = new BubbleEffect({ drag: true, ...args.params })
             .params;
@@ -193,5 +196,57 @@ export const bubble: StoryObj<Args> = {
     args: {
         source: "VFX-JS logo",
         params: { containment: 0.5, minSize: 0.2 },
+    },
+};
+
+// Each containment mode, and each kind of backdrop, seen behind the foam.
+// `flow` also turns towards the pointer.
+export const contained: StoryObj<Args> = {
+    args: {
+        source: "VFX-JS logo",
+        backdrop: "stripes",
+        params: { containment: 1, minSize: 0.2, backdropVisible: true },
+    },
+};
+
+export const loose: StoryObj<Args> = {
+    args: {
+        source: "cloud",
+        backdrop: "marble",
+        params: {
+            containment: 0,
+            backdropVisible: true,
+            backdropColors: "pastel",
+        },
+    },
+};
+
+export const flow: StoryObj<Args> = {
+    args: {
+        source: "amagi",
+        backdrop: "flow",
+        params: {
+            containment: 0.5,
+            backdropVisible: true,
+            backdropColors: "redblue",
+            wobble: 0.1,
+            pointer: "tilt",
+        },
+    },
+};
+
+export const grid: StoryObj<Args> = {
+    args: {
+        source: "HTML text",
+        backdrop: "grid",
+        params: { containment: 0.8, backdropVisible: true, opacity: 0.3 },
+    },
+};
+
+export const image: StoryObj<Args> = {
+    args: {
+        source: "cloud",
+        backdrop: "image: jellyfish",
+        params: { containment: 0.3, backdropVisible: true },
     },
 };

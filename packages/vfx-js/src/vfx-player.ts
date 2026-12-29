@@ -17,7 +17,7 @@ import {
     rectToCanvasRect,
 } from "./canvas-rect.js";
 import { type CaptureEntry, createCapture } from "./capture.js";
-import { shaders } from "./constants.js";
+import type { ShaderPreset } from "./constants.js";
 import { CopyPass } from "./copy-pass.js";
 import { createBackend } from "./create-backend.js";
 import dom2canvas from "./dom-to-canvas.js";
@@ -29,6 +29,7 @@ import {
 import { FreezeTracker } from "./freeze.js";
 import GIFData from "./gif.js";
 import { isHicCanvas } from "./hic-canvas.js";
+import { hideCaptures, showCaptures } from "./html-in-canvas.js";
 import { getImageSourceUrl, loadImage } from "./image-source.js";
 import {
     createIntersectionState,
@@ -37,7 +38,13 @@ import {
     stepIntersection,
 } from "./intersection-state.js";
 import { createLiveTexture, type LiveTexture } from "./live-capture.js";
+import { checkPostEffects, isPass } from "./post-effect-check.js";
 import { PostEffectPass } from "./post-effect-pass.js";
+import {
+    isShaderPreset,
+    loadPreset,
+    type PresetShader,
+} from "./preset-shaders.js";
 import { ProgramCache } from "./program-cache.js";
 import {
     createMargin,
@@ -151,6 +158,10 @@ export class VFXPlayer {
     #playRequest: number | undefined = undefined;
     #pixelRatio = 2;
     #elements: VFXElement[] = [];
+    // When each element was added, so elements with the same z draw in
+    // add() order, not in the order their async setup ends.
+    #addOrder = new WeakMap<HTMLElement, number>();
+    #addCount = 0;
     #freezes = new FreezeTracker({
         showPlain: (e) => {
             // The capture cannot see the overlay, so show the plain content.
@@ -210,6 +221,7 @@ export class VFXPlayer {
     #emptyTexture!: BackendTexture;
 
     constructor(opts: VFXOptsInner, canvas: HTMLCanvasElement) {
+        checkPostEffects(opts.postEffects, opts.backend);
         this.#opts = opts;
 
         this.#canvas = canvas;
@@ -260,38 +272,91 @@ export class VFXPlayer {
 
     #showPlainUntilReady(): void {
         for (const e of this.#elements) {
-            if (
-                e.chain ||
-                e.frozen ||
-                e.pendingOpacity !== undefined ||
-                e.hiddenOpacity === null ||
-                e.hiddenOpacity === undefined
-            ) {
-                continue;
-            }
-            e.pendingOpacity = e.hiddenOpacity;
-            e.element.style.setProperty(
-                "opacity",
-                e.originalOpacity.toString(),
-            );
+            this.#showPlain(e);
         }
+    }
+
+    /** Show the element as HTML until its pipelines are ready again. */
+    #showPlain(e: VFXElement): void {
+        if (e.frozen || e.pendingOpacity !== undefined) {
+            return;
+        }
+        // A wrapper canvas shows the element by drawing its capture.
+        if (e.type === "hic") {
+            const source = e.srcTexture.source;
+            e.pendingOpacity = null;
+            showCaptures(
+                e.element as HTMLCanvasElement,
+                source instanceof OffscreenCanvas ? source : undefined,
+            );
+            return;
+        }
+        if (e.hiddenOpacity === null || e.hiddenOpacity === undefined) {
+            return;
+        }
+        e.pendingOpacity = e.hiddenOpacity;
+        e.element.style.setProperty("opacity", e.originalOpacity.toString());
     }
 
     #initPasses(): void {
         this.#copyPass = new CopyPass(this.#backend);
-        this.#initPostEffects(this.#opts.postEffects);
+        // Start building it now: post-effect chains fall back to it.
+        this.#prepare(this.#copyPass.pass, "canvas");
+
+        const postEffects = this.#opts.postEffects;
+        const names = new Set<ShaderPreset>();
+        for (const pe of postEffects) {
+            if (!isPass(pe) && pe.shader && isShaderPreset(pe.shader)) {
+                names.add(pe.shader);
+            }
+        }
+        if (names.size === 0) {
+            if (this.#ready) {
+                this.#initPostEffectsOrSkip(postEffects, new Map());
+            } else {
+                this.#initPostEffects(postEffects, new Map());
+            }
+            return;
+        }
+        // Until the presets load, the scene draws straight to the canvas.
+        const language = this.#backend.shaderLanguage;
+        Promise.all(
+            [...names].map(
+                async (name) =>
+                    [name, await loadPreset(name, language)] as const,
+            ),
+        )
+            .then((presets) => {
+                if (!this.#destroyed) {
+                    this.#initPostEffectsOrSkip(postEffects, new Map(presets));
+                }
+            })
+            .catch((err) => console.error(err));
+    }
+
+    /**
+     * Build the post effect after the constructor has returned. A shader
+     * that fails to build is logged, and the scene draws without the
+     * post effect.
+     */
+    #initPostEffectsOrSkip(
+        postEffects: (VFXPostEffect | VFXPass)[],
+        presets: ReadonlyMap<string, PresetShader>,
+    ): void {
+        try {
+            this.#initPostEffects(postEffects, presets);
+        } catch (err) {
+            for (const e of this.#postEffectEntries) {
+                e.pass.dispose();
+            }
+            this.#postEffectEntries = [];
+            this.#postEffectBufferTargets.clear();
+            console.error("[VFX-JS] Post effect disabled:", err);
+        }
     }
 
     get #isWebGPU(): boolean {
         return this.#opts.backend === "webgpu";
-    }
-
-    #assertWebGL(feature: string): void {
-        if (this.#isWebGPU) {
-            throw new Error(
-                `[VFX-JS] ${feature} is not supported on the WebGPU backend yet.`,
-            );
-        }
     }
 
     destroy(): void {
@@ -300,6 +365,13 @@ export class VFXPlayer {
         if (typeof window !== "undefined") {
             window.removeEventListener("resize", this.#resize);
             window.removeEventListener("pointermove", this.#pointermove);
+        }
+        // The overlay is gone, so show the elements again.
+        for (const e of this.#elements) {
+            e.element.style.setProperty(
+                "opacity",
+                e.originalOpacity.toString(),
+            );
         }
         // The WebGPU device is still pending, or failed.
         if (!this.#copyPass) {
@@ -497,11 +569,19 @@ export class VFXPlayer {
         }
     }
 
+    /** Take `element`'s place in the draw order now; `add()` calls it before any wait. */
+    reserveOrder(element: HTMLElement): void {
+        this.#addOrder.set(element, this.#addCount++);
+    }
+
     async addElement(
         element: HTMLElement,
         opts: VFXProps = {},
         initialCapture?: OffscreenCanvas,
     ): Promise<void> {
+        if (!this.#addOrder.has(element)) {
+            this.reserveOrder(element);
+        }
         if (this.#ready) {
             await this.#ready;
         }
@@ -516,7 +596,7 @@ export class VFXPlayer {
         }
 
         // Normalize shader input to VFXPass array
-        const inputPasses = this.#normalizePasses(opts);
+        const inputPasses = await this.#normalizePasses(opts);
 
         const domRect = element.getBoundingClientRect();
         const rect = isTextPathElement(element)
@@ -728,6 +808,7 @@ export class VFXPlayer {
             const pass = createPassMaterial(this.#backend, {
                 vertexShader: p.vert,
                 fragmentShader: frag,
+                generatedFrom: p.generatedFrom,
                 uniforms: passUniforms,
                 renderingToBuffer: p.target !== undefined,
                 glslVersion: p.glslVersion,
@@ -785,22 +866,37 @@ export class VFXPlayer {
     // While its shaders build, the element stays visible.
     #register(elem: VFXElement, hiddenOpacity: string | null): void {
         elem.hiddenOpacity = hiddenOpacity;
-        if (this.#passesReady(elem)) {
+        // On WebGPU an effect chain is ready once it draws a whole frame.
+        // On WebGL it is, unless generated GLSL it prepared still loads.
+        const ready = elem.chain
+            ? this.#backend.shaderLanguage === "glsl" &&
+              elem.chain.declaredReady()
+            : this.#passesReady(elem);
+        if (ready) {
             this.#hide(elem, hiddenOpacity);
         } else {
             elem.pendingOpacity = hiddenOpacity;
+            if (elem.type === "hic" && !elem.frozen) {
+                // The first capture is still on the canvas; keep the next ones too.
+                showCaptures(elem.element as HTMLCanvasElement);
+            }
         }
-        // Sort is stable, so elements with the same z render in the order they were added.
         this.#elements.push(elem);
-        this.#elements.sort((a, b) => a.zIndex - b.zIndex);
+        const order = (e: VFXElement) =>
+            this.#addOrder.get(e.element) ?? this.#addCount;
+        this.#elements.sort(
+            (a, b) => a.zIndex - b.zIndex || order(a) - order(b),
+        );
     }
 
     #hide(elem: VFXElement, hiddenOpacity: string | null): void {
-        if (
-            !this.#freezes.adopt(elem, hiddenOpacity) &&
-            hiddenOpacity !== null
-        ) {
+        if (this.#freezes.adopt(elem, hiddenOpacity)) {
+            return;
+        }
+        if (hiddenOpacity !== null) {
             elem.element.style.setProperty("opacity", hiddenOpacity);
+        } else if (elem.type === "hic") {
+            hideCaptures(elem.element as HTMLCanvasElement);
         }
     }
 
@@ -851,7 +947,6 @@ export class VFXPlayer {
         rawEffect: Effect | readonly Effect[],
         initialCapture?: OffscreenCanvas,
     ): Promise<void> {
-        this.#assertWebGL("`effect`");
         if (opts.shader !== undefined) {
             console.warn(
                 "[VFX-JS] Both `shader` and `effect` specified; `effect` takes precedence.",
@@ -1017,7 +1112,7 @@ export class VFXPlayer {
      * Normalize shader input to a VFXPass array.
      * Per-pass `glslVersion` wins; otherwise `opts.glslVersion` is inherited.
      */
-    #normalizePasses(opts: VFXProps): VFXPass[] {
+    async #normalizePasses(opts: VFXProps): Promise<InputPass[]> {
         const inherit = (p: VFXPass): VFXPass =>
             p.glslVersion === undefined && opts.glslVersion !== undefined
                 ? { ...p, glslVersion: opts.glslVersion }
@@ -1025,13 +1120,21 @@ export class VFXPlayer {
         if (Array.isArray(opts.shader)) {
             return opts.shader.map(inherit);
         }
+        const shader = opts.shader || "uvGradient";
+        if (isShaderPreset(shader)) {
+            // The element shows as HTML until the preset has loaded.
+            return [
+                presetPass(
+                    await loadPreset(shader, this.#backend.shaderLanguage),
+                ),
+            ];
+        }
         if (this.#isWebGPU) {
             throw new Error(
-                "[VFX-JS] On the WebGPU backend, pass WGSL as `shader: [{ wgsl }]`. Shader presets and GLSL need the WebGL backend.",
+                "[VFX-JS] On the WebGPU backend, pass WGSL as `shader: [{ wgsl }]` or a preset name. GLSL needs the WebGL backend.",
             );
         }
-        const shaderCode = this.#getShader(opts.shader || "uvGradient");
-        return [inherit({ frag: shaderCode })];
+        return [inherit({ frag: shader })];
     }
 
     /**
@@ -1090,6 +1193,7 @@ export class VFXPlayer {
     }
 
     removeElement(element: HTMLElement): void {
+        this.#addOrder.delete(element);
         const i = this.#elements.findIndex((e) => e.element === element);
         if (i !== -1) {
             const e = this.#elements.splice(i, 1)[0] as VFXElement;
@@ -1224,7 +1328,9 @@ export class VFXPlayer {
         onDispose?: () => void,
         signal?: AbortSignal,
     ): Promise<VFXCapture> {
-        this.#assertWebGL("`capture()`");
+        if (this.#ready) {
+            await this.#ready;
+        }
         const entry = await createCapture(
             {
                 createTexture: (src) => this.#premultipliedTexture(src),
@@ -1274,7 +1380,6 @@ export class VFXPlayer {
 
     /** A transparent texture handle, for captures that render nothing. */
     emptyTexture(): EffectTexture {
-        this.#assertWebGL("`capture()`");
         return makeEffectTexture(
             () => this.#emptyTexture,
             () => 0,
@@ -1287,13 +1392,39 @@ export class VFXPlayer {
      * `texture` is null until the first capture.
      */
     liveTexture(): LiveTexture {
-        this.#assertWebGL("`captureLive()`");
-        return createLiveTexture(
+        const live = createLiveTexture(
             (offscreen) => this.#premultipliedTexture(offscreen),
             (texture, offscreen) =>
                 this.#textureFromCapture(texture, offscreen),
             readTextureSourceDim,
         );
+        // A capture before the WebGPU device is ready goes in once it is.
+        let pending: OffscreenCanvas | null = null;
+        return {
+            get texture() {
+                return live.texture;
+            },
+            update: (offscreen) => {
+                if (this.#backend) {
+                    live.update(offscreen);
+                    return;
+                }
+                const first = pending === null;
+                pending = offscreen;
+                if (first) {
+                    this.#ready?.then(() => {
+                        if (pending && this.#backend) {
+                            live.update(pending);
+                        }
+                        pending = null;
+                    });
+                }
+            },
+            dispose: () => {
+                pending = null;
+                live.dispose();
+            },
+        };
     }
 
     /**
@@ -1443,7 +1574,14 @@ export class VFXPlayer {
             }
 
             if (e.chain) {
-                this.#renderEffectElement(e, rect, hit, now);
+                if (this.#renderEffectElement(e, rect, hit, now)) {
+                    if (e.pendingOpacity !== undefined) {
+                        this.#hide(e, e.pendingOpacity);
+                        e.pendingOpacity = undefined;
+                    }
+                } else {
+                    this.#showPlain(e);
+                }
                 continue;
             }
 
@@ -1749,7 +1887,22 @@ export class VFXPlayer {
         // Apply post effects
         if (shouldUsePostEffect && this.#postEffectTarget) {
             if (this.#postEffectChain && this.#postEffectChainReady) {
-                this.#runPostEffectChain(viewportRect, now);
+                if (!this.#runPostEffectChain(viewportRect, now)) {
+                    // Show the scene without the post effect this frame.
+                    this.#copyPass.setUniforms(
+                        this.#postEffectTarget.texture,
+                        this.#pixelRatio,
+                        viewportRect,
+                        canvasH,
+                    );
+                    this.#render(
+                        this.#copyPass.pass,
+                        null,
+                        viewportRect,
+                        this.#copyPass.uniforms,
+                        false,
+                    );
+                }
             } else {
                 this.#renderPostEffects(viewportRect, now);
             }
@@ -1769,7 +1922,7 @@ export class VFXPlayer {
      * element and dispatches to its EffectChain.
      *
      * Hit-test is already done by the caller; `hit.isVisible === true`
-     * here.
+     * here. Returns true when the chain drew the frame.
      */
     #renderEffectElement(
         e: VFXElement,
@@ -1782,10 +1935,10 @@ export class VFXPlayer {
             leaveProgress: number;
         },
         now: number,
-    ): void {
+    ): boolean {
         const chain = e.chain;
         if (!chain) {
-            return;
+            return false;
         }
 
         const pr = this.#pixelRatio;
@@ -1832,7 +1985,7 @@ export class VFXPlayer {
                 ? makeEffectRenderTargetFromFb(this.#postEffectTarget)
                 : null;
 
-        chain.run({
+        return chain.run({
             time: now - e.startTime,
             deltaTime,
             mouse: [relMouseX * pr, relMouseY * pr],
@@ -1861,7 +2014,9 @@ export class VFXPlayer {
     #shouldUsePostEffect(): boolean {
         return (
             (this.#postEffectEntries.length > 0 && this.#postEffectsReady()) ||
-            (this.#postEffectChain !== null && this.#postEffectChainReady)
+            (this.#postEffectChain !== null &&
+                this.#postEffectChainReady &&
+                this.#postEffectChain.declaredReady())
         );
     }
 
@@ -1963,14 +2118,6 @@ export class VFXPlayer {
         };
     }
 
-    #getShader(shaderNameOrCode: string): string {
-        if (shaderNameOrCode in shaders) {
-            return shaders[shaderNameOrCode as keyof typeof shaders];
-        } else {
-            return shaderNameOrCode;
-        }
-    }
-
     #render(
         pass: Pass,
         target: BackendRenderTarget | null,
@@ -2018,6 +2165,7 @@ export class VFXPlayer {
         // covers the same pixel rows after the backend flips it.
         const targetPxH = target ? target.height : this.#canvas.height;
         anchorToTarget(pass.uniforms, targetPxH);
+        setOffsetHeight(pass.uniforms);
         const h = Math.round(ch * pr);
         const bottom = Math.round((targetCssH - cy2) * pr);
 
@@ -2058,7 +2206,10 @@ export class VFXPlayer {
         });
     }
 
-    #initPostEffects(postEffects: (VFXPostEffect | VFXPass)[]) {
+    #initPostEffects(
+        postEffects: (VFXPostEffect | VFXPass)[],
+        presets: ReadonlyMap<string, PresetShader>,
+    ) {
         // Effect-path post-effect: a single-slot VFXPostEffect whose
         // `effect` field is set. See plan.md task 4-4.
         const pe =
@@ -2106,15 +2257,17 @@ export class VFXPlayer {
             } else {
                 if (pe.shader === undefined) {
                     throw new Error(
-                        "VFXPostEffect requires `shader` (the `effect` path is not implemented yet).",
+                        "[VFX-JS] A post effect needs `shader`, or `effect` as the only post effect.",
                     );
                 }
-                if (this.#isWebGPU) {
+                const preset = presets.get(pe.shader);
+                if (!preset && this.#isWebGPU) {
                     throw new Error(
-                        "[VFX-JS] On the WebGPU backend, pass the post effect as `VFXPass[]` with `wgsl`.",
+                        "[VFX-JS] On the WebGPU backend, pass the post effect as a preset name or `VFXPass[]` with `wgsl`. GLSL needs the WebGL backend.",
                     );
                 }
-                frag = this.#getShader(pe.shader);
+                const p = preset ? presetPass(preset) : { frag: pe.shader };
+                frag = passCode(p, this.#backend.shaderLanguage);
                 pass = new PostEffectPass(
                     this.#backend,
                     frag,
@@ -2123,7 +2276,8 @@ export class VFXPlayer {
                     pe.float ?? false,
                     undefined,
                     false,
-                    pe.glslVersion,
+                    preset ? undefined : pe.glslVersion,
+                    p.generatedFrom,
                 );
                 if (pe.persistent) {
                     pass.registerBufferUniform("backbuffer");
@@ -2185,7 +2339,6 @@ export class VFXPlayer {
                 "[VFX-JS] Both `shader` and `effect` specified on post-effect; `effect` takes precedence.",
             );
         }
-        this.#assertWebGL("Post-effect `effect`");
         const effects: readonly Effect[] = Array.isArray(rawEffect)
             ? [...rawEffect]
             : [rawEffect];
@@ -2257,10 +2410,11 @@ export class VFXPlayer {
             });
     }
 
-    #runPostEffectChain(viewportRect: CanvasRect, now: number): void {
+    /** Returns true when the chain drew the frame. */
+    #runPostEffectChain(viewportRect: CanvasRect, now: number): boolean {
         const chain = this.#postEffectChain;
         if (!chain) {
-            return;
+            return false;
         }
 
         const pr = this.#pixelRatio;
@@ -2290,7 +2444,7 @@ export class VFXPlayer {
             h: viewportRect.h * pr,
         };
 
-        chain.run({
+        return chain.run({
             time: now,
             deltaTime,
             mouse: [this.#mouseX * pr, this.#mouseY * pr],
@@ -2619,6 +2773,24 @@ function anchorToTarget(uniforms: Uniforms, targetHeight: number): void {
     }
 }
 
+/**
+ * Height of the rect whose top-left corner is `offset`, as GLSL measures its
+ * bottom edge. Text elements have it ceiled while `resolution` is not, so
+ * presets read it to put their bottom-up uv where the GLSL put it.
+ */
+function setOffsetHeight(uniforms: Uniforms): void {
+    const size = uniforms["offset"]?.glFlip?.size;
+    if (size === undefined) {
+        return;
+    }
+    const u = uniforms["vfxOffsetHeight"];
+    if (u) {
+        u.value = size;
+    } else {
+        uniforms["vfxOffsetHeight"] = { value: size };
+    }
+}
+
 /** Set a top-left Vec2 uniform, and how GLSL gets it bottom-left. */
 function setTopLeft(u: Uniform, x: number, y: number, gl: GlFlip): void {
     (u.value as Vec2).set(x, y);
@@ -2784,8 +2956,13 @@ function isTextPathElement(element: HTMLElement): boolean {
     );
 }
 
-function isPass(pe: VFXPostEffect | VFXPass): pe is VFXPass {
-    return "frag" in pe || "wgsl" in pe;
+/** A pass; `generatedFrom` marks `frag` as GLSL the build made from that WGSL. */
+type InputPass = VFXPass & { generatedFrom?: string };
+
+function presetPass(preset: PresetShader): InputPass {
+    return preset.glsl === undefined
+        ? { wgsl: preset.wgsl }
+        : { wgsl: preset.wgsl, frag: preset.glsl, generatedFrom: preset.wgsl };
 }
 
 /** The pass's fragment code in the backend's shading language. */

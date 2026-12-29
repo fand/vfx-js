@@ -1,0 +1,2315 @@
+// Generated from holo-vortex.wgsl.ts by packages/vfx-js/scripts/gen-glsl.mjs. Do not edit.
+// GLSL ES 3.00 for the WebGL2 backend, made by naga and patched to read top-left.
+export const hash = "9abee63444d0c369";
+export const glsl = { vert: `#version 300 es
+
+precision highp float;
+precision highp int;
+
+struct Uniforms {
+    vec3 cameraPosition;
+    vec4 srcRectUv;
+    mat3x3 uCardRot;
+    mat3x3 uPrevCardRot;
+    mat3x3 uVisRot;
+    mat4x4 uViewProj;
+    vec2 uCardWorldMm;
+    vec2 uCardSizeMm;
+    int uPersp;
+    int uMaxOrder;
+    int uGhB;
+    int uVorR;
+    int uFlakeR;
+    int uBCells;
+    int uBBins;
+    int uBLevels;
+    mat4x4 uSpecProj[5];
+    ivec4 uLightType;
+    ivec4 uLightOrder;
+    ivec4 uLightSpd;
+    vec4 uLightRadius;
+    vec4 uLightRad;
+    vec3 uLightPos[4];
+    vec3 uPrevLightPos[4];
+    vec3 uLightU[4];
+    vec3 uLightW[4];
+    vec3 uLightRGB[4];
+    vec4 uEtaOrd[12];
+    vec4 uEtaMir[4];
+    vec4 uEtaEnv;
+    int uKeyLight;
+    float uBowMm;
+    int uBowAxis;
+    vec4 uWave[32];
+    ivec2 uWaveBoard;
+    ivec2 uWaveCoat;
+    int uBumpMode;
+    vec2 uBumpScale;
+    vec2 uBumpK;
+    vec2 uWrapMm;
+    float uCoatAlpha;
+    float uWear;
+    float uEnvMaxLod;
+    mat3x3 uEnvRot;
+    float uEnvIntensity;
+    int uEnvUniform;
+    vec4 uBinLam[2];
+    mat3x3 uBinW[8];
+    float uBinWidth;
+    float uInk;
+    int uMask;
+    vec4 uPrintRect;
+    int uPrintOwn;
+    int uDebugLight;
+    float uInvD0_;
+    float uSwirlR;
+    float uHand;
+    float uBands;
+    float uBandContrast;
+    float uDepthNm;
+    float uFanQ;
+    float uNc;
+    float uSigS;
+    vec2 uVortexOff;
+    vec3 uVortexFam;
+};
+struct CardOut {
+    vec4 position;
+    vec3 worldPos;
+    vec3 prevWorldPos;
+    vec2 uv;
+};
+struct GLight {
+    int kind;
+    int spd;
+    float rad;
+    float A;
+    float rAng;
+    vec3 L;
+    vec3 rgb;
+    mat2x2 S;
+    vec2 C;
+    vec3 c[4];
+    vec2 P[5];
+    int nP;
+};
+struct Lattice {
+    mat2x2 G;
+    mat2x2 Gi;
+    ivec2 ku;
+    ivec2 kv;
+    int det;
+    bool wrap;
+};
+struct Footprint {
+    mat2x2 S;
+    float area;
+    float sMaj;
+    float sMin;
+    vec2 eMaj;
+};
+struct Wear {
+    float alphaAdd;
+    float gloss;
+    float mottle;
+    float dust;
+};
+struct Elem {
+    vec3 n;
+    vec3 g;
+    float invD;
+    float hNm;
+    float nc;
+    float sigS;
+    float tauF;
+    float fanQ;
+    float sigTheta;
+    float sigFrel;
+    float iso2_;
+    float w;
+    float fam;
+};
+struct Print {
+    float W;
+    vec3 T2_;
+    vec3 onWhite;
+    float silver;
+};
+const int NSPD = 5;
+const int MAX_LIGHTS = 4;
+const int MAX_ORDER = 3;
+const int NB = 0;
+const int IBL_ORDERS = 0;
+const int DISCRETE_LIGHTS = 2;
+const int DISCRETE_LIGHTS_B = 1;
+const int WEAR_CELLS = 2;
+const int FLAKE_ENV = 0;
+const int EMB_POM_STEPS = 6;
+const int EMB_SHADOW_STEPS = 5;
+const int PAPER_LAYERS = 1;
+const int ENV_LEVELS = 7;
+const float ENV_SIZE = 128.0;
+const float PI = 3.1415927;
+const float TAU = 6.2831855;
+const float ENC_S = 0.25;
+const vec3 LUMA_SRGB = vec3(0.2126, 0.7152, 0.0722);
+const vec3 LUMA_P3_ = vec3(0.229, 0.6917, 0.0793);
+const float CMF_L0_ = 300.0;
+const float CMF_SPAN = 1024.0;
+const float CMF_ROWS = 41.0;
+const float CMF_LO = 301.0;
+const float CMF_HI = 1323.0;
+const vec3 CMF_CENTROID = vec3(600.0, 550.0, 460.0);
+const vec4 SPEC_NODES = vec4(430.0, 510.0, 590.0, 670.0);
+const float LATTICE_OPEN_MM = 2048.0;
+const float FOOTPRINT_KA = 16.0;
+const uint WEAR_SEED = 11u;
+const float VORTEX_SIG_THETA = 0.00174533;
+const float VORTEX_SIG_FREL = 0.002;
+
+layout(std140) uniform Uniforms_block_0Vertex { Uniforms _group_0_binding_0_vs; };
+
+layout(location = 0) in vec2 _p2vs_location0;
+smooth out vec3 _vs2fs_location0;
+smooth out vec3 _vs2fs_location1;
+smooth out vec2 _vs2fs_location2;
+
+void vfxVertexMain() {
+    vec2 position = _p2vs_location0;
+    CardOut o = CardOut(vec4(0.0), vec3(0.0), vec3(0.0), vec2(0.0));
+    vec2 uv_5 = ((position * 0.5) + vec2(0.5));
+    vec2 _e11 = _group_0_binding_0_vs.uCardWorldMm;
+    vec3 local_21 = vec3((((uv_5 - vec2(0.5)) * _e11) * 0.001), 0.0);
+    mat3x3 _e21 = _group_0_binding_0_vs.uCardRot;
+    o.worldPos = (_e21 * local_21);
+    mat3x3 _e26 = _group_0_binding_0_vs.uPrevCardRot;
+    o.prevWorldPos = (_e26 * local_21);
+    o.uv = uv_5;
+    mat4x4 _e31 = _group_0_binding_0_vs.uViewProj;
+    mat3x3 _e34 = _group_0_binding_0_vs.uVisRot;
+    vec4 clip = (_e31 * vec4((_e34 * local_21), 1.0));
+    int _e53 = _group_0_binding_0_vs.uPersp;
+    o.position = ((_e53 == 1) ? vec4(clip.xy, ((clip.z + clip.w) * 0.5), clip.w) : vec4(position, 0.0, 1.0));
+    CardOut _e57 = o;
+    gl_Position = _e57.position;
+    _vs2fs_location0 = _e57.worldPos;
+    _vs2fs_location1 = _e57.prevWorldPos;
+    _vs2fs_location2 = _e57.uv;
+    return;
+}
+
+
+void main() {
+    vfxVertexMain();
+    gl_Position.z = 2.0 * gl_Position.z - gl_Position.w;
+    gl_PointSize = 1.0;
+}
+`, frag: `#version 300 es
+
+precision highp float;
+precision highp int;
+
+uniform float vfxTargetHeight;
+vec4 vfxFragCoord() { return vec4(gl_FragCoord.x, vfxTargetHeight - gl_FragCoord.y, gl_FragCoord.zw); }
+vec2 vfxFlipUV(vec2 c) { return vec2(c.x, 1.0 - c.y); }
+vec4 vfxTextureLod(highp sampler2D s, vec2 c, float lod) { return textureLod(s, vfxFlipUV(c), lod); }
+vec4 vfxTextureGrad(highp sampler2D s, vec2 c, vec2 dx, vec2 dy) { return textureGrad(s, vfxFlipUV(c), vec2(dx.x, -dx.y), vec2(-dy.x, dy.y)); }
+#define vfxDFdy(x) (-dFdy(x))
+
+struct Uniforms {
+    vec3 cameraPosition;
+    vec4 srcRectUv;
+    mat3x3 uCardRot;
+    mat3x3 uPrevCardRot;
+    mat3x3 uVisRot;
+    mat4x4 uViewProj;
+    vec2 uCardWorldMm;
+    vec2 uCardSizeMm;
+    int uPersp;
+    int uMaxOrder;
+    int uGhB;
+    int uVorR;
+    int uFlakeR;
+    int uBCells;
+    int uBBins;
+    int uBLevels;
+    mat4x4 uSpecProj[5];
+    ivec4 uLightType;
+    ivec4 uLightOrder;
+    ivec4 uLightSpd;
+    vec4 uLightRadius;
+    vec4 uLightRad;
+    vec3 uLightPos[4];
+    vec3 uPrevLightPos[4];
+    vec3 uLightU[4];
+    vec3 uLightW[4];
+    vec3 uLightRGB[4];
+    vec4 uEtaOrd[12];
+    vec4 uEtaMir[4];
+    vec4 uEtaEnv;
+    int uKeyLight;
+    float uBowMm;
+    int uBowAxis;
+    vec4 uWave[32];
+    ivec2 uWaveBoard;
+    ivec2 uWaveCoat;
+    int uBumpMode;
+    vec2 uBumpScale;
+    vec2 uBumpK;
+    vec2 uWrapMm;
+    float uCoatAlpha;
+    float uWear;
+    float uEnvMaxLod;
+    mat3x3 uEnvRot;
+    float uEnvIntensity;
+    int uEnvUniform;
+    vec4 uBinLam[2];
+    mat3x3 uBinW[8];
+    float uBinWidth;
+    float uInk;
+    int uMask;
+    vec4 uPrintRect;
+    int uPrintOwn;
+    int uDebugLight;
+    float uInvD0_;
+    float uSwirlR;
+    float uHand;
+    float uBands;
+    float uBandContrast;
+    float uDepthNm;
+    float uFanQ;
+    float uNc;
+    float uSigS;
+    vec2 uVortexOff;
+    vec3 uVortexFam;
+};
+struct CardOut {
+    vec4 position;
+    vec3 worldPos;
+    vec3 prevWorldPos;
+    vec2 uv;
+};
+struct GLight {
+    int kind;
+    int spd;
+    float rad;
+    float A;
+    float rAng;
+    vec3 L;
+    vec3 rgb;
+    mat2x2 S;
+    vec2 C;
+    vec3 c[4];
+    vec2 P[5];
+    int nP;
+};
+struct Lattice {
+    mat2x2 G;
+    mat2x2 Gi;
+    ivec2 ku;
+    ivec2 kv;
+    int det;
+    bool wrap;
+};
+struct Footprint {
+    mat2x2 S;
+    float area;
+    float sMaj;
+    float sMin;
+    vec2 eMaj;
+};
+struct Wear {
+    float alphaAdd;
+    float gloss;
+    float mottle;
+    float dust;
+};
+struct Elem {
+    vec3 n;
+    vec3 g;
+    float invD;
+    float hNm;
+    float nc;
+    float sigS;
+    float tauF;
+    float fanQ;
+    float sigTheta;
+    float sigFrel;
+    float iso2_;
+    float w;
+    float fam;
+};
+struct Print {
+    float W;
+    vec3 T2_;
+    vec3 onWhite;
+    float silver;
+};
+const int NSPD = 5;
+const int MAX_LIGHTS = 4;
+const int MAX_ORDER = 3;
+const int NB = 0;
+const int IBL_ORDERS = 0;
+const int DISCRETE_LIGHTS = 2;
+const int DISCRETE_LIGHTS_B = 1;
+const int WEAR_CELLS = 2;
+const int FLAKE_ENV = 0;
+const int EMB_POM_STEPS = 6;
+const int EMB_SHADOW_STEPS = 5;
+const int PAPER_LAYERS = 1;
+const int ENV_LEVELS = 7;
+const float ENV_SIZE = 128.0;
+const float PI = 3.1415927;
+const float TAU = 6.2831855;
+const float ENC_S = 0.25;
+const vec3 LUMA_SRGB = vec3(0.2126, 0.7152, 0.0722);
+const vec3 LUMA_P3_ = vec3(0.229, 0.6917, 0.0793);
+const float CMF_L0_ = 300.0;
+const float CMF_SPAN = 1024.0;
+const float CMF_ROWS = 41.0;
+const float CMF_LO = 301.0;
+const float CMF_HI = 1323.0;
+const vec3 CMF_CENTROID = vec3(600.0, 550.0, 460.0);
+const vec4 SPEC_NODES = vec4(430.0, 510.0, 590.0, 670.0);
+const float LATTICE_OPEN_MM = 2048.0;
+const float FOOTPRINT_KA = 16.0;
+const uint WEAR_SEED = 11u;
+const float VORTEX_SIG_THETA = 0.00174533;
+const float VORTEX_SIG_FREL = 0.002;
+
+layout(std140) uniform Uniforms_block_0Fragment { Uniforms _group_0_binding_0_fs; };
+
+uniform highp sampler2D uCmfConv;
+
+uniform highp sampler2D uBumpMom;
+
+uniform highp sampler2D uBumpCross;
+
+uniform highp sampler2D uEnv;
+
+uniform highp sampler2D uPrintSrc;
+
+vec3 vWorldPos = vec3(0.0);
+
+vec3 vPrevWorldPos = vec3(0.0);
+
+vec2 vUv = vec2(0.0);
+
+vec2 vHoloUv = vec2(0.0);
+
+vec3 vN = vec3(0.0);
+
+vec3 vT = vec3(0.0);
+
+vec3 vB = vec3(0.0);
+
+float vOcc = 0.0;
+
+vec4 fragColor = vec4(0.0);
+
+smooth in vec3 _vs2fs_location0;
+smooth in vec3 _vs2fs_location1;
+smooth in vec2 _vs2fs_location2;
+layout(location = 0) out vec4 _fs2p_location0;
+
+mat2x2 mat2Diag(float s) {
+    return mat2x2(vec2(s, 0.0), vec2(0.0, s));
+}
+
+mat2x2 outer2_(vec2 a, vec2 b) {
+    return mat2x2((a * b.x), (a * b.y));
+}
+
+mat2x2 inverse2_(mat2x2 m) {
+    return (mat2x2(vec2(m[1].y, -(m[0].y)), vec2(-(m[1].x), m[0].x)) * (1.0 / determinant(m)));
+}
+
+vec2 upUv(vec2 uv) {
+    return vec2(uv.x, (1.0 - uv.y));
+}
+
+vec2 upGrad(vec2 g) {
+    return vec2(g.x, -(g.y));
+}
+
+vec2 octEncode(vec3 d_in) {
+    vec3 d_2 = (d_in / vec3(((abs(d_in.x) + abs(d_in.y)) + abs(d_in.z))));
+    vec2 s_7 = vec2(((d_2.x >= 0.0) ? 1.0 : -1.0), ((d_2.y >= 0.0) ? 1.0 : -1.0));
+    vec2 e_7 = ((d_2.z >= 0.0) ? d_2.xy : ((vec2(1.0) - abs(d_2.yx)) * s_7));
+    return ((e_7 * 0.5) + vec2(0.5));
+}
+
+float sq(float x) {
+    return (x * x);
+}
+
+float max3_(vec3 c) {
+    return max(max(c.x, c.y), c.z);
+}
+
+uvec3 pcg3d(uvec3 v_in) {
+    uvec3 v = uvec3(0u);
+    v = v_in;
+    uvec3 _e2 = v;
+    v = ((_e2 * 1664525u) + uvec3(1013904223u));
+    uint _e9 = v.x;
+    uint _e11 = v.y;
+    uint _e13 = v.z;
+    v.x = (_e9 + (_e11 * _e13));
+    uint _e17 = v.y;
+    uint _e19 = v.z;
+    uint _e21 = v.x;
+    v.y = (_e17 + (_e19 * _e21));
+    uint _e25 = v.z;
+    uint _e27 = v.x;
+    uint _e29 = v.y;
+    v.z = (_e25 + (_e27 * _e29));
+    uvec3 _e32 = v;
+    uvec3 _e33 = v;
+    v = (_e32 ^ (_e33 >> uvec3(16u)));
+    uint _e39 = v.x;
+    uint _e41 = v.y;
+    uint _e43 = v.z;
+    v.x = (_e39 + (_e41 * _e43));
+    uint _e47 = v.y;
+    uint _e49 = v.z;
+    uint _e51 = v.x;
+    v.y = (_e47 + (_e49 * _e51));
+    uint _e55 = v.z;
+    uint _e57 = v.x;
+    uint _e59 = v.y;
+    v.z = (_e55 + (_e57 * _e59));
+    uvec3 _e62 = v;
+    return _e62;
+}
+
+vec3 rnd3_(ivec2 c_1, uint salt) {
+    uvec3 _e7 = pcg3d(uvec3(uvec2((c_1 + ivec2(1048576))), salt));
+    return (vec3((_e7 >> uvec3(8u))) * 5.9604645e-8);
+}
+
+float gaussCdf(float u_2) {
+    float z = (abs(u_2) * 0.70710677);
+    float t_4 = (1.0 / (1.0 + (0.3275911 * z)));
+    float y = ((t_4 * (0.2548296 + (t_4 * (-0.28449672 + (t_4 * (1.4214138 + (t_4 * (-1.4531521 + (t_4 * 1.0614054))))))))) * exp((-(z) * z)));
+    return ((u_2 >= 0.0) ? (1.0 - (0.5 * y)) : (0.5 * y));
+}
+
+float gauss1_(float x_2, float s_in) {
+    float s_1 = 0.0;
+    s_1 = s_in;
+    float _e3 = s_1;
+    s_1 = max(_e3, 1e-12);
+    float _e9 = s_1;
+    float _e10 = s_1;
+    float _e14 = s_1;
+    return (exp((((-0.5 * x_2) * x_2) / (_e9 * _e10))) * (0.3989423 / _e14));
+}
+
+float besselJ(int m_1, float x_3) {
+    float term = 1.0;
+    float s_2 = 0.0;
+    float h = (0.5 * x_3);
+    for (int i_1 = 1; i_1 <= 8; i_1++) {
+        {
+            int _e11 = i_1;
+            if ((_e11 <= m_1)) {
+                float _e13 = term;
+                int _e14 = i_1;
+                term = (_e13 * (h / float(_e14)));
+            }
+        }
+    }
+    float _e21 = term;
+    s_2 = _e21;
+    float h2_ = (h * h);
+    for (int k = 1; k < 8; k++) {
+        {
+            float _e29 = term;
+            int _e31 = k;
+            int _e32 = k;
+            term = (_e29 * (-(h2_) / float((_e31 * (_e32 + m_1)))));
+            float _e38 = s_2;
+            float _e39 = term;
+            s_2 = (_e38 + _e39);
+        }
+    }
+    float _e44 = s_2;
+    return _e44;
+}
+
+float cosInside(float cAir, float nc) {
+    return sqrt(max((1.0 - ((1.0 - (cAir * cAir)) / (nc * nc))), 0.0));
+}
+
+float fresnelDiel(float cAir_1, float nc_1) {
+    float ci = clamp(cAir_1, 0.0, 1.0);
+    float _e5 = cosInside(ci, nc_1);
+    float rs = ((ci - (nc_1 * _e5)) / max((ci + (nc_1 * _e5)), 1e-12));
+    float rp = (((nc_1 * ci) - _e5) / max(((nc_1 * ci) + _e5), 1e-12));
+    return (0.5 * ((rs * rs) + (rp * rp)));
+}
+
+vec3 refractIn(vec3 D, vec3 N, float nc_2) {
+    vec3 Dt = (D - (N * dot(D, N)));
+    return ((Dt / vec3(nc_2)) + (N * sqrt(max((1.0 - (dot(Dt, Dt) / (nc_2 * nc_2))), 0.0))));
+}
+
+vec3 refractOut(vec3 Dp, vec3 N_1, float nc_3) {
+    bool local = false;
+    float c_10 = dot(Dp, N_1);
+    vec3 Dt_1 = ((Dp - (N_1 * c_10)) * nc_3);
+    float k_18 = (1.0 - dot(Dt_1, Dt_1));
+    if (!((k_18 <= 0.0))) {
+        local = (c_10 <= 0.0);
+    } else {
+        local = true;
+    }
+    bool _e23 = local;
+    return (_e23 ? vec3(0.0) : (Dt_1 + (N_1 * sqrt(k_18))));
+}
+
+mat2x2 psd2_(mat2x2 S, float eps) {
+    vec2 e = vec2(0.0);
+    float a_5 = S[0].x;
+    float c_11 = S[1].y;
+    float b_2 = (0.5 * (S[0].y + S[1].x));
+    float m_8 = (0.5 * (a_5 + c_11));
+    float d_3 = (0.5 * (a_5 - c_11));
+    float r_2 = sqrt(((d_3 * d_3) + (b_2 * b_2)));
+    float l1_ = (m_8 + r_2);
+    float l2_ = (m_8 - r_2);
+    if ((l2_ >= eps)) {
+        return mat2x2(vec2(a_5, b_2), vec2(b_2, c_11));
+    }
+    if ((r_2 <= ((1e-6 * abs(m_8)) + 1e-30))) {
+        mat2x2 _e36 = mat2Diag(max(m_8, eps));
+        return _e36;
+    }
+    e = ((d_3 >= 0.0) ? vec2((d_3 + r_2), b_2) : vec2(b_2, (r_2 - d_3)));
+    vec2 _e45 = e;
+    vec2 _e46 = e;
+    e = (_e45 / vec2(length(_e46)));
+    float _e51 = e.y;
+    float _e54 = e.x;
+    vec2 f_5 = vec2(-(_e51), _e54);
+    vec2 _e57 = e;
+    vec2 _e58 = e;
+    mat2x2 _e59 = outer2_(_e57, _e58);
+    mat2x2 _e62 = outer2_(f_5, f_5);
+    return ((max(l1_, eps) * _e59) + (max(l2_, eps) * _e62));
+}
+
+vec3 sanitize(vec3 c_2) {
+    uvec3 b_3 = (floatBitsToUint(c_2) & uvec3(2147483647u));
+    return mix(c_2, vec3(0.0), greaterThanEqual(b_3, uvec3(2139095040u)));
+}
+
+vec4 encodeCard(vec3 c_in) {
+    vec3 c_3 = vec3(0.0);
+    c_3 = c_in;
+    vec3 _e2 = c_3;
+    vec3 _e3 = sanitize(_e2);
+    float _e10 = vOcc;
+    c_3 = (clamp(_e3, vec3(-60000.0), vec3(60000.0)) * (1.0 - _e10));
+    vec3 _e14 = c_3;
+    float _e15 = max3_(_e14);
+    float m_9 = (max(_e15, 0.0) * ENC_S);
+    vec3 _e20 = c_3;
+    return vec4(((_e20 * ENC_S) / vec3((1.0 + m_9))), 1.0);
+}
+
+float cmfRow(float sigL) {
+    return (((4.0 * log2((clamp(sigL, 0.5, 512.0) / 0.5))) + 0.5) / CMF_ROWS);
+}
+
+vec4 cmfAtlas(highp sampler2D t_1, vec3 c_5, float lod) {
+    vec2 _e11 = upUv(vec2(c_5.x, ((c_5.z + c_5.y) / 5.0)));
+    vec4 _e12 = vfxTextureLod(t_1, vec2(_e11), lod);
+    return _e12;
+}
+
+vec3 cmfConv(float lam, float sigL_1, int spd) {
+    vec3 c_6 = vec3(0.0);
+    float s_8 = clamp(sigL_1, 0.5, 512.0);
+    float le = clamp(lam, CMF_LO, CMF_HI);
+    float _e15 = cmfRow(s_8);
+    vec4 _e19 = cmfAtlas(uCmfConv, vec3(((le - CMF_L0_) / CMF_SPAN), _e15, float(spd)), 0.0);
+    c_6 = _e19.xyz;
+    if ((lam != le)) {
+        float d_4 = abs((lam - le));
+        vec3 A = ((lam < le) ? vec3(299.0, 249.0, 159.0) : vec3(723.0, 773.0, 863.0));
+        vec3 _e35 = c_6;
+        c_6 = (_e35 * exp(((-(d_4) * (vec3(d_4) + (2.0 * A))) / vec3(((2.0 * s_8) * s_8)))));
+    }
+    vec3 _e49 = c_6;
+    return _e49;
+}
+
+vec3 specProject(vec4 f, int spd_3) {
+    mat4x4 _e5 = _group_0_binding_0_fs.uSpecProj[spd_3];
+    return (_e5 * f).xyz;
+}
+
+float etaAt(vec4 e_1, float lam_3) {
+    float x_7 = clamp(((lam_3 - 430.0) / 80.0), 0.0, 3.0);
+    vec4 w_1 = max(vec4(0.0), (vec4(1.0) - abs((vec4(x_7) - vec4(0.0, 1.0, 2.0, 3.0)))));
+    return dot(e_1, w_1);
+}
+
+vec3 ltcEdgeVFF(vec3 v1_, vec3 v2_) {
+    float x_8 = dot(v1_, v2_);
+    float y_1 = abs(x_8);
+    float a_6 = (0.8543985 + ((0.4965155 + (0.0145206 * y_1)) * y_1));
+    float b_4 = (3.417594 + ((4.1616726 + y_1) * y_1));
+    float v_1 = (a_6 / b_4);
+    float theta_sintheta = ((x_8 > 0.0) ? v_1 : ((0.5 * inversesqrt(max((1.0 - (x_8 * x_8)), 1e-7))) - v_1));
+    return (cross(v1_, v2_) * theta_sintheta);
+}
+
+GLight lightSummary(int i_2, vec3 X, vec3 V_3, vec3 T, vec3 B, vec3 N_5) {
+    GLight g_1 = GLight(0, 0, 0.0, 0.0, 0.0, vec3(0.0), vec3(0.0), mat2x2(0.0), vec2(0.0), vec3[4](vec3(0.0), vec3(0.0), vec3(0.0), vec3(0.0)), vec2[5](vec2(0.0), vec2(0.0), vec2(0.0), vec2(0.0), vec2(0.0)), 0);
+    vec3 Q[5] = vec3[5](vec3(0.0), vec3(0.0), vec3(0.0), vec3(0.0), vec3(0.0));
+    int nQ = 0;
+    float A2_ = 0.0;
+    float Ixx = 0.0;
+    float Iyy = 0.0;
+    float Ixy = 0.0;
+    vec2 Cn = vec2(0.0);
+    vec3 F = vec3(0.0);
+    int k_8 = 0;
+    mat2x2 Vs = mat2x2(0.0);
+    int k_9 = 0;
+    int s_9 = min(max(i_2, 0), 3);
+    int _e14 = _group_0_binding_0_fs.uLightType[s_9];
+    g_1.kind = ((i_2 == s_9) ? _e14 : 0);
+    int _e22 = _group_0_binding_0_fs.uLightSpd[s_9];
+    g_1.spd = min(max(_e22, 0), 4);
+    float _e30 = _group_0_binding_0_fs.uLightRad[s_9];
+    g_1.rad = _e30;
+    vec3 _e35 = _group_0_binding_0_fs.uLightRGB[s_9];
+    g_1.rgb = _e35;
+    g_1.A = 0.0;
+    g_1.rAng = 0.0;
+    g_1.L = N_5;
+    mat2x2 _e43 = mat2Diag(1e-8);
+    g_1.S = _e43;
+    g_1.C = vec2(0.0);
+    g_1.nP = 0;
+    for (int k_2 = 0; k_2 < 4; k_2++) {
+        {
+            int _e55 = k_2;
+            g_1.c[_e55] = vec3(0.0);
+        }
+    }
+    for (int k_3 = 0; k_3 < 5; k_3++) {
+        {
+            int _e68 = k_3;
+            g_1.P[_e68] = vec2(0.0);
+        }
+    }
+    int _e76 = g_1.kind;
+    if ((_e76 == 1)) {
+        vec3 _e82 = _group_0_binding_0_fs.uLightPos[s_9];
+        vec3 dP = (_e82 - X);
+        float dist = max(length(dP), 1e-6);
+        g_1.L = (dP / vec3(dist));
+        float _e93 = _group_0_binding_0_fs.uLightRadius[s_9];
+        float ap = clamp((_e93 / dist), 1e-5, 0.999);
+        g_1.rAng = asin(ap);
+        vec3 _e101 = g_1.L;
+        vec3 _e104 = g_1.L;
+        vec2 lc = vec2(dot(_e101, T), dot(_e104, B));
+        vec3 _e108 = g_1.L;
+        float cc = max(dot(_e108, N_5), 0.0);
+        float r_3 = length(lc);
+        vec2 er = ((r_3 > 1e-5) ? (lc / vec2(r_3)) : vec2(1.0, 0.0));
+        vec2 ep = vec2(-(er.y), er.x);
+        float ar = max((ap * cc), 1e-5);
+        g_1.A = ((PI * ar) * ap);
+        mat2x2 _e136 = outer2_(er, er);
+        mat2x2 _e141 = outer2_(ep, ep);
+        g_1.S = ((((0.5 * ar) * ar) * _e136) + (((0.5 * ap) * ap) * _e141));
+        g_1.C = lc;
+        if ((cc <= 0.0)) {
+            g_1.A = 0.0;
+        }
+    } else {
+        int _e150 = g_1.kind;
+        if ((_e150 == 2)) {
+            vec3 P0_ = _group_0_binding_0_fs.uLightPos[s_9];
+            vec3 U = _group_0_binding_0_fs.uLightU[s_9];
+            vec3 W = _group_0_binding_0_fs.uLightW[s_9];
+            g_1.c[0] = ((P0_ + U) + W);
+            g_1.c[1] = ((P0_ + U) - W);
+            g_1.c[2] = ((P0_ - U) - W);
+            g_1.c[3] = ((P0_ - U) + W);
+            for (int k_4 = 0; k_4 < 5; k_4++) {
+                {
+                    int _e189 = k_4;
+                    Q[_e189] = vec3(0.0);
+                }
+            }
+            for (int k_5 = 0; k_5 < 4; k_5++) {
+                {
+                    int _e202 = k_5;
+                    vec3 _e204 = g_1.c[_e202];
+                    vec3 a_7 = (_e204 - X);
+                    int _e207 = k_5;
+                    vec3 _e213 = g_1.c[((_e207 + 1) & 3)];
+                    vec3 b_5 = (_e213 - X);
+                    float da = (dot(N_5, a_7) - (0.0001 * length(a_7)));
+                    float db = (dot(N_5, b_5) - (0.0001 * length(b_5)));
+                    if ((da >= 0.0)) {
+                        int _e227 = nQ;
+                        Q[_e227] = a_7;
+                        int _e230 = nQ;
+                        nQ = (_e230 + 1);
+                    }
+                    if (((da >= 0.0) != (db >= 0.0))) {
+                        int _e237 = nQ;
+                        Q[_e237] = (a_7 + ((b_5 - a_7) * (da / (da - db))));
+                        int _e245 = nQ;
+                        nQ = (_e245 + 1);
+                    }
+                }
+            }
+            int _e251 = nQ;
+            g_1.nP = _e251;
+            g_1.rAng = 0.0;
+            int _e254 = nQ;
+            if ((_e254 < 3)) {
+                g_1.A = 0.0;
+                GLight _e259 = g_1;
+                return _e259;
+            }
+            for (int k_6 = 0; k_6 < 5; k_6++) {
+                {
+                    int _e265 = k_6;
+                    int _e266 = nQ;
+                    if ((_e265 >= _e266)) {
+                        break;
+                    }
+                    int _e268 = k_6;
+                    vec3 _e270 = Q[_e268];
+                    int _e271 = k_6;
+                    vec3 _e273 = Q[_e271];
+                    int _e274 = k_6;
+                    vec3 _e276 = Q[_e274];
+                    vec3 u_4 = (_e270 * inversesqrt(max(dot(_e273, _e276), 1e-30)));
+                    int _e283 = k_6;
+                    g_1.P[_e283] = vec2(dot(u_4, T), dot(u_4, B));
+                }
+            }
+            vec2 o_1 = g_1.P[0];
+            for (int k_7 = 1; k_7 < 4; k_7++) {
+                {
+                    int _e310 = k_7;
+                    int _e313 = nQ;
+                    if (((_e310 + 1) >= _e313)) {
+                        break;
+                    }
+                    int _e316 = k_7;
+                    vec2 _e318 = g_1.P[_e316];
+                    vec2 a_8 = (_e318 - o_1);
+                    int _e321 = k_7;
+                    vec2 _e325 = g_1.P[(_e321 + 1)];
+                    vec2 b_6 = (_e325 - o_1);
+                    float cr = ((a_8.x * b_6.y) - (b_6.x * a_8.y));
+                    float _e334 = A2_;
+                    A2_ = (_e334 + cr);
+                    vec2 _e336 = Cn;
+                    Cn = (_e336 + ((a_8 + b_6) * cr));
+                    float _e340 = Ixx;
+                    Ixx = (_e340 + ((((a_8.x * a_8.x) + (a_8.x * b_6.x)) + (b_6.x * b_6.x)) * cr));
+                    float _e354 = Iyy;
+                    Iyy = (_e354 + ((((a_8.y * a_8.y) + (a_8.y * b_6.y)) + (b_6.y * b_6.y)) * cr));
+                    float _e368 = Ixy;
+                    Ixy = (_e368 + (((((a_8.x * b_6.y) + ((2.0 * a_8.x) * a_8.y)) + ((2.0 * b_6.x) * b_6.y)) + (b_6.x * a_8.y)) * cr));
+                }
+            }
+            vec3 _e395 = g_1.c[1];
+            vec3 _e398 = g_1.c[0];
+            vec3 _e402 = g_1.c[3];
+            vec3 _e405 = g_1.c[0];
+            vec3 ln = cross((_e395 - _e398), (_e402 - _e405));
+            bool loop_init_8 = true;
+            while(true) {
+                if (!loop_init_8) {
+                    int _e448 = k_8;
+                    k_8 = (_e448 + 1);
+                }
+                loop_init_8 = false;
+                int _e413 = k_8;
+                if ((_e413 < 5)) {
+                } else {
+                    break;
+                }
+                {
+                    int _e416 = k_8;
+                    int _e417 = nQ;
+                    if ((_e416 >= _e417)) {
+                        break;
+                    }
+                    int _e419 = k_8;
+                    vec3 a_9 = Q[_e419];
+                    int _e422 = k_8;
+                    int _e425 = k_8;
+                    int _e428 = nQ;
+                    vec3 b_7 = Q[(((_e425 + 1) < _e428) ? (_e422 + 1) : 0)];
+                    vec3 _e434 = F;
+                    vec3 _e445 = ltcEdgeVFF((a_9 * inversesqrt(max(dot(a_9, a_9), 1e-30))), (b_7 * inversesqrt(max(dot(b_7, b_7), 1e-30))));
+                    F = (_e434 + _e445);
+                }
+            }
+            vec3 _e452 = F;
+            vec3 _e460 = g_1.c[0];
+            g_1.A = ((dot(ln, (X - _e460)) < 0.0) ? 0.0 : (PI * max(-(dot(_e452, N_5)), 0.0)));
+            float _e468 = g_1.A;
+            if ((_e468 <= 0.0)) {
+                GLight _e471 = g_1;
+                return _e471;
+            }
+            float _e472 = A2_;
+            float _e477 = g_1.A;
+            float _e482 = A2_;
+            float wChord = ((abs(_e482) < 1e-9) ? 0.0 : smoothstep(0.25, 0.6, ((0.5 * abs(_e472)) / _e477)));
+            if ((wChord > 0.0)) {
+                vec2 _e490 = Cn;
+                float _e491 = A2_;
+                vec2 Cl = (_e490 / vec2((3.0 * _e491)));
+                float _e496 = Ixx;
+                float _e499 = Ixy;
+                float _e502 = Ixy;
+                float _e505 = Iyy;
+                float _e511 = A2_;
+                mat2x2 E2_ = (mat2x2(vec2((_e496 / 6.0), (_e499 / 12.0)), vec2((_e502 / 12.0), (_e505 / 6.0))) * (1.0 / _e511));
+                mat2x2 _e516 = outer2_(Cl, Cl);
+                mat2x2 _e521 = psd2_((2.0 * (E2_ - _e516)), 1e-8);
+                g_1.S = _e521;
+                g_1.C = (o_1 + Cl);
+            }
+            if ((wChord < 1.0)) {
+                vec3 _e526 = F;
+                vec3 Ld = normalize(-(_e526));
+                vec2 Cr = vec2(dot(Ld, T), dot(Ld, B));
+                mat2x2 _e533 = mat2Diag(0.0);
+                Vs = _e533;
+                bool loop_init_9 = true;
+                while(true) {
+                    if (!loop_init_9) {
+                        int _e552 = k_9;
+                        k_9 = (_e552 + 1);
+                    }
+                    loop_init_9 = false;
+                    int _e537 = k_9;
+                    if ((_e537 < 5)) {
+                    } else {
+                        break;
+                    }
+                    {
+                        int _e540 = k_9;
+                        int _e541 = nQ;
+                        if ((_e540 >= _e541)) {
+                            break;
+                        }
+                        int _e544 = k_9;
+                        vec2 _e546 = g_1.P[_e544];
+                        vec2 dv = (_e546 - Cr);
+                        mat2x2 _e548 = Vs;
+                        mat2x2 _e549 = outer2_(dv, dv);
+                        Vs = (_e548 + _e549);
+                    }
+                }
+                mat2x2 _e554 = Vs;
+                int _e555 = nQ;
+                Vs = (_e554 * (1.0 / float(_e555)));
+                float va = Vs[0][0];
+                float vc = Vs[1][1];
+                float vb = Vs[0][1];
+                float vm = (0.5 * (va + vc));
+                float vd = (0.5 * (va - vc));
+                float vr = sqrt(((vd * vd) + (vb * vb)));
+                vec2 e1_ = ((vr <= 1e-12) ? vec2(1.0, 0.0) : normalize(((vd >= 0.0) ? vec2((vd + vr), vb) : vec2(vb, (vr - vd)))));
+                vec2 e2_ = vec2(-(e1_.y), e1_.x);
+                float s1_ = max((0.6666667 * (vm + vr)), 1e-8);
+                float _e603 = g_1.A;
+                float _e606 = sq((_e603 / TAU));
+                float s2_ = clamp((_e606 / s1_), 1e-8, s1_);
+                mat2x2 _e610 = outer2_(e1_, e1_);
+                mat2x2 _e612 = outer2_(e2_, e2_);
+                mat2x2 Sr = ((s1_ * _e610) + (s2_ * _e612));
+                mat2x2 _e620 = g_1.S;
+                g_1.S = (((1.0 - wChord) * Sr) + (wChord * _e620));
+                vec2 _e625 = g_1.C;
+                g_1.C = mix(Cr, _e625, wChord);
+            }
+            float _e630 = g_1.C.x;
+            float _e634 = g_1.C.y;
+            vec2 _e638 = g_1.C;
+            vec2 _e640 = g_1.C;
+            g_1.L = normalize((((_e630 * T) + (_e634 * B)) + (sqrt(max((1.0 - dot(_e638, _e640)), 0.0)) * N_5)));
+            float _e652 = g_1.A;
+            vec3 _e655 = g_1.L;
+            g_1.rAng = sqrt((_e652 / (PI * max(dot(N_5, _e655), 0.05))));
+        }
+    }
+    GLight _e662 = g_1;
+    return _e662;
+}
+
+float keySn(vec3 X_1, vec3 V_4, vec3 N_6) {
+    bool local_1 = false;
+    int _e5 = _group_0_binding_0_fs.uKeyLight;
+    if (!((_e5 < 0))) {
+        int _e13 = _group_0_binding_0_fs.uKeyLight;
+        local_1 = (_e13 >= MAX_LIGHTS);
+    } else {
+        local_1 = true;
+    }
+    bool _e17 = local_1;
+    if (_e17) {
+        return 2.0;
+    }
+    int _e23 = _group_0_binding_0_fs.uKeyLight;
+    vec3 _e25 = _group_0_binding_0_fs.uLightPos[_e23];
+    vec3 dL = (_e25 - X_1);
+    vec3 L_4 = (dL * inversesqrt(max(dot(dL, dL), 1e-20)));
+    return max(dot(N_6, (L_4 + V_4)), 0.25);
+}
+
+Lattice latticeOf(mat2x2 E, float pitch) {
+    Lattice L = Lattice(mat2x2(0.0), mat2x2(0.0), ivec2(0), ivec2(0), 0, false);
+    bool local_2 = false;
+    L.G = (pitch * E);
+    L.Gi = (transpose(E) * (1.0 / pitch));
+    L.ku = ivec2(0);
+    L.kv = ivec2(0);
+    L.det = 1;
+    L.wrap = false;
+    float _e23 = _group_0_binding_0_fs.uWrapMm.x;
+    if ((_e23 <= 0.0)) {
+        float _e31 = _group_0_binding_0_fs.uWrapMm.y;
+        local_2 = (_e31 <= 0.0);
+    } else {
+        local_2 = false;
+    }
+    bool _e35 = local_2;
+    if (_e35) {
+        Lattice _e36 = L;
+        return _e36;
+    }
+    float _e41 = _group_0_binding_0_fs.uWrapMm.x;
+    float _e45 = _group_0_binding_0_fs.uWrapMm.x;
+    float _e53 = _group_0_binding_0_fs.uWrapMm.y;
+    float _e57 = _group_0_binding_0_fs.uWrapMm.y;
+    vec2 P_2 = vec2(((_e45 > 0.0) ? _e41 : LATTICE_OPEN_MM), ((_e57 > 0.0) ? _e53 : LATTICE_OPEN_MM));
+    mat2x2 Et = transpose(E);
+    vec2 ku = roundEven((Et * vec2((P_2.x / pitch), 0.0)));
+    vec2 kv = roundEven((Et * vec2(0.0, (P_2.y / pitch))));
+    ivec2 iu = ivec2(ku);
+    ivec2 iv = ivec2(kv);
+    int det = ((iu.x * iv.y) - (iv.x * iu.y));
+    if ((det == 0)) {
+        Lattice _e86 = L;
+        return _e86;
+    }
+    mat2x2 K = mat2x2(ku, kv);
+    mat2x2 _e96 = inverse2_(K);
+    L.G = (mat2x2(vec2(P_2.x, 0.0), vec2(0.0, P_2.y)) * _e96);
+    L.Gi = (K * mat2x2(vec2((1.0 / P_2.x), 0.0), vec2(0.0, (1.0 / P_2.y))));
+    L.ku = iu;
+    L.kv = ((det > 0) ? iv : -(iv));
+    L.det = ((det > 0) ? det : -(det));
+    L.wrap = true;
+    Lattice _e124 = L;
+    return _e124;
+}
+
+int floorDivPos(int a_1, int b_1) {
+    return ((a_1 - ((a_1 < 0) ? (b_1 - 1) : 0)) / b_1);
+}
+
+ivec2 latticeCell(Lattice L_1, ivec2 k_10) {
+    if (!(L_1.wrap)) {
+        return k_10;
+    }
+    int _e14 = floorDivPos(((L_1.kv.y * k_10.x) - (L_1.kv.x * k_10.y)), L_1.det);
+    int _e25 = floorDivPos(((L_1.ku.x * k_10.y) - (L_1.ku.y * k_10.x)), L_1.det);
+    return ((k_10 - (_e14 * L_1.ku)) - (_e25 * L_1.kv));
+}
+
+vec2 wrapDelta(vec2 d_in_1) {
+    vec2 d = vec2(0.0);
+    d = d_in_1;
+    float _e5 = _group_0_binding_0_fs.uWrapMm.x;
+    if ((_e5 > 0.0)) {
+        float _e9 = d.x;
+        float _e13 = _group_0_binding_0_fs.uWrapMm.x;
+        float _e15 = d.x;
+        float _e19 = _group_0_binding_0_fs.uWrapMm.x;
+        d.x = (_e9 - (_e13 * roundEven((_e15 / _e19))));
+    }
+    float _e27 = _group_0_binding_0_fs.uWrapMm.y;
+    if ((_e27 > 0.0)) {
+        float _e31 = d.y;
+        float _e35 = _group_0_binding_0_fs.uWrapMm.y;
+        float _e37 = d.y;
+        float _e41 = _group_0_binding_0_fs.uWrapMm.y;
+        d.y = (_e31 - (_e35 * roundEven((_e37 / _e41))));
+    }
+    vec2 _e46 = d;
+    return _e46;
+}
+
+vec2 wrapFreq(vec2 f_in) {
+    vec2 f_2 = vec2(0.0);
+    f_2 = f_in;
+    float _e5 = _group_0_binding_0_fs.uWrapMm.x;
+    if ((_e5 > 0.0)) {
+        float _e10 = f_2.x;
+        float _e14 = _group_0_binding_0_fs.uWrapMm.x;
+        float _e20 = _group_0_binding_0_fs.uWrapMm.x;
+        f_2.x = (roundEven((_e10 * _e14)) / _e20);
+    }
+    float _e25 = _group_0_binding_0_fs.uWrapMm.y;
+    if ((_e25 > 0.0)) {
+        float _e30 = f_2.y;
+        float _e34 = _group_0_binding_0_fs.uWrapMm.y;
+        float _e40 = _group_0_binding_0_fs.uWrapMm.y;
+        f_2.y = (roundEven((_e30 * _e34)) / _e40);
+    }
+    vec2 _e42 = f_2;
+    return _e42;
+}
+
+Footprint footprintOf(vec2 p) {
+    Footprint F_1 = Footprint(mat2x2(0.0), 0.0, 0.0, 0.0, vec2(0.0));
+    vec2 dx_1 = dFdx(p);
+    vec2 _e2 = vfxDFdy(p);
+    vec2 dy_1 = -(_e2);
+    mat2x2 _e5 = outer2_(dx_1, dx_1);
+    mat2x2 _e6 = outer2_(dy_1, dy_1);
+    mat2x2 S_3 = (0.15915494 * (_e5 + _e6));
+    F_1.area = abs(((dx_1.x * dy_1.y) - (dx_1.y * dy_1.x)));
+    float a_10 = S_3[0].x;
+    float b_8 = S_3[0].y;
+    float c_12 = S_3[1].y;
+    float m_10 = (0.5 * (a_10 + c_12));
+    float r_4 = sqrt(max(((m_10 * m_10) - ((a_10 * c_12) - (b_8 * b_8))), 0.0));
+    float l1_1 = (m_10 + r_4);
+    float l2_1 = max((m_10 - r_4), (l1_1 / 256.0));
+    F_1.eMaj = ((abs(b_8) > 1e-20) ? normalize(vec2((l1_1 - c_12), b_8)) : ((a_10 >= c_12) ? vec2(1.0, 0.0) : vec2(0.0, 1.0)));
+    float _e59 = F_1.eMaj.y;
+    float _e63 = F_1.eMaj.x;
+    vec2 eMin = vec2(-(_e59), _e63);
+    vec2 _e67 = F_1.eMaj;
+    vec2 _e69 = F_1.eMaj;
+    mat2x2 _e70 = outer2_(_e67, _e69);
+    mat2x2 _e72 = outer2_(eMin, eMin);
+    F_1.S = ((l1_1 * _e70) + (l2_1 * _e72));
+    F_1.sMaj = sqrt(l1_1);
+    F_1.sMin = sqrt(l2_1);
+    Footprint _e79 = F_1;
+    return _e79;
+}
+
+float sigmaAlong(Footprint F_2, vec2 n_1) {
+    return sqrt(max(dot(n_1, (F_2.S * n_1)), 1e-14));
+}
+
+vec2 bowSlope(vec2 p_1) {
+    vec2 _e3 = _group_0_binding_0_fs.uCardSizeMm;
+    vec2 c_13 = (p_1 - (0.5 * _e3));
+    float _e9 = _group_0_binding_0_fs.uBowMm;
+    float _e17 = _group_0_binding_0_fs.uCardSizeMm.x;
+    float _e21 = _group_0_binding_0_fs.uCardSizeMm.x;
+    float _e28 = _group_0_binding_0_fs.uBowMm;
+    float _e36 = _group_0_binding_0_fs.uCardSizeMm.y;
+    float _e40 = _group_0_binding_0_fs.uCardSizeMm.y;
+    int _e47 = _group_0_binding_0_fs.uBowAxis;
+    return ((_e47 == 1) ? vec2(0.0, (((8.0 * _e28) * c_13.y) / (_e36 * _e40))) : vec2((((8.0 * _e9) * c_13.x) / (_e17 * _e21)), 0.0));
+}
+
+void wavesSlope(ivec2 range, vec2 p_2, Footprint F_3, inout vec2 slope, inout mat2x2 sig) {
+    int k_11 = 0;
+    slope = vec2(0.0);
+    mat2x2 _e8 = mat2Diag(0.0);
+    sig = _e8;
+    int n_2 = min(range.y, (32 - min(max(range.x, 0), 32)));
+    bool loop_init_10 = true;
+    while(true) {
+        if (!loop_init_10) {
+            int _e66 = k_11;
+            k_11 = (_e66 + 1);
+        }
+        loop_init_10 = false;
+        int _e19 = k_11;
+        if ((_e19 < 32)) {
+        } else {
+            break;
+        }
+        {
+            int _e22 = k_11;
+            if ((_e22 >= n_2)) {
+                break;
+            }
+            int _e27 = k_11;
+            vec4 w_2 = _group_0_binding_0_fs.uWave[(range.x + _e27)];
+            float G = exp((-19.739208 * dot(w_2.xy, (F_3.S * w_2.xy))));
+            vec2 gA = ((TAU * w_2.z) * w_2.xy);
+            float ph = fract((dot(w_2.xy, p_2) + w_2.w));
+            vec2 _e49 = slope;
+            slope = (_e49 + ((G * gA) * cos((TAU * ph))));
+            mat2x2 _e56 = sig;
+            mat2x2 _e62 = outer2_(gA, gA);
+            sig = (_e56 + ((0.5 * (1.0 - (G * G))) * _e62));
+        }
+    }
+    return;
+}
+
+void bumpSlope(vec2 p_3, Footprint F_4, inout vec2 s_4, inout mat2x2 Sg) {
+    s_4 = vec2(0.0);
+    mat2x2 _e7 = mat2Diag(0.0);
+    Sg = _e7;
+    int _e10 = _group_0_binding_0_fs.uBumpMode;
+    if ((_e10 == 0)) {
+        return;
+    }
+    vec2 _e15 = _group_0_binding_0_fs.uBumpScale;
+    vec2 uv_5 = (p_3 * _e15);
+    vec2 _e24 = _group_0_binding_0_fs.uBumpScale;
+    vec2 gMaj = (((2.5066283 * F_4.sMaj) * F_4.eMaj) * _e24);
+    vec2 _e38 = _group_0_binding_0_fs.uBumpScale;
+    vec2 gMin = (((2.5066283 * F_4.sMin) * vec2(-(F_4.eMaj.y), F_4.eMaj.x)) * _e38);
+    vec2 _e42 = upUv(uv_5);
+    vec2 _e43 = upGrad(gMaj);
+    vec2 _e44 = upGrad(gMin);
+    vec4 m_11 = vfxTextureGrad(uBumpMom, vec2(_e42), _e43, _e44);
+    vec2 _e48 = upUv(uv_5);
+    vec2 _e49 = upGrad(gMaj);
+    vec2 _e50 = upGrad(gMin);
+    vec4 _e51 = vfxTextureGrad(uBumpCross, vec2(_e48), _e49, _e50);
+    float mxy = _e51.x;
+    float vxx = max((m_11.z - (m_11.x * m_11.x)), 0.0);
+    float vyy = max((m_11.w - (m_11.y * m_11.y)), 0.0);
+    float c_14 = sqrt((vxx * vyy));
+    float vxy = clamp((mxy - (m_11.x * m_11.y)), -(c_14), c_14);
+    vec2 _e77 = _group_0_binding_0_fs.uBumpK;
+    s_4 = (_e77 * m_11.xy);
+    float _e83 = _group_0_binding_0_fs.uBumpK.x;
+    float _e87 = _group_0_binding_0_fs.uBumpK.y;
+    float kxy = (_e83 * _e87);
+    float _e92 = _group_0_binding_0_fs.uBumpK.x;
+    float _e97 = _group_0_binding_0_fs.uBumpK.x;
+    float _e104 = _group_0_binding_0_fs.uBumpK.y;
+    float _e109 = _group_0_binding_0_fs.uBumpK.y;
+    Sg = mat2x2(vec2(((vxx * _e92) * _e97), (vxy * kxy)), vec2((vxy * kxy), ((vyy * _e104) * _e109)));
+    return;
+}
+
+mat3x3 frameFromSlope(vec3 T_1, vec3 B_1, vec3 N_7, vec2 s_5) {
+    vec3 n_3 = normalize(((N_7 - (s_5.x * T_1)) - (s_5.y * B_1)));
+    vec3 t_6 = normalize((T_1 - (n_3 * dot(T_1, n_3))));
+    return mat3x3(t_6, cross(n_3, t_6), n_3);
+}
+
+float D_GGX(float NoH, float a_2) {
+    float a2_ = (a_2 * a_2);
+    float d_5 = (((NoH * NoH) * (a2_ - 1.0)) + 1.0);
+    return (a2_ / (PI * max((d_5 * d_5), 1e-20)));
+}
+
+float V_SmithGGXCorrelated(float NoL, float NoV, float a_3) {
+    float a2_1 = (a_3 * a_3);
+    float gv = (NoL * sqrt((((NoV * NoV) * (1.0 - a2_1)) + a2_1)));
+    float gL = (NoV * sqrt((((NoL * NoL) * (1.0 - a2_1)) + a2_1)));
+    return (0.5 / max((gv + gL), 1e-6));
+}
+
+vec3 coatDirect(GLight g_2, vec3 X_2, vec3 V_5, vec3 Nc, float alpha, float gloss, float sig2_) {
+    float a_4 = 0.0;
+    bool local_3 = false;
+    if ((g_2.A <= 0.0)) {
+        return vec3(0.0);
+    }
+    a_4 = sqrt(max(((alpha * alpha) + sig2_), 1e-6));
+    float ci_1 = dot(Nc, g_2.L);
+    float co = dot(Nc, V_5);
+    if (!((ci_1 <= 0.0))) {
+        local_3 = (co <= 0.0);
+    } else {
+        local_3 = true;
+    }
+    bool _e29 = local_3;
+    if (_e29) {
+        return vec3(0.0);
+    }
+    vec3 H = normalize((g_2.L + V_5));
+    float _e35 = a_4;
+    float _e36 = a_4;
+    a_4 = sqrt(((_e35 * _e36) + ((0.25 * g_2.rAng) * g_2.rAng)));
+    float _e54 = a_4;
+    float _e55 = D_GGX(max(dot(Nc, H), 0.0), _e54);
+    float _e57 = a_4;
+    float _e58 = V_SmithGGXCorrelated(ci_1, co, _e57);
+    float _e63 = fresnelDiel(dot(H, g_2.L), 1.5);
+    return ((((((gloss * g_2.rad) * g_2.A) * g_2.rgb) * _e55) * _e58) * _e63);
+}
+
+float coatT(vec3 Nc_1, vec3 L_2, vec3 V_6) {
+    float _e7 = fresnelDiel(max(dot(Nc_1, L_2), 0.0), 1.5);
+    float _e14 = fresnelDiel(max(dot(Nc_1, V_6), 0.0), 1.5);
+    return ((1.0 - _e7) * (1.0 - _e14));
+}
+
+float wearSmudge(vec2 p_4) {
+    float m_2 = 0.0;
+    int k_12 = 0;
+    bool loop_init_11 = true;
+    while(true) {
+        if (!loop_init_11) {
+            int _e65 = k_12;
+            k_12 = (_e65 + 1);
+        }
+        loop_init_11 = false;
+        int _e5 = k_12;
+        if ((_e5 < 3)) {
+        } else {
+            break;
+        }
+        {
+            int _e8 = k_12;
+            vec3 _e12 = rnd3_(ivec2(_e8, 0), 1406590987u);
+            int _e13 = k_12;
+            vec3 _e17 = rnd3_(ivec2(_e13, 1), 1406590987u);
+            vec2 _e24 = _group_0_binding_0_fs.uCardSizeMm;
+            vec2 c_15 = (vec2(6.0, 8.0) + (_e12.xy * (_e24 - vec2(12.0, 16.0))));
+            vec2 s_10 = (0.5 * mix(vec2(6.0), vec2(14.0), _e17.xy));
+            vec2 e_9 = vec2(cos((PI * _e17.z)), sin((PI * _e17.z)));
+            vec2 _e49 = wrapDelta((p_4 - c_15));
+            vec2 u_5 = (vec2(dot(_e49, e_9), dot(_e49, vec2(-(e_9.y), e_9.x))) / s_10);
+            float _e58 = m_2;
+            m_2 = max(_e58, exp((-0.5 * dot(u_5, u_5))));
+        }
+    }
+    float _e67 = m_2;
+    return _e67;
+}
+
+float wearMottle(vec2 p_5, Footprint F_5) {
+    float M = 0.0;
+    int k_13 = 0;
+    bool loop_init_12 = true;
+    while(true) {
+        if (!loop_init_12) {
+            int _e49 = k_13;
+            k_13 = (_e49 + 1);
+        }
+        loop_init_12 = false;
+        int _e6 = k_13;
+        if ((_e6 < 3)) {
+        } else {
+            break;
+        }
+        {
+            int _e9 = k_13;
+            vec3 _e13 = rnd3_(ivec2(_e9, 2), 175628299u);
+            float lam_8 = (5.0 * exp2((2.0 * _e13.x)));
+            vec2 _e31 = wrapFreq((vec2(cos((PI * _e13.y)), sin((PI * _e13.y))) / vec2(lam_8)));
+            float G_1 = exp((-19.739208 * dot(_e31, (F_5.S * _e31))));
+            float _e38 = M;
+            M = (_e38 + (G_1 * sin((TAU * fract((dot(_e31, p_5) + _e13.z))))));
+        }
+    }
+    float _e51 = M;
+    return (_e51 / 3.0);
+}
+
+float wearDust(vec2 p_6, Footprint F_6) {
+    mat2x2 _e4 = mat2Diag(1.0);
+    Lattice _e5 = latticeOf(_e4, 5.0);
+    ivec2 cell = ivec2(floor((_e5.Gi * p_6)));
+    ivec2 _e10 = latticeCell(_e5, cell);
+    vec3 _e12 = rnd3_(_e10, 3495362571u);
+    float _e16 = _group_0_binding_0_fs.uWear;
+    if ((_e12.z >= (0.3 * _e16))) {
+        return 0.0;
+    }
+    vec3 _e22 = rnd3_(_e10, 3495366667u);
+    vec2 c_16 = (_e5.G * ((vec2(cell) + vec2(0.15)) + (0.7 * _e12.xy)));
+    float r_5 = mix(0.015, 0.05, _e22.x);
+    mat2x2 _e41 = mat2Diag(((0.25 * r_5) * r_5));
+    mat2x2 S_4 = (F_6.S + _e41);
+    float det_1 = max(determinant(S_4), 1e-20);
+    vec2 d_6 = (p_6 - c_16);
+    mat2x2 _e47 = inverse2_(S_4);
+    float e_10 = dot(d_6, (_e47 * d_6));
+    return min(((((PI * r_5) * r_5) * exp((-0.5 * e_10))) / (TAU * sqrt(det_1))), 1.0);
+}
+
+Wear wearAt(vec2 p_7, Footprint F_7) {
+    Wear w = Wear(0.0, 0.0, 0.0, 0.0);
+    w.alphaAdd = 0.0;
+    w.gloss = 1.0;
+    w.mottle = 1.0;
+    w.dust = 0.0;
+    float _e13 = _group_0_binding_0_fs.uWear;
+    if ((_e13 <= 0.0)) {
+        Wear _e16 = w;
+        return _e16;
+    }
+    float _e17 = wearSmudge(p_7);
+    float _e21 = _group_0_binding_0_fs.uWear;
+    w.alphaAdd = ((0.12 * _e21) * _e17);
+    float _e28 = _group_0_binding_0_fs.uWear;
+    w.gloss = (1.0 - ((0.15 * _e28) * _e17));
+    float _e37 = _group_0_binding_0_fs.uWear;
+    float _e40 = wearMottle(p_7, F_7);
+    w.mottle = (1.0 + ((0.35 * _e37) * _e40));
+    float _e45 = wearDust(p_7, F_7);
+    w.dust = _e45;
+    Wear _e46 = w;
+    return _e46;
+}
+
+vec3 scratchLobe(GLight g_3, vec3 V_7, mat3x3 fC, vec2 p_8, Footprint F_8, mat2x2 ScCard) {
+    bool local_4 = false;
+    bool local_5 = false;
+    bool local_6 = false;
+    bool local_7 = false;
+    float acc = 0.0;
+    int j = 0;
+    int i_3 = 0;
+    int k_14 = 0;
+    float _e8 = _group_0_binding_0_fs.uWear;
+    if (!((_e8 <= 0.0))) {
+        local_4 = (g_3.kind != 1);
+    } else {
+        local_4 = true;
+    }
+    bool _e18 = local_4;
+    if (!(_e18)) {
+        local_5 = (g_3.A <= 0.0);
+    } else {
+        local_5 = true;
+    }
+    bool _e26 = local_5;
+    if (_e26) {
+        return vec3(0.0);
+    }
+    vec3 Nc_4 = fC[2];
+    vec3 Hs = (g_3.L + V_7);
+    float sn = dot(Hs, Nc_4);
+    if (!((sn <= 0.0))) {
+        local_6 = (dot(Nc_4, g_3.L) <= 0.0);
+    } else {
+        local_6 = true;
+    }
+    bool _e43 = local_6;
+    if (!(_e43)) {
+        local_7 = (dot(Nc_4, V_7) <= 0.0);
+    } else {
+        local_7 = true;
+    }
+    bool _e51 = local_7;
+    if (_e51) {
+        return vec3(0.0);
+    }
+    float _e58 = fresnelDiel(dot(normalize(Hs), g_3.L), 1.5);
+    float halfW = (sn * 0.57735026);
+    float edge = (0.05 * sn);
+    float _e66 = sq((sn * 0.02));
+    float base2_ = (_e66 + (0.5 * (g_3.S[0].x + g_3.S[1].y)));
+    mat2x2 _e78 = mat2Diag(1.0);
+    Lattice _e79 = latticeOf(_e78, 2.0);
+    vec2 cf = (_e79.Gi * p_8);
+    ivec2 c0_ = ivec2(floor((cf - vec2(0.5))));
+    bool loop_init_13 = true;
+    while(true) {
+        if (!loop_init_13) {
+            int _e208 = j;
+            j = (_e208 + 1);
+        }
+        loop_init_13 = false;
+        int _e92 = j;
+        if ((_e92 < 2)) {
+        } else {
+            break;
+        }
+        {
+            i_3 = 0;
+            bool loop_init_14 = true;
+            while(true) {
+                if (!loop_init_14) {
+                    int _e205 = i_3;
+                    i_3 = (_e205 + 1);
+                }
+                loop_init_14 = false;
+                int _e96 = i_3;
+                if ((_e96 < 2)) {
+                } else {
+                    break;
+                }
+                {
+                    int _e98 = i_3;
+                    int _e99 = j;
+                    ivec2 cell_1 = (c0_ + ivec2(_e98, _e99));
+                    ivec2 _e102 = latticeCell(_e79, cell_1);
+                    k_14 = 0;
+                    bool loop_init_15 = true;
+                    while(true) {
+                        if (!loop_init_15) {
+                            int _e202 = k_14;
+                            k_14 = (_e202 + 1);
+                        }
+                        loop_init_15 = false;
+                        int _e105 = k_14;
+                        if ((_e105 < 2)) {
+                        } else {
+                            break;
+                        }
+                        {
+                            int _e110 = k_14;
+                            vec3 _e114 = rnd3_(_e102, (WEAR_SEED ^ (1551499264u + uint(_e110))));
+                            float _e118 = _group_0_binding_0_fs.uWear;
+                            if ((_e114.z >= (0.6 * _e118))) {
+                                continue;
+                            }
+                            int _e124 = k_14;
+                            vec3 _e128 = rnd3_(_e102, (WEAR_SEED ^ (1551564800u + uint(_e124))));
+                            vec2 c_17 = (_e79.G * (vec2(cell_1) + _e114.xy));
+                            vec2 dir = vec2(cos((PI * _e128.x)), sin((PI * _e128.x)));
+                            vec2 nrm = vec2(-(dir.y), dir.x);
+                            float hl = (mix(0.2, 1.0, _e128.y) * 2.0);
+                            float ws = mix(0.002, 0.004, _e128.z);
+                            vec2 d_7 = (p_8 - c_17);
+                            float along = dot(d_7, dir);
+                            float across = dot(d_7, nrm);
+                            float _e159 = sigmaAlong(F_8, nrm);
+                            float sPerp = max(_e159, ws);
+                            float _e161 = sigmaAlong(F_8, dir);
+                            float _e164 = gaussCdf(((hl - along) / _e161));
+                            float _e168 = gaussCdf(((-(hl) - along) / _e161));
+                            float lenW = (_e164 - _e168);
+                            float _e170 = gauss1_(across, sPerp);
+                            float cov = ((ws * _e170) * lenW);
+                            if ((cov < 1e-8)) {
+                                continue;
+                            }
+                            vec3 t3_ = normalize(((dir.x * fC[0]) + (dir.y * fC[1])));
+                            vec3 n3_ = cross(Nc_4, t3_);
+                            float qPar = dot(Hs, t3_);
+                            float qPerp = dot(Hs, n3_);
+                            float sPar2_ = (base2_ + dot(dir, (ScCard * dir)));
+                            float win = (1.0 - smoothstep((halfW - edge), (halfW + edge), abs(qPerp)));
+                            float _e195 = acc;
+                            float _e197 = gauss1_(qPar, sqrt(sPar2_));
+                            acc = (_e195 + ((cov * _e197) * win));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    float _e214 = acc;
+    return (((((g_3.rad * g_3.A) * _e58) * _e214) / (2.0 * halfW)) * g_3.rgb);
+}
+
+vec3 dustRadiance(vec3 E_1, vec3 V_8, vec3 Nc_2) {
+    float co_1 = clamp(dot(Nc_2, V_8), 0.0, 1.0);
+    float _e11 = sq((1.0 - co_1));
+    return ((0.12732396 * E_1) * (1.0 + (3.0 * _e11)));
+}
+
+vec4 etaOrdFor(int light, float fam) {
+    int li = min(max(light, 0), 3);
+    float fc = clamp(fam, 0.0, 2.0);
+    int f0_ = int(floor(fc));
+    int f1_ = min((f0_ + 1), 2);
+    vec4 _e20 = _group_0_binding_0_fs.uEtaOrd[((3 * li) + f0_)];
+    vec4 _e27 = _group_0_binding_0_fs.uEtaOrd[((3 * li) + f1_)];
+    return mix(_e20, _e27, (fc - float(f0_)));
+}
+
+vec2 besselJPair(int m_4, float x_5) {
+    float t_2 = 1.0;
+    float jm1_ = 0.0;
+    float jm = 0.0;
+    float h_1 = (0.5 * x_5);
+    if ((1 < m_4)) {
+        float _e8 = t_2;
+        t_2 = (_e8 * (h_1 / 1.0));
+    }
+    if ((2 < m_4)) {
+        float _e14 = t_2;
+        t_2 = (_e14 * (h_1 / 2.0));
+    }
+    if ((3 < m_4)) {
+        float _e20 = t_2;
+        t_2 = (_e20 * (h_1 / 3.0));
+    }
+    if ((4 < m_4)) {
+        float _e26 = t_2;
+        t_2 = (_e26 * (h_1 / 4.0));
+    }
+    if ((5 < m_4)) {
+        float _e32 = t_2;
+        t_2 = (_e32 * (h_1 / 5.0));
+    }
+    if ((6 < m_4)) {
+        float _e38 = t_2;
+        t_2 = (_e38 * (h_1 / 6.0));
+    }
+    if ((7 < m_4)) {
+        float _e44 = t_2;
+        t_2 = (_e44 * (h_1 / 7.0));
+    }
+    if ((8 < m_4)) {
+        float _e50 = t_2;
+        t_2 = (_e50 * (h_1 / 8.0));
+    }
+    float h2_1 = (h_1 * h_1);
+    float fm = float(m_4);
+    float _e60 = jm1_;
+    float _e61 = t_2;
+    jm1_ = (_e60 + _e61);
+    float _e63 = jm;
+    float _e64 = t_2;
+    jm = (_e63 + ((_e64 * h_1) / (0.0 + fm)));
+    float _e70 = t_2;
+    t_2 = (_e70 * (-(h2_1) / (1.0 * (0.0 + fm))));
+    float _e78 = jm1_;
+    float _e79 = t_2;
+    jm1_ = (_e78 + _e79);
+    float _e81 = jm;
+    float _e82 = t_2;
+    jm = (_e81 + ((_e82 * h_1) / (1.0 + fm)));
+    float _e88 = t_2;
+    t_2 = (_e88 * (-(h2_1) / (2.0 * (1.0 + fm))));
+    float _e96 = jm1_;
+    float _e97 = t_2;
+    jm1_ = (_e96 + _e97);
+    float _e99 = jm;
+    float _e100 = t_2;
+    jm = (_e99 + ((_e100 * h_1) / (2.0 + fm)));
+    float _e106 = t_2;
+    t_2 = (_e106 * (-(h2_1) / (3.0 * (2.0 + fm))));
+    float _e114 = jm1_;
+    float _e115 = t_2;
+    jm1_ = (_e114 + _e115);
+    float _e117 = jm;
+    float _e118 = t_2;
+    jm = (_e117 + ((_e118 * h_1) / (3.0 + fm)));
+    float _e124 = t_2;
+    t_2 = (_e124 * (-(h2_1) / (4.0 * (3.0 + fm))));
+    float _e132 = jm1_;
+    float _e133 = t_2;
+    jm1_ = (_e132 + _e133);
+    float _e135 = jm;
+    float _e136 = t_2;
+    jm = (_e135 + ((_e136 * h_1) / (4.0 + fm)));
+    float _e142 = t_2;
+    t_2 = (_e142 * (-(h2_1) / (5.0 * (4.0 + fm))));
+    float _e150 = jm1_;
+    float _e151 = t_2;
+    jm1_ = (_e150 + _e151);
+    float _e153 = jm;
+    float _e154 = t_2;
+    jm = (_e153 + ((_e154 * h_1) / (5.0 + fm)));
+    float _e160 = t_2;
+    t_2 = (_e160 * (-(h2_1) / (6.0 * (5.0 + fm))));
+    float _e168 = jm1_;
+    float _e169 = t_2;
+    jm1_ = (_e168 + _e169);
+    float _e171 = jm;
+    float _e172 = t_2;
+    jm = (_e171 + ((_e172 * h_1) / (6.0 + fm)));
+    float _e178 = t_2;
+    t_2 = (_e178 * (-(h2_1) / (7.0 * (6.0 + fm))));
+    float _e186 = jm1_;
+    float _e187 = t_2;
+    jm1_ = (_e186 + _e187);
+    float _e189 = jm;
+    float _e190 = t_2;
+    jm = (_e189 + ((_e190 * h_1) / (7.0 + fm)));
+    float _e196 = t_2;
+    t_2 = (_e196 * (-(h2_1) / (8.0 * (7.0 + fm))));
+    float _e204 = jm;
+    float _e205 = jm1_;
+    return vec2(_e204, _e205);
+}
+
+float orderEffD(int m_5, float lam_5, float hNm_1, float nc_5, float ciIn_1, float coIn_1, inout float dlnEta) {
+    bool local_8 = false;
+    float l_1 = max(lam_5, 1.0);
+    float xr = ((((PI * nc_5) * hNm_1) * (ciIn_1 + coIn_1)) / l_1);
+    float x_10 = min(xr, 5.5);
+    vec2 _e19 = besselJPair(max(m_5, 1), x_10);
+    if ((xr < 5.5)) {
+        local_8 = (abs(_e19.x) > 0.001);
+    } else {
+        local_8 = false;
+    }
+    bool _e38 = local_8;
+    dlnEta = (_e38 ? ((2.0 * (float(m_5) - ((x_10 * _e19.y) / _e19.x))) / l_1) : 0.0);
+    return (_e19.x * _e19.x);
+}
+
+float etaSlope(vec4 e_2, float lam_6) {
+    bool local_9 = false;
+    float x_11 = ((lam_6 - 430.0) / 80.0);
+    if (!((x_11 <= 0.0))) {
+        local_9 = (x_11 >= 3.0);
+    } else {
+        local_9 = true;
+    }
+    bool _e14 = local_9;
+    if (_e14) {
+        return 0.0;
+    }
+    return ((x_11 < 1.0) ? ((e_2.y - e_2.x) / 80.0) : ((x_11 < 2.0) ? ((e_2.z - e_2.y) / 80.0) : ((e_2.w - e_2.z) / 80.0)));
+}
+
+vec3 lobeColour(int m_6, float lam_7, float sigL_4, float hNm_2, float nc_6, float ciIn_2, float coIn_2, vec4 eta, int spd_4) {
+    float dEta = 0.0;
+    float _e10 = orderEffD(m_6, lam_7, hNm_2, nc_6, ciIn_2, coIn_2, dEta);
+    float _e11 = etaAt(eta, lam_7);
+    float _e12 = dEta;
+    float _e13 = etaSlope(eta, lam_7);
+    float a_11 = (_e12 + (_e13 / max(_e11, 1e-6)));
+    float sh = clamp(((a_11 * sigL_4) * sigL_4), (-0.5 * sigL_4), (0.5 * sigL_4));
+    float _e27 = sq((sh / sigL_4));
+    vec3 _e33 = cmfConv((lam_7 + sh), sigL_4, spd_4);
+    return (((_e10 * _e11) * exp((0.5 * _e27))) * _e33);
+}
+
+vec4 mirrorF1_(float hNm_3, float nc_7, float ciIn_3, float coIn_3, vec4 etaM) {
+    vec4 f_3 = vec4(0.0);
+    int k_15 = 0;
+    bool loop_init_16 = true;
+    while(true) {
+        if (!loop_init_16) {
+            int _e31 = k_15;
+            k_15 = (_e31 + 1);
+        }
+        loop_init_16 = false;
+        int _e8 = k_15;
+        if ((_e8 < 4)) {
+        } else {
+            break;
+        }
+        {
+            int _e18 = k_15;
+            float _e23 = besselJ(0, min(((((PI * nc_7) * hNm_3) * (ciIn_3 + coIn_3)) / SPEC_NODES[_e18]), 5.5));
+            int _e24 = k_15;
+            int _e26 = k_15;
+            f_3[_e24] = ((etaM[_e26] * _e23) * _e23);
+        }
+    }
+    vec4 _e33 = f_3;
+    return _e33;
+}
+
+vec3 elemOrders(GLight g_4, vec3 Lp, vec3 Vp, Elem e_3, mat2x2 ScCard_1, vec3 T_2, vec3 B_2, float Tc, vec4 eta_1) {
+    bool local_10 = false;
+    bool local_11 = false;
+    bool local_12 = false;
+    vec3 acc_1 = vec3(0.0);
+    int m_7 = 1;
+    bool local_13 = false;
+    float ciIn_4 = dot(e_3.n, Lp);
+    float coIn_4 = dot(e_3.n, Vp);
+    if (!((ciIn_4 <= 0.0))) {
+        local_10 = (coIn_4 <= 0.0);
+    } else {
+        local_10 = true;
+    }
+    bool _e21 = local_10;
+    if (!(_e21)) {
+        local_11 = (e_3.w <= 0.0);
+    } else {
+        local_11 = true;
+    }
+    bool _e29 = local_11;
+    if (!(_e29)) {
+        local_12 = (g_4.A <= 0.0);
+    } else {
+        local_12 = true;
+    }
+    bool _e37 = local_12;
+    if (_e37) {
+        return vec3(0.0);
+    }
+    vec3 t_7 = cross(e_3.n, e_3.g);
+    vec3 H_1 = (e_3.nc * (Lp + Vp));
+    float qg = dot(H_1, e_3.g);
+    float qt = dot(H_1, t_7);
+    float sn_1 = dot(H_1, e_3.n);
+    mat2x2 R = mat2x2(vec2(dot(T_2, e_3.g), dot(T_2, t_7)), vec2(dot(B_2, e_3.g), dot(B_2, t_7)));
+    mat2x2 Sx = ((R * (ScCard_1 + g_4.S)) * transpose(R));
+    float rho = length(vec2(qg, qt));
+    float _e69 = sq((sn_1 * e_3.sigS));
+    float _e72 = sq((sn_1 * e_3.tauF));
+    float iso2_ = ((_e69 + _e72) + e_3.iso2_);
+    float _e81 = sq((rho * e_3.sigFrel));
+    float sgg = max(((Sx[0].x + iso2_) + _e81), 1e-10);
+    float _e90 = sq((rho * e_3.sigTheta));
+    float stt0_ = ((Sx[1].y + iso2_) + _e90);
+    float sgt = Sx[0].y;
+    float d_8 = (1.0 / max(e_3.invD, 1e-6));
+    bool loop_init_17 = true;
+    while(true) {
+        if (!loop_init_17) {
+            int _e178 = m_7;
+            m_7 = (_e178 + 1);
+        }
+        loop_init_17 = false;
+        int _e104 = m_7;
+        if ((_e104 <= MAX_ORDER)) {
+        } else {
+            break;
+        }
+        {
+            int _e107 = m_7;
+            int _e110 = _group_0_binding_0_fs.uMaxOrder;
+            if ((_e107 > _e110)) {
+                break;
+            }
+            int _e112 = m_7;
+            float _e115 = sq(e_3.fanQ);
+            float stt = max((stt0_ + (float(_e112) * _e115)), 1e-10);
+            float qgc = (qg - ((sgt / stt) * qt));
+            float sgc = sqrt(max((sgg - ((sgt * sgt) / stt)), 1e-10));
+            int _e131 = m_7;
+            float lam_9 = ((d_8 * abs(qgc)) / float(_e131));
+            int _e135 = m_7;
+            float sigL_5 = clamp(((d_8 * sgc) / float(_e135)), 0.5, 512.0);
+            if (!(((lam_9 + (3.0 * sigL_5)) < 360.0))) {
+                local_13 = ((lam_9 - (3.0 * sigL_5)) > 830.0);
+            } else {
+                local_13 = true;
+            }
+            bool _e155 = local_13;
+            if (_e155) {
+                continue;
+            }
+            float n1_ = (exp((((-0.5 * qt) * qt) / stt)) * inversesqrt((TAU * stt)));
+            vec3 _e165 = acc_1;
+            int _e166 = m_7;
+            int _e170 = m_7;
+            vec3 _e174 = lobeColour(_e170, lam_9, sigL_5, e_3.hNm, e_3.nc, ciIn_4, coIn_4, eta_1, g_4.spd);
+            acc_1 = (_e165 + ((n1_ * (d_8 / float(_e166))) * _e174));
+        }
+    }
+    vec3 _e186 = acc_1;
+    return ((((g_4.rad * g_4.A) * Tc) * e_3.w) * _e186);
+}
+
+vec3 elemMirror(GLight g_5, vec3 Lp_1, vec3 Vp_1, Elem e_4, mat2x2 ScCard_2, vec3 T_3, vec3 B_3, float Tc_1, vec3 mirRgb) {
+    bool local_14 = false;
+    bool local_15 = false;
+    float ciIn_5 = dot(e_4.n, Lp_1);
+    float coIn_5 = dot(e_4.n, Vp_1);
+    if (!((ciIn_5 <= 0.0))) {
+        local_14 = (coIn_5 <= 0.0);
+    } else {
+        local_14 = true;
+    }
+    bool _e21 = local_14;
+    if (!(_e21)) {
+        local_15 = (g_5.A <= 0.0);
+    } else {
+        local_15 = true;
+    }
+    bool _e29 = local_15;
+    if (_e29) {
+        return vec3(0.0);
+    }
+    vec3 t_8 = cross(e_4.n, e_4.g);
+    vec3 H_2 = (e_4.nc * (Lp_1 + Vp_1));
+    vec2 q = vec2(dot(H_2, e_4.g), dot(H_2, t_8));
+    float sn_2 = dot(H_2, e_4.n);
+    mat2x2 R_1 = mat2x2(vec2(dot(T_3, e_4.g), dot(T_3, t_8)), vec2(dot(B_3, e_4.g), dot(B_3, t_8)));
+    float _e60 = sq((sn_2 * e_4.sigS));
+    float _e63 = sq((sn_2 * e_4.tauF));
+    mat2x2 _e67 = mat2Diag(((_e60 + _e63) + e_4.iso2_));
+    mat2x2 _e70 = psd2_((((R_1 * (ScCard_2 + g_5.S)) * transpose(R_1)) + _e67), 1e-10);
+    float det_2 = max(((_e70[0].x * _e70[1].y) - (_e70[0].y * _e70[0].y)), 1e-14);
+    float e0_ = max((((((_e70[1].y * q.x) * q.x) - (((2.0 * _e70[0].y) * q.x) * q.y)) + ((_e70[0].x * q.y) * q.y)) / det_2), 0.0);
+    return (((((g_5.rad * g_5.A) * Tc_1) * exp((-0.5 * e0_))) / (TAU * sqrt(det_2))) * mirRgb);
+}
+
+vec3 envOctLod(vec3 d_1, float lod_1) {
+    vec2 _e3 = octEncode(d_1);
+    vec2 uv_6 = clamp(_e3, vec2(0.00390625), vec2(0.99609375));
+    float l_2 = clamp(lod_1, 0.0, (7.0 - 1.0));
+    float l0_ = floor(l_2);
+    float l1_2 = min((l0_ + 1.0), (7.0 - 1.0));
+    vec2 _e26 = upUv(vec2(uv_6.x, ((l0_ + uv_6.y) / 7.0)));
+    vec4 _e28 = vfxTextureLod(uEnv, vec2(_e26), 0.0);
+    vec3 a_12 = _e28.xyz;
+    vec2 _e37 = upUv(vec2(uv_6.x, ((l1_2 + uv_6.y) / 7.0)));
+    vec4 _e39 = vfxTextureLod(uEnv, vec2(_e37), 0.0);
+    vec3 b_9 = _e39.xyz;
+    return mix(a_12, b_9, (l_2 - l0_));
+}
+
+vec3 envRadiance(vec3 dirW, float r_in) {
+    float r = 0.0;
+    r = r_in;
+    int _e5 = _group_0_binding_0_fs.uEnvUniform;
+    if ((_e5 == 1)) {
+        return vec3(1.0);
+    }
+    float _e10 = r;
+    r = clamp(_e10, 0.045, 1.0);
+    mat3x3 _e16 = _group_0_binding_0_fs.uEnvRot;
+    float _e20 = _group_0_binding_0_fs.uEnvMaxLod;
+    float _e21 = r;
+    float _e23 = r;
+    vec3 _e27 = envOctLod((_e16 * dirW), ((_e20 * _e21) * (2.0 - _e23)));
+    float _e30 = _group_0_binding_0_fs.uEnvIntensity;
+    return (_e27 * _e30);
+}
+
+vec3 envIrradiance(vec3 N_10) {
+    vec3 _e3 = envRadiance(N_10, 1.0);
+    return (PI * _e3);
+}
+
+float sigmaToRough(float sigDir) {
+    return sqrt((max(sigDir, 0.0) * 0.70710677));
+}
+
+vec2 dfgApprox(float NoV_1, float rough) {
+    vec4 c0_1 = vec4(-1.0, -0.0275, -0.572, 0.022);
+    vec4 c1_ = vec4(1.0, 0.0425, 1.04, -0.04);
+    vec4 r_6 = ((rough * c0_1) + c1_);
+    float a004_ = ((min((r_6.x * r_6.x), exp2((-9.28 * clamp(NoV_1, 0.0, 1.0)))) * r_6.x) + r_6.y);
+    return ((vec2(-1.04, 1.04) * a004_) + r_6.zw);
+}
+
+vec3 coatEnv(vec3 V_9, vec3 Nc_3, float alpha_1, float gloss_1) {
+    float NoV_2 = max(dot(Nc_3, V_9), 0.0);
+    float rough_1 = sqrt(clamp(alpha_1, 0.0, 1.0));
+    vec2 _e11 = dfgApprox(NoV_2, rough_1);
+    vec3 _e14 = envRadiance(reflect(-(V_9), Nc_3), rough_1);
+    return ((gloss_1 * _e14) * ((0.04 * _e11.x) + _e11.y));
+}
+
+vec3 envMirror(vec3 V_10, vec3 Vp_4, Elem e_5, vec3 Nf, mat2x2 ScCard_3, vec3 mirRgbEnv) {
+    bool local_19 = false;
+    float co_2 = dot(Nf, V_10);
+    float coIn_7 = dot(e_5.n, Vp_4);
+    if (!((co_2 <= 0.0))) {
+        local_19 = (coIn_7 <= 0.0);
+    } else {
+        local_19 = true;
+    }
+    bool _e17 = local_19;
+    if (_e17) {
+        return vec3(0.0);
+    }
+    vec3 _e24 = refractOut(reflect(-(Vp_4), e_5.n), Nf, e_5.nc);
+    float cr_1 = dot(_e24, Nf);
+    if ((cr_1 <= 0.0)) {
+        return vec3(0.0);
+    }
+    float sn_3 = ((2.0 * e_5.nc) * coIn_7);
+    float _e36 = sq((sn_3 * e_5.sigS));
+    float _e39 = sq((sn_3 * e_5.tauF));
+    float sig_1 = sqrt((((_e36 + _e39) + e_5.iso2_) + (0.5 * (ScCard_3[0].x + ScCard_3[1].y))));
+    float sDir = (sig_1 / max(co_2, 0.05));
+    float _e56 = fresnelDiel(co_2, 1.5);
+    float _e60 = fresnelDiel(cr_1, 1.5);
+    float Tc_4 = ((1.0 - _e56) * (1.0 - _e60));
+    float _e65 = sigmaToRough(sDir);
+    vec3 _e66 = envRadiance(_e24, _e65);
+    return ((Tc_4 * mirRgbEnv) * _e66);
+}
+
+vec4 printUvDerivs(vec2 p_9) {
+    return vec4(0.0);
+}
+
+vec3 printSrgbToLinear(vec3 c_9) {
+    return mix(pow(((c_9 + vec3(0.055)) / vec3(1.055)), vec3(2.4)), (c_9 / vec3(12.92)), lessThanEqual(c_9, vec3(0.04045)));
+}
+
+vec4 printSrc(vec2 uv_3) {
+    vec4 _e5 = _group_0_binding_0_fs.srcRectUv;
+    vec2 _e7 = upUv(uv_3);
+    vec4 _e10 = _group_0_binding_0_fs.srcRectUv;
+    vec4 _e15 = vfxTextureLod(uPrintSrc, vec2((_e5.xy + (_e7 * _e10.zw))), 0.0);
+    return _e15;
+}
+
+Print printLayer(vec2 pMm, vec4 dUv) {
+    Print pr = Print(0.0, vec3(0.0), vec3(0.0), 0.0);
+    pr.W = 0.0;
+    pr.onWhite = vec3(0.85);
+    pr.silver = 0.0;
+    vec2 _e12 = _group_0_binding_0_fs.uCardSizeMm;
+    vec4 _e14 = printSrc((pMm / _e12));
+    vec3 _e26 = printSrgbToLinear(clamp((_e14.xyz / vec3(_e14.w)), vec3(0.0), vec3(1.0)));
+    vec3 c_18 = ((_e14.w > 0.0001) ? _e26 : vec3(1.0));
+    float _e36 = _group_0_binding_0_fs.uInk;
+    pr.T2_ = mix(vec3(1.0), c_18, _e36);
+    Print _e38 = pr;
+    return _e38;
+}
+
+float printCoverage() {
+    int _e2 = _group_0_binding_0_fs.uMask;
+    if ((_e2 == 2)) {
+        return 1.0;
+    }
+    vec2 _e7 = vHoloUv;
+    vec4 _e8 = printSrc(_e7);
+    int _e11 = _group_0_binding_0_fs.uMask;
+    if ((_e11 == 0)) {
+        return clamp(_e8.w, 0.0, 1.0);
+    }
+    vec3 c_19 = ((_e8.w > 0.0001) ? clamp((_e8.xyz / vec3(_e8.w)), vec3(0.0), vec3(1.0)) : vec3(0.0));
+    return clamp((dot(c_19, LUMA_SRGB) * _e8.w), 0.0, 1.0);
+}
+
+vec4 encodeCardCovered(vec3 L_3) {
+    vec4 _e1 = encodeCard(L_3);
+    float _e2 = printCoverage();
+    return (_e1 * _e2);
+}
+
+mat2x2 keyKernels(vec3 X_3, vec3 V_11, vec3 T_6, vec3 B_6, vec3 Nf_1, float snK, inout vec2 qK) {
+    bool local_20 = false;
+    mat2x2 S_1 = mat2x2(0.0);
+    vec2 dq = vec2(0.0);
+    int _e9 = _group_0_binding_0_fs.uKeyLight;
+    if ((_e9 >= 0)) {
+        int _e16 = _group_0_binding_0_fs.uKeyLight;
+        local_20 = (_e16 < MAX_LIGHTS);
+    } else {
+        local_20 = false;
+    }
+    bool key = local_20;
+    int _e23 = _group_0_binding_0_fs.uKeyLight;
+    int ki = min(max(_e23, 0), 3);
+    vec3 _e32 = _group_0_binding_0_fs.uLightPos[ki];
+    vec3 Lk = (key ? normalize((_e32 - X_3)) : reflect(-(V_11), Nf_1));
+    qK = vec2(dot((Lk + V_11), T_6), dot((Lk + V_11), B_6));
+    vec2 _e41 = qK;
+    vec2 w_3 = fwidth(_e41);
+    float cap = ((0.09 * snK) * snK);
+    S_1 = mat2x2(vec2(min(((w_3.x * w_3.x) / TAU), cap), 0.0), vec2(0.0, min(((w_3.y * w_3.y) / TAU), cap)));
+    if (key) {
+        mat3x3 _e66 = _group_0_binding_0_fs.uPrevCardRot;
+        mat3x3 _e69 = _group_0_binding_0_fs.uCardRot;
+        mat3x3 Rrel = (_e66 * transpose(_e69));
+        vec3 _e75 = _group_0_binding_0_fs.uPrevLightPos[ki];
+        vec3 _e77 = vPrevWorldPos;
+        vec3 _e82 = _group_0_binding_0_fs.cameraPosition;
+        vec3 _e84 = vPrevWorldPos;
+        vec3 Hp = (normalize((_e75 - _e77)) + normalize((_e82 - _e84)));
+        vec2 _e88 = qK;
+        dq = (_e88 - vec2(dot(Hp, (Rrel * T_6)), dot(Hp, (Rrel * B_6))));
+        vec2 _e96 = dq;
+        float l_3 = length(_e96);
+        if ((l_3 > 0.2)) {
+            vec2 _e100 = dq;
+            dq = (_e100 * (0.2 / l_3));
+        }
+        mat2x2 _e104 = S_1;
+        vec2 _e105 = dq;
+        vec2 _e106 = dq;
+        mat2x2 _e107 = outer2_(_e105, _e106);
+        S_1 = (_e104 + (_e107 * 0.083333336));
+    }
+    mat2x2 _e111 = S_1;
+    return _e111;
+}
+
+float vortexP(float x_6) {
+    return ((0.5 * floor(x_6)) + min(fract(x_6), 0.5));
+}
+
+float vortexFam(float invD) {
+    float _e4 = _group_0_binding_0_fs.uVortexFam.x;
+    if ((invD >= _e4)) {
+        return 0.0;
+    }
+    float _e10 = _group_0_binding_0_fs.uVortexFam.y;
+    if ((invD >= _e10)) {
+        float _e15 = _group_0_binding_0_fs.uVortexFam.x;
+        float _e20 = _group_0_binding_0_fs.uVortexFam.x;
+        float _e24 = _group_0_binding_0_fs.uVortexFam.y;
+        return ((_e15 - invD) / max((_e20 - _e24), 1e-12));
+    }
+    float _e32 = _group_0_binding_0_fs.uVortexFam.y;
+    float _e37 = _group_0_binding_0_fs.uVortexFam.y;
+    float _e41 = _group_0_binding_0_fs.uVortexFam.z;
+    return (1.0 + clamp(((_e32 - invD) / max((_e37 - _e41), 1e-12)), 0.0, 1.0));
+}
+
+Elem vortexElem(vec2 p_10, Footprint F_9, mat3x3 fF, float mottle, inout float band, inout float xi) {
+    float I = 0.0;
+    Elem e_6 = Elem(vec3(0.0), vec3(0.0), 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+    vec2 _e8 = _group_0_binding_0_fs.uCardSizeMm;
+    vec2 _e13 = _group_0_binding_0_fs.uVortexOff;
+    vec2 c_20 = ((0.5 * _e8) * (vec2(1.0) + _e13));
+    vec2 _e19 = wrapDelta((p_10 - c_20));
+    float rl = length(_e19);
+    float r_7 = max(rl, 0.02);
+    vec2 rh = ((rl > 1e-6) ? (_e19 / vec2(rl)) : vec2(1.0, 0.0));
+    vec2 th = vec2(-(rh.y), rh.x);
+    float _e37 = _group_0_binding_0_fs.uHand;
+    float _e40 = _group_0_binding_0_fs.uSwirlR;
+    float k_19 = ((_e37 * _e40) / r_7);
+    vec2 gc = normalize((rh + (k_19 * th)));
+    float sPx = sqrt((0.5 * (F_9.S[0].x + F_9.S[1].y)));
+    float r2_ = (r_7 * r_7);
+    float _e59 = _group_0_binding_0_fs.uSwirlR;
+    float _e62 = _group_0_binding_0_fs.uSwirlR;
+    float rs2_ = (_e59 * _e62);
+    float _e68 = _group_0_binding_0_fs.uSwirlR;
+    float _e71 = sq((_e68 / (r2_ + rs2_)));
+    float sThPx = (sqrt(((1.0 / r2_) + _e71)) * sPx);
+    float sFPx = ((rs2_ / (r_7 * (r2_ + rs2_))) * sPx);
+    float _e81 = _group_0_binding_0_fs.uSwirlR;
+    float rb = max(_e81, 1.0);
+    float _e86 = _group_0_binding_0_fs.uBands;
+    float _e94 = _group_0_binding_0_fs.uHand;
+    xi = ((_e86 / TAU) * (atan(_e19.y, _e19.x) + ((_e94 * r_7) / rb)));
+    float _e101 = _group_0_binding_0_fs.uBands;
+    float h_2 = ((((0.5 * (_e101 / TAU)) * sqrt(((1.0 / r2_) + (1.0 / (rb * rb))))) * 2.5066283) * sPx);
+    float _e117 = xi;
+    I = ((fract(_e117) < 0.5) ? 1.0 : 0.0);
+    if ((h_2 >= 0.0001)) {
+        float _e127 = xi;
+        float _e129 = vortexP((_e127 + h_2));
+        float _e130 = xi;
+        float _e132 = vortexP((_e130 - h_2));
+        I = ((_e129 - _e132) / (2.0 * h_2));
+    }
+    float _e139 = _group_0_binding_0_fs.uBandContrast;
+    float _e140 = I;
+    float _e146 = _group_0_binding_0_fs.uBands;
+    band = ((_e146 > 0.0) ? (1.0 - (_e139 * _e140)) : 1.0);
+    e_6.n = fF[2];
+    e_6.g = normalize(((gc.x * fF[0]) + (gc.y * fF[1])));
+    float _e166 = _group_0_binding_0_fs.uInvD0_;
+    e_6.invD = (_e166 * sqrt((1.0 + (k_19 * k_19))));
+    float _e175 = _group_0_binding_0_fs.uDepthNm;
+    e_6.hNm = _e175;
+    float _e179 = _group_0_binding_0_fs.uNc;
+    e_6.nc = _e179;
+    float _e183 = _group_0_binding_0_fs.uSigS;
+    e_6.sigS = _e183;
+    e_6.tauF = 0.0;
+    float _e189 = _group_0_binding_0_fs.uFanQ;
+    e_6.fanQ = _e189;
+    e_6.sigTheta = sqrt((3.046177e-6 + (sThPx * sThPx)));
+    e_6.sigFrel = sqrt((4.0000004e-6 + (sFPx * sFPx)));
+    e_6.iso2_ = 0.0;
+    float _e203 = band;
+    e_6.w = clamp((_e203 * mottle), 0.0, 1.0);
+    float _e210 = e_6.invD;
+    float _e211 = vortexFam(_e210);
+    e_6.fam = _e211;
+    Elem _e212 = e_6;
+    return _e212;
+}
+
+void holoMain() {
+    vec2 sB = vec2(0.0);
+    vec2 sC = vec2(0.0);
+    mat2x2 SgB = mat2x2(0.0);
+    mat2x2 SgC = mat2x2(0.0);
+    vec2 sM = vec2(0.0);
+    mat2x2 SgM = mat2x2(0.0);
+    vec2 qK_1 = vec2(0.0);
+    float band_1 = 0.0;
+    float xi_1 = 0.0;
+    vec3 Lc = vec3(0.0);
+    vec3 Lpap = vec3(0.0);
+    vec3 Lz = vec3(0.0);
+    vec3 Lo = vec3(0.0);
+    vec3 Ed = vec3(0.0);
+    int k_17 = 0;
+    vec3 ord = vec3(0.0);
+    vec3 zer = vec3(0.0);
+    vec3 X_4 = vWorldPos;
+    vec3 _e4 = _group_0_binding_0_fs.cameraPosition;
+    vec3 V_12 = normalize((_e4 - X_4));
+    vec3 _e8 = vT;
+    vec3 T_7 = normalize(_e8);
+    vec3 _e11 = vB;
+    vec3 B_7 = normalize(_e11);
+    vec3 _e14 = vN;
+    vec3 N_11 = normalize(_e14);
+    vec2 _e17 = vUv;
+    vec2 _e20 = _group_0_binding_0_fs.uCardSizeMm;
+    vec2 p_11 = (_e17 * _e20);
+    Footprint _e22 = footprintOf(p_11);
+    vec4 _e23 = printUvDerivs(p_11);
+    ivec2 _e30 = _group_0_binding_0_fs.uWaveBoard;
+    wavesSlope(_e30, p_11, _e22, sB, SgB);
+    ivec2 _e33 = _group_0_binding_0_fs.uWaveCoat;
+    wavesSlope(_e33, p_11, _e22, sC, SgC);
+    bumpSlope(p_11, _e22, sM, SgM);
+    int _e38 = _group_0_binding_0_fs.uBumpMode;
+    if ((_e38 == 2)) {
+        vec2 _e41 = sC;
+        vec2 _e42 = sM;
+        sC = (_e41 + _e42);
+        mat2x2 _e44 = SgC;
+        mat2x2 _e45 = SgM;
+        SgC = (_e44 + _e45);
+    } else {
+        vec2 _e47 = sB;
+        vec2 _e48 = sM;
+        sB = (_e47 + _e48);
+        mat2x2 _e50 = SgB;
+        mat2x2 _e51 = SgM;
+        SgB = (_e50 + _e51);
+    }
+    vec2 _e53 = sB;
+    vec2 _e54 = bowSlope(p_11);
+    sB = (_e53 + _e54);
+    float _e56 = keySn(X_4, V_12, N_11);
+    vec2 _e57 = sB;
+    vec2 _e60 = sC;
+    mat3x3 _e63 = frameFromSlope(T_7, B_7, N_11, (_e57 - ((1.0 / _e56) * _e60)));
+    vec2 _e64 = sB;
+    vec2 _e65 = sC;
+    mat3x3 _e67 = frameFromSlope(T_7, B_7, N_11, (_e64 + _e65));
+    mat2x2 _e70 = keyKernels(X_4, V_12, T_7, B_7, _e63[2], _e56, qK_1);
+    mat2x2 _e72 = SgB;
+    mat2x2 _e75 = SgC;
+    mat2x2 ScCard_4 = ((_e70 + ((_e56 * _e56) * _e72)) + _e75);
+    float _e79 = SgB[0][0];
+    float _e82 = SgB[1][1];
+    float _e86 = SgC[0][0];
+    float _e90 = SgC[1][1];
+    float sig2_1 = (((_e79 + _e82) + _e86) + _e90);
+    Print _e92 = printLayer(p_11, _e23);
+    Wear _e93 = wearAt(p_11, _e22);
+    Elem _e97 = vortexElem(p_11, _e22, _e63, _e93.mottle, band_1, xi_1);
+    float _e101 = _group_0_binding_0_fs.uNc;
+    vec3 _e102 = refractIn(V_12, _e63[2], _e101);
+    float coIn_8 = dot(_e63[2], _e102);
+    bool loop_init_19 = true;
+    while(true) {
+        if (!loop_init_19) {
+            int _e229 = k_17;
+            k_17 = (_e229 + 1);
+        }
+        loop_init_19 = false;
+        int _e122 = k_17;
+        if ((_e122 < MAX_LIGHTS)) {
+        } else {
+            break;
+        }
+        {
+            int _e127 = k_17;
+            int i_4 = _group_0_binding_0_fs.uLightOrder[_e127];
+            if ((i_4 < 0)) {
+                break;
+            }
+            GLight _e135 = lightSummary(i_4, X_4, V_12, _e63[0], _e63[1], _e63[2]);
+            if ((_e135.A <= 0.0)) {
+                continue;
+            }
+            float _e141 = coatT(_e67[2], _e135.L, V_12);
+            float _e146 = _group_0_binding_0_fs.uNc;
+            vec3 _e147 = refractIn(_e135.L, _e63[2], _e146);
+            vec4 _e149 = etaOrdFor(i_4, _e97.fam);
+            vec3 _e153 = specProject(vec4(1.0), _e135.spd);
+            vec4 _e161 = _group_0_binding_0_fs.uEtaMir[i_4];
+            vec4 _e162 = mirrorF1_(_e97.hNm, _e97.nc, dot(_e63[2], _e147), coIn_8, _e161);
+            vec3 _e164 = specProject(_e162, _e135.spd);
+            vec3 mir = mix(_e153, _e164, _e97.w);
+            ord = vec3(0.0);
+            zer = vec3(0.0);
+            if ((_e135.kind == 2)) {
+                vec3 _e176 = elemOrders(_e135, _e147, _e102, _e97, ScCard_4, _e63[0], _e63[1], _e141, _e149);
+                ord = _e176;
+                vec3 _e179 = elemMirror(_e135, _e147, _e102, _e97, ScCard_4, _e63[0], _e63[1], _e141, mir);
+                zer = _e179;
+            } else {
+                vec3 _e182 = elemOrders(_e135, _e147, _e102, _e97, ScCard_4, _e63[0], _e63[1], _e141, _e149);
+                ord = _e182;
+                vec3 _e185 = elemMirror(_e135, _e147, _e102, _e97, ScCard_4, _e63[0], _e63[1], _e141, mir);
+                zer = _e185;
+            }
+            vec3 _e186 = Lc;
+            float _e190 = _group_0_binding_0_fs.uCoatAlpha;
+            vec3 _e194 = coatDirect(_e135, X_4, V_12, _e67[2], (_e190 + _e93.alphaAdd), _e93.gloss, sig2_1);
+            Lc = (_e186 + _e194);
+            int _e196 = k_17;
+            if ((_e196 < DISCRETE_LIGHTS)) {
+                vec3 _e199 = Lc;
+                vec3 _e200 = scratchLobe(_e135, V_12, _e67, p_11, _e22, ScCard_4);
+                Lc = (_e199 + _e200);
+            }
+            vec3 _e202 = Lpap;
+            Lpap = (_e202 + (((_e92.W * _e92.onWhite) * ((_e135.rad * _e135.A) / PI)) * _e135.rgb));
+            vec3 _e215 = Lz;
+            vec3 _e216 = zer;
+            Lz = (_e215 + _e216);
+            vec3 _e218 = Lo;
+            vec3 _e219 = ord;
+            Lo = (_e218 + _e219);
+            vec3 _e221 = Ed;
+            Ed = (_e221 + ((_e135.rad * _e135.A) * _e135.rgb));
+        }
+    }
+    vec3 _e232 = envIrradiance(_e67[2]);
+    vec3 _e233 = Lc;
+    float _e237 = _group_0_binding_0_fs.uCoatAlpha;
+    float _e240 = sq((_e237 + _e93.alphaAdd));
+    vec3 _e244 = coatEnv(V_12, _e67[2], sqrt((_e240 + sig2_1)), _e93.gloss);
+    Lc = (_e233 + _e244);
+    vec3 _e246 = Lpap;
+    Lpap = (_e246 + (((_e92.W * _e92.onWhite) * _e232) / vec3(3.1415927)));
+    vec3 _e258 = specProject(vec4(1.0), 0);
+    vec4 _e263 = _group_0_binding_0_fs.uEtaEnv;
+    vec4 _e264 = mirrorF1_(_e97.hNm, _e97.nc, coIn_8, coIn_8, _e263);
+    vec3 _e266 = specProject(_e264, 0);
+    vec3 mirEnv = mix(_e258, _e266, _e97.w);
+    vec3 _e269 = Lz;
+    vec3 _e271 = envMirror(V_12, _e102, _e97, _e63[2], ScCard_4, mirEnv);
+    Lz = (_e269 + _e271);
+    vec3 tint = ((1.0 - _e92.W) * _e92.T2_);
+    vec3 _e278 = Lc;
+    vec3 _e279 = Lpap;
+    vec3 _e281 = Lz;
+    vec3 _e282 = Lo;
+    vec3 _e286 = Ed;
+    vec3 _e289 = dustRadiance((_e286 + _e232), V_12, _e67[2]);
+    vec3 L_5 = mix(((_e278 + _e279) + (tint * (_e281 + _e282))), _e289, _e93.dust);
+    vec4 _e293 = encodeCardCovered(L_5);
+    fragColor = _e293;
+    return;
+}
+
+void main() {
+    CardOut i = CardOut(vfxFragCoord(), _vs2fs_location0, _vs2fs_location1, _vs2fs_location2);
+    vWorldPos = i.worldPos;
+    vPrevWorldPos = i.prevWorldPos;
+    vUv = i.uv;
+    vHoloUv = i.uv;
+    vec3 _e13 = _group_0_binding_0_fs.uCardRot[2];
+    vN = _e13;
+    vec3 _e18 = _group_0_binding_0_fs.uCardRot[0];
+    vT = _e18;
+    vec3 _e23 = _group_0_binding_0_fs.uCardRot[1];
+    vB = _e23;
+    holoMain();
+    vec4 _e25 = fragColor;
+    _fs2p_location0 = _e25;
+    return;
+}
+
+` };

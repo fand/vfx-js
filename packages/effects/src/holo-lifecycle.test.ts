@@ -1,12 +1,12 @@
 // HoloEffect's lifecycle against a fake EffectContext: ready, dispose / init again, a restored context, the
-// transparent emboss ground's define, outputRect, the element readback, and the print while emboss.print loads.
+// transparent emboss ground's shader, outputRect, the element readback, and the print while emboss.print loads.
 import type { EffectContext, EffectDims } from "@vfx-js/core";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { loadedMaterial } from "./_holo/materials/registry.js";
+import { loadedMaterial, MATERIAL_NAMES } from "./_holo/materials/registry.js";
 import { HoloEffect } from "./holo.js";
 
 type Uniforms = Record<string, unknown>;
-type Draw = { frag: string; target?: unknown; uniforms?: Uniforms };
+type Draw = { wgsl?: unknown; target?: unknown; uniforms?: Uniforms };
 
 /** 2D canvases: record what is put on them. */
 const puts: { w: number; h: number; data: Uint8ClampedArray }[] = [];
@@ -109,18 +109,13 @@ function makeCtx(o: { w?: number; h?: number; pixels?: Uint8Array } = {}) {
             throw new Error(`${what} uses a disposed resource`);
         }
     };
-    const gl = {
-        RENDERER: 0x1f01,
-        getExtension: () => null,
-        getParameter: () => "test renderer",
-    };
     const readPixels = vi.fn((t: { width: number; height: number }) => {
         const n = t.width * t.height * 4;
         return Promise.resolve(o.pixels ?? new Uint8Array(n).fill(255));
     });
-    const dims = { element: [w, h], elementPixel: [w, h] };
+    const dims = { element: [w, h], elementPixel: [w, h], canvasPixel: [w, h] };
     const ctx = {
-        gl,
+        capabilities: { renderer: "test renderer" },
         src: resource(w, h),
         target: null,
         time: 0,
@@ -130,6 +125,7 @@ function makeCtx(o: { w?: number; h?: number; pixels?: Uint8Array } = {}) {
         mouseViewport: [0, 0],
         dims,
         readPixels,
+        prepare: () => true,
         draw(d: Draw) {
             check("draw target", d.target);
             for (const v of Object.values(d.uniforms ?? {})) {
@@ -172,8 +168,21 @@ function frame(fx: HoloEffect, ctx: EffectContext) {
     fx.render?.(ctx);
 }
 
-// the material pass: the frag with a MATERIAL_<id> define
-const isMaterial = (d: Draw) => /#define MATERIAL_[A-Z]+ /.test(d.frag);
+/** The card shader a draw uses, as "<material>:<key>", or undefined for other passes. */
+const shaderName = (d: Draw | undefined) => {
+    for (const m of MATERIAL_NAMES) {
+        for (const [key, shader] of Object.entries(
+            loadedMaterial(m)?.shaders ?? {},
+        )) {
+            if (d?.wgsl === shader) {
+                return `${m}:${key}`;
+            }
+        }
+    }
+    return undefined;
+};
+// the material pass: a draw with a card shader
+const isMaterial = (d: Draw) => shaderName(d) !== undefined;
 const lastMaterial = (draws: Draw[]) => draws.filter(isMaterial).at(-1);
 /** uPrintK.x of the last material draw: whether the paper has a print. */
 const printOn = (draws: Draw[]) =>
@@ -259,19 +268,18 @@ describe("HoloEffect emboss with the element as the logo", () => {
         settings: { "emboss.logo": "element" },
     };
 
-    test("the transparent ground's define follows emboss.paperColour", async () => {
+    test("the transparent ground's shader follows emboss.paperColour", async () => {
         const { ctx, draws } = makeCtx();
         const fx = new HoloEffect({ holo: element });
         await fx.init?.(ctx);
         frame(fx, ctx);
-        expect(lastMaterial(draws)?.frag).toMatch(/#define HOLO_CLEAR_PAPER\b/);
+        expect(shaderName(lastMaterial(draws))).toMatch(/_clear$/);
         fx.setParams({
             holo: [element, { settings: { "emboss.paperColour": "#ffffff" } }],
         });
         frame(fx, ctx);
-        expect(lastMaterial(draws)?.frag).not.toMatch(
-            /#define HOLO_CLEAR_PAPER\b/,
-        );
+        expect(shaderName(lastMaterial(draws))).toMatch(/^emboss:\w+$/);
+        expect(shaderName(lastMaterial(draws))).not.toMatch(/_clear$/);
     });
 
     test("the readback is used top-down and un-premultiplied", async () => {
@@ -387,15 +395,15 @@ describe("HoloEffect loads a material's code on first use", () => {
         const fx = new HoloEffect();
         await fx.init?.(ctx);
         frame(fx, ctx);
-        expect(lastMaterial(draws)?.frag).toMatch(/#define MATERIAL_PRISM /);
+        expect(shaderName(lastMaterial(draws))).toMatch(/^prism:/);
         expect(loadedMaterial("vortex")).toBeUndefined();
         fx.setParams({ holo: { material: "vortex" } });
         frame(fx, ctx); // vortex is on its way: still prism
-        expect(lastMaterial(draws)?.frag).toMatch(/#define MATERIAL_PRISM /);
+        expect(shaderName(lastMaterial(draws))).toMatch(/^prism:/);
         const ready = fx.ready;
         await vi.waitFor(() => expect(loadedMaterial("vortex")).toBeDefined());
         frame(fx, ctx);
-        expect(lastMaterial(draws)?.frag).toMatch(/#define MATERIAL_VORTEX /);
+        expect(shaderName(lastMaterial(draws))).toMatch(/^vortex:/);
         expect(await settled(ready)).toBe("ready");
     });
 
@@ -482,7 +490,7 @@ describe("HoloEffect when loading fails or is cut short", () => {
         const before = exposure();
         fx.setParams({ holo: { material: "sparkle", exposure: 2 } });
         frame(fx, ctx);
-        expect(lastMaterial(draws)?.frag).toMatch(/#define MATERIAL_PRISM /);
+        expect(shaderName(lastMaterial(draws))).toMatch(/^prism:/);
         expect(exposure()).not.toBe(before); // the scene change is drawn
         vi.doUnmock("./_holo/materials/sparkle.js");
     });

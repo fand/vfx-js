@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/html-vite";
-import type { shaders, VFXProps } from "@vfx-js/core";
+import type { ShaderPreset, VFXProps } from "@vfx-js/core";
 import Jellyfish from "./assets/jellyfish.webp";
 import Logo from "./assets/logo-640w-20p.svg";
 import { Timer } from "./Timer";
@@ -32,7 +32,7 @@ interface LayoutProps {
     overflow?: number;
     uniforms?: VFXProps["uniforms"];
 
-    preset: keyof typeof shaders;
+    preset: ShaderPreset;
     defaultTime?: number;
 }
 

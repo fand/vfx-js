@@ -1,6 +1,18 @@
 import type { Preview } from "@storybook/html-vite";
+import { setGlobalBackend } from "../src/utils";
 
 const preview: Preview = {
+    globalTypes: {
+        backend: {
+            description: "Backend for stories that don't pick one",
+            toolbar: {
+                title: "Backend",
+                items: ["default", "webgl", "webgpu"],
+                dynamicTitle: true,
+            },
+        },
+    },
+    initialGlobals: { backend: "default" },
     parameters: {
         controls: {
             matchers: {
@@ -25,7 +37,11 @@ const preview: Preview = {
 export default preview;
 
 export const decorators = [
-    (story) => {
+    (story, context) => {
+        const backend = context.globals.backend;
+        setGlobalBackend(
+            backend === "webgl" || backend === "webgpu" ? backend : undefined,
+        );
         // biome-ignore lint/suspicious/noExplicitAny: use global VFX
         const w = window as any;
         w.vfx?.destroy();

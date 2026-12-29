@@ -29,6 +29,8 @@ function makeCtx(w = 200, h = 100) {
         src: { width: w, height: h },
         dims: { elementPixel: [w, h] as [number, number] },
         draw: (d: unknown) => draws.push(d),
+        ready: true,
+        prepare: () => ctx.ready,
         createRenderTarget(o: { size: [number, number] }) {
             const t = {
                 width: o.size[0],
@@ -112,6 +114,18 @@ describe("SourceCapture", () => {
         expect(cap.phase).toBe("idle");
         // Idle: no more reads while nothing changes.
         expect(framesToRead(cap, ctx, reads, 50)).toBe(-1);
+    });
+
+    test("waits for the capture shader before it reads", () => {
+        const { ctx, raw, reads, targets, draws } = makeCtx(200, 100);
+        const cap = new SourceCapture({ longSide: 64, onRead: () => true });
+        raw.ready = false;
+        expect(framesToRead(cap, ctx, reads, CAPTURE_DELAY + 2)).toBe(-1);
+        expect(draws).toHaveLength(0);
+        expect(targets.every((t) => t.disposed)).toBe(true);
+        raw.ready = true;
+        expect(framesToRead(cap, ctx, reads)).toBe(1);
+        expect(draws).toHaveLength(1);
     });
 
     test("portrait elements get the long side as height", () => {

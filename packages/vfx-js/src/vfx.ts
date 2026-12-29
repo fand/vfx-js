@@ -95,7 +95,8 @@ export class VFX {
     #destroyed = false;
 
     /**
-     * Create a VFX instance if WebGL is available, or return `null`.
+     * Create a VFX instance if WebGL (or WebGPU, with `backend: "webgpu"`)
+     * is available, or return `null`.
      */
     static init(options?: VFXOpts): VFX | null {
         try {
@@ -109,7 +110,8 @@ export class VFX {
      * Creates VFX instance and start playing immediately.
      * When the user prefers reduced motion, it renders nothing:
      * elements stay plain HTML and transitions cut to the new content.
-     * @throws When WebGL is not available in the current environment.
+     * @throws When WebGL (or WebGPU, with `backend: "webgpu"`) is not
+     * available in the current environment.
      */
     constructor(options: VFXOpts = {}) {
         checkEnvironment();
@@ -142,7 +144,12 @@ export class VFX {
         (opts.wrapper ?? document.body).appendChild(canvas);
         this.#canvas = canvas;
 
-        this.#player = new VFXPlayer(opts, canvas);
+        try {
+            this.#player = new VFXPlayer(opts, canvas);
+        } catch (err) {
+            canvas.remove();
+            throw err;
+        }
         VFX.#instances.add(this);
 
         if (opts.autoplay) {
@@ -179,6 +186,7 @@ export class VFX {
             }
         }
         this.#adding.add(element);
+        this.#player.reserveOrder(element);
         try {
             if (element instanceof HTMLImageElement) {
                 await this.#addImage(element, opts);
@@ -336,7 +344,7 @@ export class VFX {
      * when `addHTML` or a transition wraps it, when `add` has it or is
      * adding it (unless it is an `<img>`, `<video>` or `<canvas>` captured
      * without `hide`), or when the first capture fails. That covers a
-     * source with no pixels, one larger than `maxTextureSize`, one WebGL
+     * source with no pixels, one larger than `maxTextureSize`, one the GPU
      * can't read (a cross-origin image without CORS), and a video that has
      * no source, failed, or has `preload="none"` and is not playing.
      * It also rejects `<html>`, `<body>` and any element that contains a
@@ -469,11 +477,6 @@ export class VFX {
         element: HTMLElement,
         opts: AddTransitionOpts<T> = {},
     ): TransitionHandle {
-        if (this.#webgpu) {
-            throw new Error(
-                "[VFX-JS] Transitions are not supported on the WebGPU backend yet.",
-            );
-        }
         const transition = new TransitionController(this, element, opts, () =>
             this.#transitions.delete(transition),
         );

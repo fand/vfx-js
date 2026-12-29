@@ -1,28 +1,9 @@
 // Zero-runtime-dep effect — imports ONLY types from @vfx-js/core.
 import type { Effect, EffectContext } from "@vfx-js/core";
+import { wgslModules } from "./_wgsl-module.js";
+import { wgsl } from "./shaders/pixelate.wgsl.js";
 
-const FRAG_PIXELATE = `#version 300 es
-precision highp float;
-in vec2 uvContent;
-out vec4 outColor;
-uniform sampler2D src;
-uniform vec4 srcRectUv;
-uniform vec2 cellUv;
-
-void main() {
-    vec4 c = vec4(0.0);
-    if (uvContent.x >= 0.0 && uvContent.x <= 1.0 &&
-        uvContent.y >= 0.0 && uvContent.y <= 1.0) {
-        // Snap to cell centers in dst inner UV, then remap into src
-        // inner region via srcRectUv so sampling is correct whether
-        // src is capture or a prior stage's padded intermediate.
-        vec2 cell = (floor(uvContent / cellUv) + 0.5) * cellUv;
-        vec2 uv = srcRectUv.xy + clamp(cell, 0.0, 1.0) * srcRectUv.zw;
-        c = texture(src, uv);
-    }
-    outColor = c;
-}
-`;
+const SHADERS = wgslModules(wgsl, () => import("./shaders/pixelate.glsl.js"));
 
 export type PixelateParams = {
     /** Cell size in CSS px. */
@@ -42,11 +23,15 @@ export class PixelateEffect implements Effect {
         Object.assign(this.params, updates);
     }
 
+    init(ctx: EffectContext): void {
+        ctx.prepare({ wgsl: SHADERS.pixelate });
+    }
+
     render(ctx: EffectContext): void {
         const [w, h] = ctx.dims.element;
         const { size } = this.params;
         ctx.draw({
-            frag: FRAG_PIXELATE,
+            wgsl: SHADERS.pixelate,
             uniforms: {
                 src: ctx.src,
                 cellUv: [size / (w || 1), size / (h || 1)],

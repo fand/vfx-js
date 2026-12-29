@@ -26,6 +26,8 @@ const DEFAULT_DURATION = 0.6;
 const MEDIA_TIMEOUT_MS = 300;
 // How long to wait for a frame that never renders before cutting.
 const STALL_TIMEOUT_MS = 1000;
+// How long the old content holds while the transition's pipelines build.
+const PIPELINE_TIMEOUT_MS = 5000;
 
 export type ResolvedSpec = {
     transition: Transition | TransitionClass;
@@ -243,6 +245,7 @@ export class TransitionController implements TransitionHandle {
     #unlocks: (() => void)[] = [];
     #warnedStall = false;
     #warnedLateCapture = false;
+    #warnedPipelines = false;
     #warnedClash = false;
 
     // Each run takes a new id; a run stops at its next await once it is stale.
@@ -604,6 +607,24 @@ export class TransitionController implements TransitionHandle {
         if (!isCurrent()) {
             return;
         }
+        // The old content holds until the pipelines are built (WebGPU builds them async).
+        const ready = await this.#slotsReady(bound.slots, isCurrent);
+        if (!isCurrent()) {
+            return;
+        }
+        if (!ready) {
+            if (!this.#warnedPipelines) {
+                this.#warnedPipelines = true;
+                console.warn(
+                    "[VFX-JS] transition shaders were not ready in time; cutting to the new content.",
+                );
+            }
+            this.#endActive(id);
+            this.#dropLive(id);
+            this.#stage.cancel();
+            this.#releaseWrap(id);
+            return;
+        }
 
         const started = this.#stage.start({
             duration: bound.run.duration,
@@ -624,6 +645,23 @@ export class TransitionController implements TransitionHandle {
             this.#cutAfterStall();
         }
         this.#releaseWrap(id);
+    }
+
+    async #slotsReady(
+        slots: readonly TransitionSlot[],
+        isCurrent: () => boolean,
+    ): Promise<boolean> {
+        const start = performance.now();
+        while (!slots.every((slot) => slot.ready)) {
+            if (
+                !isCurrent() ||
+                performance.now() - start > PIPELINE_TIMEOUT_MS
+            ) {
+                return false;
+            }
+            await nextFrame();
+        }
+        return true;
     }
 
     // Get the transition in its slot. Null means cut: no duration, a failed constructor, or a busy instance.

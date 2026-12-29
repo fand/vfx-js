@@ -110,7 +110,7 @@ app.directive("vfx", vVfx);
   A new `effect` alone swaps the effect chain; any other change re-adds the element.
 - Text and attribute changes inside the element update its texture.
   For changes it can't see, like an input's value, call `updateElement(el)`.
-- Elements and `<VFXTransition>` share one WebGL canvas.
+- Elements and `<VFXTransition>` share one canvas.
 
 ## `VFXCanvas`
 
@@ -166,7 +166,9 @@ useVFXConfig({ pixelRatio: 1, zIndex: -1 });
 ```
 
 - Same keys as React's `useVFXConfig`: `pixelRatio`, `zIndex`,
-  `postEffect`, `autoplay`.
+  `postEffect`, `autoplay`, `backend`.
+- `backend: "webgpu"` renders with WebGPU (experimental). The default is
+  `"webgl"`.
 - It applies while the calling component is mounted. On unmount the
   options go back to the defaults.
 - A change replaces the shared VFX: every element and transition is

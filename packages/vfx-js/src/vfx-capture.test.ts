@@ -33,6 +33,7 @@ vi.mock("./vfx-player.js", () => ({
     VFXPlayer: class {
         maxTextureSize = 4096;
         added = new Set<unknown>();
+        reserveOrder() {}
         // Like the player, register after an await.
         async addElement(element: unknown) {
             await Promise.resolve();

@@ -33,6 +33,7 @@ export class PostEffectPass {
         size?: [number, number],
         hasBufferTarget?: boolean,
         glslVersion?: GlslVersion,
+        generatedFrom?: string,
     ) {
         this.#persistent = persistent ?? false;
         this.#float = float ?? false;
@@ -61,6 +62,7 @@ export class PostEffectPass {
 
         this.pass = createPassMaterial(backend, {
             fragmentShader,
+            generatedFrom,
             uniforms: this.#uniforms,
             renderingToBuffer: hasBufferTarget ?? false,
             premultipliedAlpha: true,

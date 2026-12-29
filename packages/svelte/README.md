@@ -77,7 +77,7 @@ Images, videos, canvases and text all work.
     alone swaps the effect chain. Use it for props that change.
 - Text and attribute changes inside the element update its texture.
   For changes it can't see, like an input's value, call `updateElement(el)`.
-- Elements and `<VFXTransition>` share one WebGL canvas.
+- Elements and `<VFXTransition>` share one canvas.
 
 ## `VFXCanvas`
 
@@ -130,7 +130,9 @@ Set the options of the shared VFX with `vfxConfig`, e.g. in
 ```
 
 - Same keys as React's `useVFXConfig`: `pixelRatio`, `zIndex`,
-  `postEffect`, `autoplay`.
+  `postEffect`, `autoplay`, `backend`.
+- `backend: "webgpu"` renders with WebGPU (experimental). The default is
+  `"webgl"`.
 - It applies while the calling component is mounted. On unmount the
   options go back to the defaults.
 - A change replaces the shared VFX: every element and transition is

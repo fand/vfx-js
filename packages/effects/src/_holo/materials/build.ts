@@ -1,12 +1,11 @@
 // Shared helpers of the material definitions (holospot engine/materials/build.ts, MIT © 2026 Dmitry Kurash).
 
-import type { EffectUniformValue } from "@vfx-js/core";
+import type { EffectUniformValue, EffectWgslModule } from "@vfx-js/core";
 import type { EmbossAssets } from "../emboss-assets.js";
 import type {
     GratingSummary,
     ParamValues,
     ReliefInputs,
-    TierConfig,
     TintInputs,
     TintType,
 } from "../types.js";
@@ -15,14 +14,13 @@ export const DEG = Math.PI / 180;
 
 export type Uniforms = Record<string, EffectUniformValue>;
 
-/** A holo material: the shader main and the CPU conversions of its panel values (holospot MaterialDef). */
+/** A holo material: its card shaders and the CPU conversions of its panel values (holospot MaterialDef). */
 export interface MaterialDef {
     id: string;
-    fragmentMain: string;
-    extraChunks: readonly string[];
+    /** Card shaders by quality tier (emboss adds `<tier>_clear`, see ../../shaders/holo-emboss.wgsl.ts). */
+    shaders: Readonly<Record<string, EffectWgslModule>>;
     /** Material uniforms for these values. */
     uniforms(values: ParamValues): Uniforms;
-    defines(tier: TierConfig): Record<string, string | number>;
     gratingSummary(values: ParamValues): GratingSummary;
     relief(values: ParamValues): ReliefInputs;
     /** Foil Emboss only: its textures (logo and paper maps, built in a worker) and the paper maps' key. */

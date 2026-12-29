@@ -3,9 +3,11 @@ import type {
     Effect,
     EffectContext,
     EffectDims,
+    EffectPrepareOpts,
     EffectRenderTarget,
     EffectTexture,
 } from "../types.js";
+import { WGSL_BLIT_FRAGMENT } from "../webgpu/shaders.js";
 import type {
     TransitionEase,
     TransitionEffect,
@@ -166,6 +168,19 @@ export class TransitionStage implements Effect {
         this.#progress = { t: applyEase(spec.ease, clamped), x: clamped };
     }
 
+    // On WebGPU a frame whose copy has no pipeline yet is dropped, and the snapshot with it.
+    #copiesReady(ctx: EffectContext, from: EffectRenderTarget): boolean {
+        if (ctx.backend !== "webgpu") {
+            return true;
+        }
+        const intoFrom = ctx.prepare({
+            wgsl: WGSL_BLIT_FRAGMENT,
+            target: from,
+        });
+        const out = ctx.prepare({ wgsl: WGSL_BLIT_FRAGMENT });
+        return intoFrom && out;
+    }
+
     // Element-sized with an explicit size, so a larger stage does not resize it.
     #ensureFrom(ctx: EffectContext): EffectRenderTarget {
         const [w, h] = ctx.dims.elementPixel;
@@ -179,9 +194,12 @@ export class TransitionStage implements Effect {
 
     render(ctx: EffectContext): void {
         if (this.#snapshotWaiters.length > 0) {
-            ctx.blit(ctx.src, this.#ensureFrom(ctx));
-            this.#hold = true;
-            this.#resolveSnapshotWaiters();
+            const from = this.#ensureFrom(ctx);
+            if (this.#copiesReady(ctx, from)) {
+                ctx.blit(ctx.src, from);
+                this.#hold = true;
+                this.#resolveSnapshotWaiters();
+            }
         }
         const live = this.#liveSource?.() ?? null;
         if (live && (this.#hold || this.#spec)) {
@@ -196,7 +214,8 @@ export class TransitionStage implements Effect {
             ctx.blit(ctx.src);
             return;
         }
-        this.enabled = false;
+        // A snapshot waiting for its pipelines keeps the stage on.
+        this.enabled = this.#snapshotWaiters.length > 0;
         ctx.blit(ctx.src);
     }
 
@@ -222,6 +241,10 @@ export class TransitionSlot implements Effect {
     readonly effect: TransitionEffect;
     #source: TransitionFrameSource;
     #run: TransitionRun | null = null;
+    // Pipelines the effect prepared in init(). The run waits for them while
+    // the old content holds, so the chain keeps drawing meanwhile.
+    #prepared: EffectPrepareOpts[] = [];
+    #ready = false;
 
     constructor(effect: TransitionEffect, source: TransitionFrameSource) {
         this.effect = effect;
@@ -238,7 +261,14 @@ export class TransitionSlot implements Effect {
 
     start(run: TransitionRun): void {
         this.#run = run;
+        // Checked again on the frames that hold, in case the device was lost.
+        this.#ready = false;
         this.effect.start?.(run);
+    }
+
+    /** Whether the pipelines the effect prepared in init() are built. */
+    get ready(): boolean {
+        return this.#ready || this.#prepared.length === 0;
     }
 
     end(): void {
@@ -267,7 +297,25 @@ export class TransitionSlot implements Effect {
     }
 
     init(ctx: EffectContext): void | Promise<void> {
-        return this.effect.init?.(ctx);
+        this.#prepared = [];
+        this.#ready = false;
+        const prepare = (opts: EffectPrepareOpts) => {
+            this.#prepared.push(opts);
+            return false;
+        };
+        const initCtx = new Proxy(ctx, {
+            get: (target, key) =>
+                key === "prepare" ? prepare : Reflect.get(target, key),
+        });
+        return this.effect.init?.(initCtx);
+    }
+
+    #checkReady(ctx: EffectContext): void {
+        let ready = true;
+        for (const opts of this.#prepared) {
+            ready = ctx.prepare(opts) && ready;
+        }
+        this.#ready = ready;
     }
 
     update(ctx: EffectContext): void {
@@ -284,6 +332,9 @@ export class TransitionSlot implements Effect {
     // The run can end between this frame's enabled check and render, so pass through then.
     render(ctx: EffectContext): void {
         const transitionCtx = this.#context(ctx);
+        if (transitionCtx?.holding) {
+            this.#checkReady(ctx);
+        }
         if (transitionCtx && this.effect.render) {
             this.effect.render(transitionCtx);
         } else {

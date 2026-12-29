@@ -1,6 +1,7 @@
 import type { BackendProgram, Uniforms, UniformValue } from "../backend.js";
 import { detectGlslVersion, type GlslVersion } from "../glsl-version.js";
 import { Vec2, Vec4 } from "../vec.js";
+import { packUniforms, type StructLayout } from "../webgpu/wgsl.js";
 import type { GLContext, Restorable } from "./context.js";
 import { Texture } from "./texture.js";
 
@@ -31,20 +32,39 @@ export class Program implements BackendProgram, Restorable {
     #fragSrc: string;
     #glslVersion: GlslVersion;
     #uniforms = new Map<string, ActiveUniform>();
+    #generated: GeneratedShader | undefined;
+    #uniformBuffer: WebGLBuffer | null = null;
+    #targetHeight: WebGLUniformLocation | null = null;
 
+    /**
+     * `generated` marks GLSL made from WGSL by the build: it reads top-left
+     * uniforms, takes its struct uniform in a block, and needs the target height.
+     */
     constructor(
         ctx: GLContext,
         vertSrc: string,
         fragSrc: string,
         glslVersion?: GlslVersion,
+        generated?: GeneratedShader,
     ) {
         this.#ctx = ctx;
         this.gl = ctx.gl;
         this.#vertSrc = vertSrc;
         this.#fragSrc = fragSrc;
         this.#glslVersion = glslVersion ?? detectGlslVersion(fragSrc);
+        this.#generated = generated;
         this.#compile();
         ctx.addResource(this);
+    }
+
+    /** True for GLSL generated from WGSL. */
+    get isGenerated(): boolean {
+        return this.#generated !== undefined;
+    }
+
+    /** True for generated GLSL with a vertex stage made from the module's `@vertex`. */
+    get ownVertex(): boolean {
+        return !!this.#generated?.attributes;
     }
 
     get glslVersion(): GlslVersion {
@@ -109,6 +129,63 @@ export class Program implements BackendProgram, Restorable {
                 size: info.size,
             });
         }
+        if (this.#generated) {
+            this.#setupGenerated(this.#generated);
+        }
+    }
+
+    #setupGenerated(generated: GeneratedShader): void {
+        const gl = this.gl;
+        const program = this.program;
+        this.#targetHeight = gl.getUniformLocation(
+            program,
+            TARGET_HEIGHT_UNIFORM,
+        );
+        this.#uniformBuffer = null;
+        const blocks = gl.getProgramParameter(
+            program,
+            gl.ACTIVE_UNIFORM_BLOCKS,
+        ) as number;
+        if (blocks === 0) {
+            return;
+        }
+        const layout = generated.layout;
+        if (!layout) {
+            throw new Error(
+                "[VFX-JS] Generated GLSL has a uniform block, but the WGSL has no uniform struct.",
+            );
+        }
+        // naga gives each stage its own block for the one WGSL struct.
+        let size = layout.size;
+        for (let i = 0; i < blocks; i++) {
+            checkBlockLayout(gl, program, i, layout);
+            gl.uniformBlockBinding(program, i, UNIFORM_BLOCK_BINDING);
+            size = Math.max(
+                size,
+                gl.getActiveUniformBlockParameter(
+                    program,
+                    i,
+                    gl.UNIFORM_BLOCK_DATA_SIZE,
+                ) as number,
+            );
+        }
+        const buffer = gl.createBuffer();
+        gl.bindBuffer(gl.UNIFORM_BUFFER, buffer);
+        gl.bufferData(gl.UNIFORM_BUFFER, size, gl.DYNAMIC_DRAW);
+        gl.bindBuffer(gl.UNIFORM_BUFFER, null);
+        this.#uniformBuffer = buffer;
+    }
+
+    /**
+     * Location of a vertex attribute by name: the WGSL input name for
+     * generated GLSL, else the GLSL `in` name. -1 when the program does not read it.
+     */
+    attributeLocation(name: string): number {
+        const attributes = this.#generated?.attributes;
+        if (attributes) {
+            return attributes.get(name) ?? -1;
+        }
+        return this.gl.getAttribLocation(this.program, name);
     }
 
     restore(): void {
@@ -156,10 +233,127 @@ export class Program implements BackendProgram, Restorable {
         }
     }
 
+    /**
+     * Uniforms of generated GLSL: fill the block by field name, and set the
+     * height of the target in px for its `gl_FragCoord` helper.
+     */
+    uploadGeneratedUniforms(uniforms: Uniforms, targetHeight: number): void {
+        const gl = this.gl;
+        this.uploadUniforms(uniforms);
+        if (this.#targetHeight) {
+            gl.uniform1f(this.#targetHeight, targetHeight);
+        }
+        const layout = this.#generated?.layout;
+        if (!this.#uniformBuffer || !layout) {
+            return;
+        }
+        const values: Record<string, unknown> = {};
+        for (const field of layout.fields) {
+            values[field.name] = uniforms[field.name]?.value;
+        }
+        gl.bindBuffer(gl.UNIFORM_BUFFER, this.#uniformBuffer);
+        gl.bufferSubData(gl.UNIFORM_BUFFER, 0, packUniforms(layout, values));
+        gl.bindBuffer(gl.UNIFORM_BUFFER, null);
+        gl.bindBufferBase(
+            gl.UNIFORM_BUFFER,
+            UNIFORM_BLOCK_BINDING,
+            this.#uniformBuffer,
+        );
+    }
+
     dispose(): void {
         this.#ctx.removeResource(this);
         this.gl.deleteProgram(this.program);
+        if (this.#uniformBuffer) {
+            this.gl.deleteBuffer(this.#uniformBuffer);
+        }
     }
+}
+
+/**
+ * Vertex stage for generated GLSL: the WGSL one in GL.
+ * Clip position as given; varyings have y = 0 at the top.
+ * Rect uniforms come top-left, as WGSL gets them.
+ * @internal
+ */
+export const GENERATED_VERTEX_SHADER = `#version 300 es
+precision highp float;
+in vec3 position;
+out vec2 _vs2fs_location0;
+out vec2 _vs2fs_location1;
+out vec2 _vs2fs_location2;
+uniform vec4 contentRectUv;
+uniform vec4 srcRectUv;
+void main() {
+    vec2 uv = vec2(position.x * 0.5 + 0.5, 0.5 - position.y * 0.5);
+    vec2 uvContent = (uv - contentRectUv.xy) / contentRectUv.zw;
+    _vs2fs_location0 = uv;
+    _vs2fs_location1 = uvContent;
+    _vs2fs_location2 = srcRectUv.xy + uvContent * srcRectUv.zw;
+    gl_Position = vec4(position, 1.0);
+}
+`;
+
+/** What the WebGL backend needs to run GLSL generated from WGSL. @internal */
+export type GeneratedShader = {
+    /** Layout of the WGSL uniform struct, or null when it has none. */
+    layout: StructLayout | null;
+
+    /**
+     * Locations of the `@vertex` inputs by WGSL name, when the module has one.
+     * naga names them by location in GLSL.
+     */
+    attributes?: ReadonlyMap<string, number> | null;
+};
+
+/** Set by the build's patch (`src/wgsl-to-glsl/patch.ts`). */
+const TARGET_HEIGHT_UNIFORM = "vfxTargetHeight";
+
+const UNIFORM_BLOCK_BINDING = 0;
+
+/**
+ * Fail when GL laid the block out apart from the WGSL struct.
+ * naga appends "_" to some names (those ending in a digit, keywords).
+ */
+function checkBlockLayout(
+    gl: WebGL2RenderingContext,
+    program: WebGLProgram,
+    block: number,
+    layout: StructLayout,
+): void {
+    const indices = [
+        ...(gl.getActiveUniformBlockParameter(
+            program,
+            block,
+            gl.UNIFORM_BLOCK_ACTIVE_UNIFORM_INDICES,
+        ) as Uint32Array),
+    ];
+    const query = (pname: number) =>
+        gl.getActiveUniforms(program, indices, pname) as number[];
+    const offsets = query(gl.UNIFORM_OFFSET);
+    const arrayStrides = query(gl.UNIFORM_ARRAY_STRIDE);
+    const matrixStrides = query(gl.UNIFORM_MATRIX_STRIDE);
+    const fields = new Map(layout.fields.map((f) => [f.name, f]));
+    indices.forEach((index, i) => {
+        const info = gl.getActiveUniform(program, index);
+        const glName = (info?.name ?? "")
+            .replace(/\[0\]$/, "")
+            .split(".")
+            .pop() as string;
+        const field =
+            fields.get(glName) ?? fields.get(glName.replace(/_$/, ""));
+        const matches =
+            field !== undefined &&
+            field.offset === offsets[i] &&
+            (field.arrayLength === 0 ||
+                field.arrayStride === arrayStrides[i]) &&
+            (field.columns === 1 || field.columnStride === matrixStrides[i]);
+        if (!matches) {
+            throw new Error(
+                `[VFX-JS] Uniform "${glName}" has a different layout in the generated GLSL than in the WGSL.`,
+            );
+        }
+    });
 }
 
 let warnedTextureHandle = false;

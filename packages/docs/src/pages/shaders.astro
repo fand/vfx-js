@@ -157,6 +157,29 @@ new VFX({ postEffect: [{ frag: passA, target: "a" }, { frag: passB }] });
 // Or use effects from @vfx-js/effects.
 new VFX({ postEffect: { effect: new BloomEffect() } });
 `;
+
+const wgslTemplate = `
+const wgsl = /* wgsl */ \`
+struct Uniforms {
+    resolution: vec2f,
+    offset: vec2f,
+    time: f32,
+};
+@group(0) @binding(0) var<uniform> u: Uniforms;
+@group(0) @binding(1) var src: texture_2d<f32>;
+@group(0) @binding(2) var srcSampler: sampler;
+
+@fragment
+fn main(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+    var uv = (pos.xy - u.offset) / u.resolution; // y = 0 at the top
+    uv.x += sin(uv.y * 20.0 + u.time) * 0.02;
+    return textureSample(src, srcSampler, uv);
+}
+\`;
+
+const vfx = new VFX({ backend: "webgpu" }); // experimental
+await vfx.add(el, { shader: [{ frag: glsl, wgsl }] }); // runs on either backend
+`;
 ---
 
 <Layout
@@ -183,8 +206,10 @@ new VFX({ postEffect: { effect: new BloomEffect() } });
                 <code>texture()</code>.
             </li>
             <li>
-                Output is premultiplied alpha. For transparent pixels, multiply
-                <code>rgb</code> by <code>a</code>.
+                Alpha is straight (not premultiplied). <code>src</code> holds the
+                element's straight color, and the output must be straight too, so
+                <code>texture(src, uv)</code> shows the element as it is. Don't
+                multiply <code>rgb</code> by <code>a</code>: soft edges get darker.
             </li>
             <li>
                 A shader that fails to compile makes <code>vfx.add</code> reject
@@ -294,7 +319,8 @@ new VFX({ postEffect: { effect: new BloomEffect() } });
         <p>
             The backbuffer covers the element plus its overflow, so read it with
             <code>viewport</code>, not <code>offset</code> and
-            <code>resolution</code>.
+            <code>resolution</code>. Its color is premultiplied: divide
+            <code>rgb</code> by <code>a</code> before you output it again.
         </p>
         <div class="Demo">
             <img
@@ -371,8 +397,53 @@ new VFX({ postEffect: { effect: new BloomEffect() } });
                 <code>backbuffer</code>.
             </li>
             <li>
+                Alpha is premultiplied here, unlike in element shaders:
+                <code>src</code> and <code>backbuffer</code> are premultiplied, and
+                the output must be too.
+            </li>
+            <li>
+                A post effect the backend can't run makes <code>new VFX()</code>
+                throw: GLSL on WebGPU, or a <code>shader</code> name that is not a
+                preset. A shader that fails to compile later is logged, and the
+                canvas draws without the post effect.
+            </li>
+            <li>
                 It only sees what VFX-JS draws, not the rest of the page. There is
                 no live demo here, since it would change every demo on this page.
+            </li>
+        </ul>
+    </section>
+
+    <section id="webgpu">
+        <h2>WebGPU (experimental)</h2>
+        <p>
+            <code>{'new VFX({ backend: "webgpu" })'}</code> renders with WebGPU.
+            It is opt-in, and WebGL stays the default. Presets run on both
+            backends. Your own shaders need WGSL there: pass passes with
+            <code>wgsl</code>, and give <code>frag</code> too to run on either.
+        </p>
+        <CodeBlock code={wgslTemplate} lang="ts" label="main.ts" />
+        <ul>
+            <li>
+                Write one <code>@fragment</code> entry point. VFX-JS supplies the
+                vertex stage. Inputs: <code>@builtin(position)</code> and
+                <code>@location(0) uv</code>.
+            </li>
+            <li>
+                y = 0 is the top in WGSL, unlike GLSL: for the position,
+                <code>uv</code>, and the <code>offset</code>, <code>mouse</code>
+                and <code>viewport</code> uniforms.
+            </li>
+            <li>
+                Put the uniforms in one <code>var&lt;uniform&gt;</code> struct at
+                group 0. Fields are filled by name from the built-in uniforms and
+                yours. Read a texture <code>name</code> with the sampler
+                <code>nameSampler</code>.
+            </li>
+            <li>
+                A GLSL string, a pass without <code>wgsl</code>, or a
+                <code>vert</code> throws on WebGPU: <code>add()</code> rejects, and
+                a GLSL post effect makes <code>new VFX()</code> throw.
             </li>
         </ul>
     </section>

@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { vfxConfig } from "@vfx-js/svelte";
     import { VFXTransition } from "@vfx-js/svelte/sveltekit";
     import { Crossfade } from "@vfx-js/transitions";
     import {
@@ -7,7 +8,10 @@
         TRANSITION_PAGES,
         TRANSITION_ROOT_STYLE,
     } from "../styles";
+    import { getGlobalBackend } from "../../utils";
     import { storyNavigate } from "./story-navigation";
+
+    vfxConfig({ backend: getGlobalBackend() });
 
     let index = $state(0);
     const page = $derived(TRANSITION_PAGES[index]);

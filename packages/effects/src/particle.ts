@@ -1,7 +1,7 @@
 // Mouse-driven GPU particles. CPU spawn scheduler picks ring-buffer
 // slots each frame and uploads them to a data texture. A full-screen
 // advect pass moves every live particle through a 3D curl-noise field;
-// a separate gl.POINTS spawn pass overwrites the just-advected texels
+// a separate point-list spawn pass overwrites the just-advected texels
 // for slots that received fresh spawns. pos uses the framework's auto-
 // ping-pong (`persistent: true`); advect runs with `swap: false` so the
 // subsequent spawn pass lands in the same internal buffer. color/vel
@@ -16,21 +16,18 @@ import type {
     EffectRenderTarget,
     EffectTexture,
 } from "@vfx-js/core";
-import {
-    GLSL_CURL_NOISE,
-    LIFE_JITTER_MAX,
-    LIFE_JITTER_MIN,
-} from "./_curl-noise.js";
+import { LIFE_JITTER_MAX, LIFE_JITTER_MIN } from "./_curl-noise.js";
 import {
     clampDt,
-    FRAG_PARTICLE,
-    FRAG_TRAIL_COMPOSITE,
-    GLSL_HASH,
     hexToRgb,
     QUAD_VERTS,
     sanitizeCount,
     stateSizeFromCount,
 } from "./_particle-common.js";
+import { wgslModules } from "./_wgsl-module.js";
+import { wgsl } from "./shaders/particle.wgsl.js";
+
+const SHADERS = wgslModules(wgsl, () => import("./shaders/particle.glsl.js"));
 
 // State texture footprint: 4 internal buffers total (pos persistent =
 // 2 internal, color + vel single = 1 each) × stateSize² × 16 B =
@@ -40,7 +37,7 @@ import {
 
 // Per-frame spawn budget. Spawn entries are uploaded to a square data
 // texture (vec4 per entry: slotId, uvX, uvY, dirAngle) sampled by the
-// gl.POINTS spawn pass. dirAngle = theta in [0, 2π) for mouse spawns,
+// point-list spawn pass. dirAngle = theta in [0, 2π) for mouse spawns,
 // -1 sentinel for screen spawns (no radial impulse). lifeJitter is
 // derived on the GPU via hash. 64×64 = 4096 spawns/frame ≈ 245k
 // spawns/sec at 60 fps.
@@ -52,269 +49,13 @@ const IDLE_THRESHOLD = 0.1;
 
 const SPAWN_TEX_SIZE_VEC: [number, number] = [SPAWN_TEX_SIZE, SPAWN_TEX_SIZE];
 
-// Vertex index per spawn slot. Read in VERT_SPAWN as `int(position)` to
-// pick the right entry in uSpawnTex without depending on gl_VertexID,
-// and to give EffectGeometry a `position` attribute it can count.
+// Vertex index per spawn slot. The spawn vertex stage reads it as
+// `i32(position)` to pick the entry in uSpawnTex; it also gives
+// EffectGeometry a `position` attribute it can count.
 const SPAWN_VERTEX_INDICES = new Float32Array(MAX_SPAWNS_PER_FRAME);
 for (let i = 0; i < MAX_SPAWNS_PER_FRAME; i++) {
     SPAWN_VERTEX_INDICES[i] = i;
 }
-
-// age = 2.0 keeps every slot dead until UPDATE writes a fresh particle.
-const FRAG_INIT_POS = `#version 300 es
-precision highp float;
-out vec4 outColor;
-void main() {
-    outColor = vec4(0.0, 0.0, 0.0, 2.0);
-}
-`;
-
-const FRAG_INIT_COLOR = `#version 300 es
-precision highp float;
-out vec4 outColor;
-void main() {
-    outColor = vec4(0.0);
-}
-`;
-
-const VERT_PARTICLE = `#version 300 es
-precision highp float;
-in vec2 position;
-
-uniform sampler2D posTex;
-uniform sampler2D colorTex;
-uniform vec2 stateSize;
-uniform float pointSize;
-uniform vec2 elementPixel;
-uniform int particleCount;
-uniform float alpha;
-uniform float alphaDecay;
-uniform float fadeIn;
-uniform float fog;
-uniform vec4 contentRectUv;
-
-out vec2 vCorner;
-out vec4 vColor;
-
-void main() {
-    int id = gl_InstanceID;
-    if (id >= particleCount) {
-        gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
-        vCorner = vec2(0.0);
-        vColor = vec4(0.0);
-        return;
-    }
-    int sx = id % int(stateSize.x);
-    int sy = id / int(stateSize.x);
-    vec2 stateUv = (vec2(float(sx), float(sy)) + 0.5) / stateSize;
-    vec4 s = texture(posTex, stateUv);
-    vec4 c = texture(colorTex, stateUv);
-
-    float age = s.w;
-    // smoothstep rise to ~1 at age=fadeIn, then pow-shaped decay to 0
-    // at age=1. Small fadeIn keeps the radial-emit phase visible;
-    // larger values restore the slow fade-in look.
-    float rise = fadeIn > 0.0 ? smoothstep(0.0, fadeIn, age) : 1.0;
-    float fall = pow(max(1.0 - age, 0.0), alphaDecay);
-    float lifeAlpha = rise * fall;
-    if (lifeAlpha <= 0.0) {
-        gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
-        vCorner = vec2(0.0);
-        vColor = vec4(0.0);
-        return;
-    }
-
-    float fogFactor = fog > 0.0
-        ? mix(1.0, smoothstep(1.0, -0.5, s.z), fog)
-        : 1.0;
-
-    vec2 bufferUv = contentRectUv.xy + s.xy * contentRectUv.zw;
-    vec2 ndcPos = bufferUv * 2.0 - 1.0;
-
-    vec2 bufferPixel = elementPixel / max(contentRectUv.zw, vec2(1e-6));
-    vec2 ndcOffset = position * pointSize * 2.0 / bufferPixel;
-    gl_Position = vec4(ndcPos + ndcOffset, 0.0, 1.0);
-
-    vCorner = position;
-    vColor = vec4(c.rgb, lifeAlpha * alpha * fogFactor);
-}
-`;
-
-const FRAG_OUTPUT = `#version 300 es
-precision highp float;
-in vec2 uv;
-in vec2 uvSrc;
-out vec4 outColor;
-
-uniform sampler2D src;
-uniform sampler2D trail;
-uniform float srcOpacity;
-
-void main() {
-    // src is element-sized; the trail buffer extends to the canvas, so
-    // mask src outside [0,1].
-    vec2 inside = step(vec2(0.0), uvSrc) * step(uvSrc, vec2(1.0));
-    float srcMask = inside.x * inside.y;
-    vec4 base = texture(src, clamp(uvSrc, 0.0, 1.0))
-              * srcOpacity * srcMask;
-    vec4 t = texture(trail, uv);
-    outColor = vec4(base.rgb * (1.0 - t.a) + t.rgb, max(base.a, t.a));
-}
-`;
-
-// Full-screen advect pass. Reads posTex (and colorTex.w for life
-// jitter), blends a radial impulse (from velTex, set at spawn) with the
-// curl-noise field as the particle ages. Spawns are written separately
-// by the gl.POINTS spawn pass below.
-const FRAG_ADVECT_POS = `#version 300 es
-precision highp float;
-in vec2 uv;
-out vec4 outColor;
-
-uniform sampler2D posTex;
-uniform sampler2D colorTex;
-uniform sampler2D velTex;
-uniform vec2 elementPixel;
-uniform float time;
-uniform float dt;
-uniform float noiseSpeed;
-uniform float emitSpeed;
-uniform float noiseDelay;
-uniform float noiseScale;
-uniform float noiseAnimation;
-uniform float speedDecay;
-uniform float life;
-${GLSL_CURL_NOISE}
-
-void main() {
-    vec4 s = texture(posTex, uv);
-    float age = s.w;
-    if (age >= 1.0) {
-        outColor = s;
-        return;
-    }
-
-    vec3 curlV = sampleCurl(s.xyz, elementPixel, noiseScale, time * noiseAnimation);
-
-    // velTex.xy is a unit direction in pixel space (0 for screen
-    // spawns). Multiplying by shortAxis/elementPixel converts to a
-    // uv-space velocity that's isotropic in screen px (circular blast
-    // on non-square elements) and short-axis-normalized so emitSpeed
-    // and noiseSpeed share the same uv/sec scale.
-    vec2 radialDirPx = texture(velTex, uv).xy;
-    float shortAxis = min(elementPixel.x, elementPixel.y);
-    vec3 radialV = vec3(
-        radialDirPx * shortAxis / max(elementPixel, vec2(1.0)),
-        0.0
-    );
-
-    float blend = noiseDelay > 0.0 ? smoothstep(0.0, noiseDelay, age) : 1.0;
-    vec3 v = mix(radialV * emitSpeed, curlV * noiseSpeed, blend);
-
-    float taper = pow(clamp(1.0 - age, 0.0, 1.0), speedDecay);
-    vec3 pos = s.xyz + v * dt * taper;
-
-    float lifeMul = max(texture(colorTex, uv).w, 1e-3);
-    age += dt / (max(life, 1e-3) * lifeMul);
-
-    outColor = vec4(pos, age);
-}
-`;
-
-// Spawn pass: gl.POINTS, one point per spawn entry. Each vertex pulls
-// (slotId, uvX, uvY, dirAngle) from uSpawnTex, computes the target
-// state texel center as gl_Position, and writes a single texel of the
-// pos / color / vel RT. The `position` attribute carries the spawn-slot
-// index (0..MAX-1) and gives EffectGeometry its vertex count.
-const VERT_SPAWN = `#version 300 es
-precision highp float;
-in float position;
-
-uniform sampler2D uSpawnTex;
-uniform vec2 uSpawnTexSize;
-uniform int uSpawnCount;
-uniform vec2 stateSize;
-
-out vec4 vSpawn;
-
-void main() {
-    int idx = int(position);
-    if (idx >= uSpawnCount) {
-        gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
-        gl_PointSize = 0.0;
-        vSpawn = vec4(0.0);
-        return;
-    }
-    int sx = idx % int(uSpawnTexSize.x);
-    int sy = idx / int(uSpawnTexSize.x);
-    vec4 s = texelFetch(uSpawnTex, ivec2(sx, sy), 0);
-    int slot = int(s.x);
-    int tx = slot % int(stateSize.x);
-    int ty = slot / int(stateSize.x);
-    vec2 ndc = (vec2(float(tx), float(ty)) + 0.5) / stateSize * 2.0 - 1.0;
-    gl_Position = vec4(ndc, 0.0, 1.0);
-    gl_PointSize = 1.0;
-    vSpawn = s;
-}
-`;
-
-const FRAG_SPAWN_POS = `#version 300 es
-precision highp float;
-in vec4 vSpawn;
-out vec4 outColor;
-
-uniform sampler2D src;
-uniform float alphaThreshold;
-
-void main() {
-    vec2 spawnUv = vSpawn.yz;
-    vec2 inside = step(vec2(0.0), spawnUv) * step(spawnUv, vec2(1.0));
-    float visible = inside.x * inside.y;
-    float a = texture(src, clamp(spawnUv, 0.0, 1.0)).a * visible;
-    if (a < alphaThreshold) {
-        outColor = vec4(0.0, 0.0, 0.0, 2.0); // born dead
-        return;
-    }
-    outColor = vec4(spawnUv, 0.0, 0.0);
-}
-`;
-
-// lifeJitter is hashed from the spawn entry (slot id + uv) to keep
-// every spawn varied without a CPU-side random.
-const FRAG_SPAWN_COLOR = `#version 300 es
-precision highp float;
-in vec4 vSpawn;
-out vec4 outColor;
-
-uniform sampler2D src;
-uniform vec3 color;
-uniform float colorMix;
-uniform vec2 lifeJitterRange;
-${GLSL_HASH}
-
-void main() {
-    vec4 c = texture(src, clamp(vSpawn.yz, 0.0, 1.0));
-    float h = hash21(vSpawn.yz + vec2(vSpawn.x) * 1.7);
-    float lifeJitter = mix(lifeJitterRange.x, lifeJitterRange.y, h);
-    // Un-premultiply; the particle shader multiplies by alpha.
-    vec3 rgb = c.a > 0.0 ? c.rgb / c.a : vec3(0.0);
-    outColor = vec4(mix(rgb, color, colorMix), lifeJitter);
-}
-`;
-
-// Writes the radial direction (unit vector in pixel space) per spawn
-// slot from vSpawn.w (theta). Screen spawns carry -1 sentinel and get
-// zero velocity so they receive only curl-noise advection.
-const FRAG_SPAWN_VEL = `#version 300 es
-precision highp float;
-in vec4 vSpawn;
-out vec4 outColor;
-void main() {
-    float theta = vSpawn.w;
-    vec2 dir = theta >= 0.0 ? vec2(cos(theta), sin(theta)) : vec2(0.0);
-    outColor = vec4(dir, 0.0, 0.0);
-}
-`;
 
 export type ParticleParams = {
     /** Max particles. Capped at construction by the state texture size. */
@@ -424,11 +165,9 @@ export class ParticleEffect implements Effect {
     #stateCapacity: number;
 
     #spawnUniform = new Float32Array(MAX_SPAWNS_PER_FRAME * 4);
-    #spawnRawTex: WebGLTexture | null = null;
     #spawnTexHandle: EffectTexture | null = null;
     #spawnGeometry: EffectGeometry | null = null;
     #particleGeometry: EffectGeometry | null = null;
-    #gl: WebGL2RenderingContext | null = null;
     #contextRestoredUnsub: (() => void) | null = null;
     #nextSlot = 0;
     #birthAccumulator = 0;
@@ -482,13 +221,51 @@ export class ParticleEffect implements Effect {
                 position: { data: SPAWN_VERTEX_INDICES, itemSize: 1 },
             },
         };
-        this.#gl = ctx.gl;
-        this.#allocSpawnTextures(ctx);
+        // Spawn entries, row 0 first; uploaded on frames that spawn.
+        this.#spawnTexHandle = ctx.createDataTexture(this.#spawnUniform, {
+            size: SPAWN_TEX_SIZE_VEC,
+            format: "rgba32f",
+        });
+        // Lost state targets come back blank: seed them again.
         this.#contextRestoredUnsub = ctx.onContextRestored(() => {
-            this.#gl = ctx.gl;
-            this.#allocSpawnTextures(ctx);
             this.#initialized = false;
         });
+        this.#prepare(ctx);
+    }
+
+    #prepare(ctx: EffectContext): void {
+        const pos = this.#posTex;
+        const stamp = this.#stampTex;
+        const spawnGeometry = this.#spawnGeometry;
+        const particleGeometry = this.#particleGeometry;
+        if (!pos || !stamp || !spawnGeometry || !particleGeometry) {
+            return;
+        }
+        ctx.prepare({ wgsl: SHADERS.initPos, target: pos });
+        ctx.prepare({ wgsl: SHADERS.initZero, target: pos });
+        ctx.prepare({ wgsl: SHADERS.advect, target: pos });
+        for (const shader of [
+            SHADERS.spawnPos,
+            SHADERS.spawnColor,
+            SHADERS.spawnVel,
+        ]) {
+            ctx.prepare({
+                wgsl: shader,
+                geometry: spawnGeometry,
+                target: pos,
+                blend: "none",
+            });
+        }
+        for (const blend of ["additive", "premultiplied"] as const) {
+            ctx.prepare({
+                wgsl: SHADERS.particle,
+                geometry: particleGeometry,
+                target: stamp,
+                blend,
+            });
+        }
+        ctx.prepare({ wgsl: SHADERS.trailComposite, target: stamp });
+        ctx.prepare({ wgsl: SHADERS.output });
     }
 
     #allocStateRTs(ctx: EffectContext): void {
@@ -519,74 +296,6 @@ export class ParticleEffect implements Effect {
         this.#velTex = null;
     }
 
-    #createSpawnTex(ctx: EffectContext): {
-        raw: WebGLTexture;
-        handle: EffectTexture;
-    } {
-        const gl = ctx.gl;
-        const tex = gl.createTexture();
-        if (!tex) {
-            throw new Error("[ParticleEffect] Failed to create spawn texture");
-        }
-        gl.bindTexture(gl.TEXTURE_2D, tex);
-        // Counteract the global UNPACK_FLIP_Y_WEBGL=true that the
-        // framework sets for DOM source uploads — our spawn data is a
-        // raw float buffer with row 0 at the top, no flip wanted.
-        gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
-        gl.texImage2D(
-            gl.TEXTURE_2D,
-            0,
-            gl.RGBA32F,
-            SPAWN_TEX_SIZE,
-            SPAWN_TEX_SIZE,
-            0,
-            gl.RGBA,
-            gl.FLOAT,
-            null,
-        );
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-        gl.bindTexture(gl.TEXTURE_2D, null);
-        const handle = ctx.wrapTexture(tex, {
-            size: [SPAWN_TEX_SIZE, SPAWN_TEX_SIZE],
-            filter: "nearest",
-            wrap: "clamp",
-        });
-        return { raw: tex, handle };
-    }
-
-    #allocSpawnTextures(ctx: EffectContext): void {
-        const a = this.#createSpawnTex(ctx);
-        this.#spawnRawTex = a.raw;
-        this.#spawnTexHandle = a.handle;
-    }
-
-    #uploadSpawnTextures(ctx: EffectContext): void {
-        if (!this.#spawnRawTex) {
-            return;
-        }
-        const gl = ctx.gl;
-        // Reset framework's global UNPACK_FLIP_Y_WEBGL=true (set for
-        // DOM source uploads) so row 0 of our raw float buffer maps to
-        // row 0 of the texture.
-        gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
-        gl.bindTexture(gl.TEXTURE_2D, this.#spawnRawTex);
-        gl.texSubImage2D(
-            gl.TEXTURE_2D,
-            0,
-            0,
-            0,
-            SPAWN_TEX_SIZE,
-            SPAWN_TEX_SIZE,
-            gl.RGBA,
-            gl.FLOAT,
-            this.#spawnUniform,
-        );
-        gl.bindTexture(gl.TEXTURE_2D, null);
-    }
-
     render(ctx: EffectContext): void {
         if (
             !this.#posTex ||
@@ -596,15 +305,14 @@ export class ParticleEffect implements Effect {
             !this.#trail ||
             !this.#particleGeometry ||
             !this.#spawnGeometry ||
-            !this.#spawnTexHandle ||
-            !this.#spawnRawTex
+            !this.#spawnTexHandle
         ) {
             return;
         }
 
         // Resize state RTs if `params.count` crossed a power-of-two
         // boundary. dispose-then-create keeps peak GPU memory minimal;
-        // the FRAG_INIT pass below seeds the fresh RTs.
+        // the init pass below seeds the fresh RTs.
         const newSize = stateSizeFromCount(this.params.count);
         if (newSize !== this.#stateSize) {
             this.#disposeStateRTs();
@@ -620,9 +328,9 @@ export class ParticleEffect implements Effect {
             // advect+swap, so a single init draw is enough. color/vel
             // are single-buffer; one clear gives every dead slot known
             // contents until the spawn pass writes it.
-            ctx.draw({ frag: FRAG_INIT_POS, target: this.#posTex });
-            ctx.draw({ frag: FRAG_INIT_COLOR, target: this.#colorTex });
-            ctx.draw({ frag: FRAG_INIT_COLOR, target: this.#velTex });
+            ctx.draw({ wgsl: SHADERS.initPos, target: this.#posTex });
+            ctx.draw({ wgsl: SHADERS.initZero, target: this.#colorTex });
+            ctx.draw({ wgsl: SHADERS.initZero, target: this.#velTex });
             this.#initialized = true;
         }
 
@@ -638,7 +346,7 @@ export class ParticleEffect implements Effect {
 
         const nSpawn = this.#scheduleSpawns(ctx, dt, elementPixel);
         if (nSpawn > 0) {
-            this.#uploadSpawnTextures(ctx);
+            this.#spawnTexHandle.update();
         }
 
         // advect skips its swap when a spawn pass follows, so both
@@ -647,7 +355,7 @@ export class ParticleEffect implements Effect {
         // triggers the per-frame swap.
         const advectSwap = nSpawn === 0;
         ctx.draw({
-            frag: FRAG_ADVECT_POS,
+            wgsl: SHADERS.advect,
             uniforms: {
                 posTex: this.#posTex,
                 colorTex: this.#colorTex,
@@ -675,8 +383,7 @@ export class ParticleEffect implements Effect {
                 stateSize: stateSizeVec,
             };
             ctx.draw({
-                vert: VERT_SPAWN,
-                frag: FRAG_SPAWN_POS,
+                wgsl: SHADERS.spawnPos,
                 geometry: this.#spawnGeometry,
                 uniforms: {
                     ...spawnUniforms,
@@ -687,8 +394,7 @@ export class ParticleEffect implements Effect {
                 blend: "none",
             });
             ctx.draw({
-                vert: VERT_SPAWN,
-                frag: FRAG_SPAWN_COLOR,
+                wgsl: SHADERS.spawnColor,
                 geometry: this.#spawnGeometry,
                 uniforms: {
                     ...spawnUniforms,
@@ -701,8 +407,7 @@ export class ParticleEffect implements Effect {
                 blend: "none",
             });
             ctx.draw({
-                vert: VERT_SPAWN,
-                frag: FRAG_SPAWN_VEL,
+                wgsl: SHADERS.spawnVel,
                 geometry: this.#spawnGeometry,
                 uniforms: spawnUniforms,
                 target: this.#velTex,
@@ -714,8 +419,7 @@ export class ParticleEffect implements Effect {
         this.#particleGeometry.instanceCount = cap;
         ctx.clear(this.#stampTex);
         ctx.draw({
-            vert: VERT_PARTICLE,
-            frag: FRAG_PARTICLE,
+            wgsl: SHADERS.particle,
             uniforms: {
                 posTex: this.#posTex,
                 colorTex: this.#colorTex,
@@ -735,7 +439,7 @@ export class ParticleEffect implements Effect {
         });
 
         ctx.draw({
-            frag: FRAG_TRAIL_COMPOSITE,
+            wgsl: SHADERS.trailComposite,
             uniforms: {
                 trailPrev: this.#trail,
                 particleStamp: this.#stampTex,
@@ -746,7 +450,7 @@ export class ParticleEffect implements Effect {
         });
 
         ctx.draw({
-            frag: FRAG_OUTPUT,
+            wgsl: SHADERS.output,
             uniforms: {
                 src: ctx.src,
                 trail: this.#trail,
@@ -761,7 +465,7 @@ export class ParticleEffect implements Effect {
         dt: number,
         elementPixel: readonly [number, number],
     ): number {
-        // GLSL uv runs bottom-up; ctx.mouse is top-left.
+        // Particle uv runs bottom-up; ctx.mouse is top-left.
         const mouseUv: [number, number] = [
             ctx.mouse[0] / Math.max(1, elementPixel[0]),
             1 - ctx.mouse[1] / Math.max(1, elementPixel[1]),
@@ -822,8 +526,8 @@ export class ParticleEffect implements Effect {
         const elemPxY = Math.max(1, elementPixel[1]);
         const buf = this.#spawnUniform;
         let i = 0;
-        // .w = theta in [0, 2π) for mouse spawns. FRAG_SPAWN_VEL turns
-        // it into a unit (cosθ, sinθ) in pixel space; FRAG_ADVECT_POS
+        // .w = theta in [0, 2π) for mouse spawns. The spawnVel pass turns
+        // it into a unit (cosθ, sinθ) in pixel space; the advect pass
         // divides by elementPixel for circular symmetry on non-square
         // elements.
         for (; i < nMouse; i++) {
@@ -861,13 +565,9 @@ export class ParticleEffect implements Effect {
     dispose(): void {
         this.#contextRestoredUnsub?.();
         this.#contextRestoredUnsub = null;
-        if (this.#gl && this.#spawnRawTex) {
-            this.#gl.deleteTexture(this.#spawnRawTex);
-        }
-        this.#spawnRawTex = null;
+        this.#spawnTexHandle?.dispose();
         this.#spawnTexHandle = null;
         this.#spawnGeometry = null;
-        this.#gl = null;
         this.#disposeStateRTs();
         this.#stampTex?.dispose();
         this.#trail?.dispose();

@@ -115,6 +115,7 @@ struct Uniforms { offset: vec2f, resolution: vec2f, mouse: vec2f };
             setPipeline: vi.fn(),
             setBindGroup: vi.fn(),
             setViewport: vi.fn(),
+            setScissorRect: vi.fn(),
             draw: vi.fn(),
             end: vi.fn(),
         };
@@ -195,8 +196,18 @@ struct Uniforms { offset: vec2f, resolution: vec2f, mouse: vec2f };
         });
         backend.endFrame();
 
-        // One pass for the clear, one for the draw, and no present pass.
-        expect(encoder.beginRenderPass).toHaveBeenCalledTimes(2);
+        // The clear folds into the draw's pass, and there is no present pass.
+        expect(encoder.beginRenderPass).toHaveBeenCalledTimes(1);
+        expect(encoder.beginRenderPass).toHaveBeenCalledWith(
+            expect.objectContaining({
+                colorAttachments: [
+                    expect.objectContaining({
+                        loadOp: "clear",
+                        storeOp: "store",
+                    }),
+                ],
+            }),
+        );
         expect(context.getCurrentTexture).toHaveBeenCalledTimes(1);
         expect(pass.setViewport).toHaveBeenCalledWith(2, 3, 8, 4, 0, 1);
         expect(Array.from(new Float32Array(writes[0]))).toEqual([
@@ -208,6 +219,101 @@ struct Uniforms { offset: vec2f, resolution: vec2f, mouse: vec2f };
             [4, 2],
         );
         expect(device.queue.submit).toHaveBeenCalledTimes(1);
+    });
+
+    async function readyFrameBackend() {
+        const setup = makeFrameBackend();
+        const program = setup.backend.createProgram({
+            language: "wgsl",
+            frag: WGSL,
+        });
+        setup.backend.prepare(program, "premultiplied", ["canvas"]);
+        await Promise.resolve();
+        const draw = (viewport = { x: 0, y: 0, w: 16, h: 16 }) =>
+            setup.backend.draw({
+                program,
+                uniforms: {},
+                target: null,
+                viewport,
+                blend: "premultiplied",
+            });
+        return { ...setup, program, draw };
+    }
+
+    it("draw() returns false until its pipeline is built", () => {
+        const { backend } = makeFrameBackend();
+        const program = backend.createProgram({ language: "wgsl", frag: WGSL });
+        backend.beginFrame();
+        expect(
+            backend.draw({
+                program,
+                uniforms: {},
+                target: null,
+                viewport: { x: 0, y: 0, w: 16, h: 16 },
+                blend: "none",
+            }),
+        ).toBe(false);
+        backend.endFrame();
+    });
+
+    it("drops a batch, and submits a committed one after the work before it", async () => {
+        const { backend, device, encoder, draw } = await readyFrameBackend();
+        backend.beginFrame();
+        backend.clear({ target: null, color: true, depth: false });
+        backend.beginBatch();
+        expect(draw()).toBe(true);
+        backend.endBatch(false);
+        backend.endFrame();
+        // Only the clear: the dropped batch is never finished.
+        expect(encoder.finish).toHaveBeenCalledTimes(1);
+        expect(device.queue.submit.mock.calls[0][0]).toHaveLength(1);
+
+        backend.beginFrame();
+        backend.clear({ target: null, color: true, depth: false });
+        backend.beginBatch();
+        draw();
+        backend.endBatch(true);
+        draw();
+        backend.endFrame();
+        // The batch, with the clear folded in, then the draw after it.
+        expect(device.queue.submit.mock.calls[1][0]).toHaveLength(2);
+    });
+
+    it("clips a viewport to the target and stretches the quad to match", async () => {
+        const { backend, pass, writes, draw } = await readyFrameBackend();
+        backend.beginFrame();
+        draw({ x: 0, y: 0, w: 16, h: 16 });
+        draw({ x: -8, y: 4, w: 16, h: 16 });
+        backend.endFrame();
+        expect(pass.setViewport).toHaveBeenNthCalledWith(1, 0, 0, 16, 16, 0, 1);
+        expect(pass.setViewport).toHaveBeenNthCalledWith(2, 0, 4, 8, 12, 0, 1);
+        // Identity rects, then the quad transform.
+        expect(Array.from(new Float32Array(writes[0]))).toEqual([
+            0, 0, 1, 1, 0, 0, 1, 1, 1, 1, 0, 0,
+        ]);
+        // The left half is cut off: 2x wide, centred on the clip's left edge.
+        // 16 px tall over 12 px, its centre 2 px below the clip's centre.
+        expect(Array.from(new Float32Array(writes[1])).slice(8)).toEqual(
+            [2, 16 / 12, -1, -1 / 3].map(Math.fround),
+        );
+    });
+
+    it("clears part of a target with a draw, once its pipeline is built", async () => {
+        const { backend, pass } = makeFrameBackend();
+        const scissor = { x: 2, y: 2, w: 4, h: 4 };
+        backend.beginFrame();
+        expect(
+            backend.clear({ target: null, color: true, depth: false, scissor }),
+        ).toBe(false);
+        backend.endFrame();
+        await Promise.resolve();
+        backend.beginFrame();
+        expect(
+            backend.clear({ target: null, color: true, depth: false, scissor }),
+        ).toBe(true);
+        backend.endFrame();
+        expect(pass.setScissorRect).toHaveBeenCalledWith(2, 2, 4, 4);
+        expect(pass.draw).toHaveBeenCalledWith(6);
     });
 });
 
@@ -390,7 +496,8 @@ struct Uniforms { time: f32 };
         // The source is uploaded again, and the sampler and uniform buffer are new.
         expect(second.queue.copyExternalImageToTexture).toHaveBeenCalled();
         expect(second.createSampler).toHaveBeenCalledTimes(1);
-        expect(second.createBuffer).toHaveBeenCalledTimes(1);
+        // One for the shader's uniforms, one for the vertex stage.
+        expect(second.createBuffer).toHaveBeenCalledTimes(2);
         expect(second.queue.submit).toHaveBeenCalledTimes(1);
     });
 

@@ -1,5 +1,6 @@
 import type {
     BackendTexture,
+    DataTextureDesc,
     TextureFilter,
     TextureSource,
     TextureWrap,
@@ -18,13 +19,15 @@ export type TextureOpts = {
      * {@link EffectContext.wrapTexture} for WebGLTexture sources.
      */
     externalHandle?: WebGLTexture;
+
+    /** Typed data to upload instead of an image, row 0 first. */
+    data?: DataTextureDesc;
 };
 
 /**
  * Texture wrapper over a WebGL2 `TEXTURE_2D`.
  *
- * Matches the behaviour of the Three.js texture types previously used
- * by VFX-JS: Y-flipped unpack, non-premultiplied alpha (unless
+ * Defaults: Y-flipped unpack, non-premultiplied alpha (unless
  * {@link premultiplyAlpha}), linear filter,
  * and RGBA format. Use {@link needsUpdate} to re-upload from a live
  * canvas/video source on the next bind.
@@ -49,6 +52,9 @@ export class Texture implements BackendTexture, Restorable {
     /** Source image/canvas/video; exposed for identity comparison. */
     source: TextureSource | null = null;
 
+    /** Typed data of a data texture. */
+    data: DataTextureDesc | null = null;
+
     #ctx: GLContext;
     #uploaded = false;
     #registered: boolean;
@@ -70,6 +76,7 @@ export class Texture implements BackendTexture, Restorable {
         if (source) {
             this.source = source;
         }
+        this.data = opts?.data ?? null;
         this.#registered = opts?.autoRegister !== false && !this.#external;
         if (this.#registered) {
             ctx.addResource(this);
@@ -119,7 +126,12 @@ export class Texture implements BackendTexture, Restorable {
     #upload(strict: boolean): void {
         const gl = this.gl;
         const src = this.source;
+        // Flip so row 0 is row 0 for generated GLSL too, as for images.
         gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+        if (this.data) {
+            this.#uploadData(this.data);
+            return;
+        }
         gl.pixelStorei(
             gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,
             this.premultiplyAlpha,
@@ -160,6 +172,50 @@ export class Texture implements BackendTexture, Restorable {
             );
         }
         this.#applyParams();
+        this.#uploaded = true;
+    }
+
+    #uploadData(desc: DataTextureDesc): void {
+        const gl = this.gl;
+        gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+        gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+        const [internal, type] =
+            desc.format === "rgba8"
+                ? [gl.RGBA8, gl.UNSIGNED_BYTE]
+                : [
+                      desc.format === "rgba16f" ? gl.RGBA16F : gl.RGBA32F,
+                      gl.FLOAT,
+                  ];
+        const levels = [desc.data, ...(desc.levels ?? [])];
+        levels.forEach((data, level) => {
+            gl.texImage2D(
+                gl.TEXTURE_2D,
+                level,
+                internal,
+                Math.max(1, desc.width >> level),
+                Math.max(1, desc.height >> level),
+                0,
+                gl.RGBA,
+                type,
+                data,
+            );
+        });
+        gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+        this.#applyParams();
+        if (levels.length > 1) {
+            gl.texParameteri(
+                gl.TEXTURE_2D,
+                gl.TEXTURE_MIN_FILTER,
+                this.minFilter === "nearest"
+                    ? gl.NEAREST_MIPMAP_NEAREST
+                    : gl.LINEAR_MIPMAP_LINEAR,
+            );
+            gl.texParameteri(
+                gl.TEXTURE_2D,
+                gl.TEXTURE_MAX_LEVEL,
+                levels.length - 1,
+            );
+        }
         this.#uploaded = true;
     }
 

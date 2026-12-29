@@ -2,44 +2,13 @@
 // strip's sample toward the center. Ported from Figma's "Slice shift" effect.
 // Zero-runtime-dep effect — imports ONLY types from @vfx-js/core.
 import type { Effect, EffectContext } from "@vfx-js/core";
-import { GLSL_COMMON } from "./_figma-common.js";
+import { wgslModules } from "./_wgsl-module.js";
+import { wgsl } from "./shaders/slice-shift.wgsl.js";
 
-const FRAG_SLICE_SHIFT = `#version 300 es
-precision highp float;
-in vec2 uvContent;
-out vec4 outColor;
-uniform sampler2D src;
-uniform vec4 srcRectUv;
-uniform vec2 center;
-uniform vec2 resolution;
-uniform float angle;
-uniform float size;
-uniform float shift;
-uniform float random;
-${GLSL_COMMON}
-
-vec4 readTex(vec2 c) {
-    return texture(src, srcRectUv.xy + fract(c) * srcRectUv.zw);
-}
-
-// Per-strip sample offset, in strip-size units, along the division axis.
-// Strip n samples toward the center strip by n * shift, so shift = 1 makes
-// every strip show the center strip. random adds a per-strip jitter.
-float stripShift(float n) {
-    float jitter = (hash11(n) * 2.0 - 1.0) * random;
-    return n * shift + jitter;
-}
-
-void main(void) {
-    // Division axis in element-pixel space; strips stack along it.
-    vec2 dir = vec2(cos(radians(angle)), sin(radians(angle)));
-    float t = dot((uvContent - center) * resolution, dir);
-    float n = floor(t / size + 0.5);
-
-    vec2 uv = uvContent - stripShift(n) * size * dir / resolution;
-    outColor = readTex(uv);
-}
-`;
+const SHADERS = wgslModules(
+    wgsl,
+    () => import("./shaders/slice-shift.glsl.js"),
+);
 
 export type SliceShiftParams = {
     /** Per-strip shift toward the center, in strip-size units. 1 = every strip shows the center strip. */
@@ -76,11 +45,15 @@ export class SliceShiftEffect implements Effect {
         Object.assign(this.params, updates);
     }
 
+    init(ctx: EffectContext): void {
+        ctx.prepare({ wgsl: SHADERS.sliceShift });
+    }
+
     render(ctx: EffectContext): void {
         const p = this.params;
         const [w, h] = ctx.dims.element;
         ctx.draw({
-            frag: FRAG_SLICE_SHIFT,
+            wgsl: SHADERS.sliceShift,
             uniforms: {
                 src: ctx.src,
                 center: [p.centerX, p.centerY],
@@ -88,7 +61,7 @@ export class SliceShiftEffect implements Effect {
                 angle: p.angle,
                 size: Math.max(1, p.size),
                 shift: p.shift,
-                random: Math.min(1, Math.max(0, p.random)),
+                jitter: Math.min(1, Math.max(0, p.random)),
             },
             target: ctx.target,
         });

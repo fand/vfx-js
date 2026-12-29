@@ -68,7 +68,7 @@ const OPT_KEYS = [
 ] as const;
 
 export type RouterContext = {
-    /** The handle, or null while there is none (SSR, no WebGL). */
+    /** The handle, or null while there is none (SSR, no GPU API). */
     handle(): TransitionHandle | null;
     scope: TransitionScope;
     /** The Vue app this component is mounted in. */

@@ -27,6 +27,7 @@ export function useVFXConfig(config: MaybeRefOrGetter<VFXConfig>): void {
                 zIndex: value.zIndex,
                 postEffect: value.postEffect,
                 autoplay: value.autoplay,
+                backend: value.backend,
             };
         },
         (value) => setConfig(owner, value),

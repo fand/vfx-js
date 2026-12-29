@@ -1,7 +1,9 @@
 // M2 Gold Shatter (holospot engine/materials/shatter.ts, MIT © 2026 Dmitry Kurash): a cracked-ice mosaic of
 // chord-split Voronoi shards, each a buried, tilted linear grating of one of three pitch families, under a yellow
 // (long-pass) lacquer on aluminium: warm palette, gold mirror, embossed creases on part of the borders.
-import fragmentMain from "../glsl/holo-shatter.js";
+import { wgslChunkModules } from "../../_wgsl-module.js";
+import { glsl } from "../../shaders/holo-shatter.glsl.js";
+import { wgsl } from "../../shaders/holo-shatter.wgsl.js";
 import type { GratingSummary, ParamValues, TintInputs } from "../types.js";
 import {
     DEG,
@@ -36,8 +38,7 @@ const lacquer = (v: ParamValues) =>
 
 export const shatter: MaterialDef = {
     id: "shatter",
-    fragmentMain,
-    extraChunks: [],
+    shaders: wgslChunkModules(wgsl, glsl),
 
     uniforms(values: ParamValues): Uniforms {
         const [a, b, c] = pitches(values);
@@ -72,10 +73,6 @@ export const shatter: MaterialDef = {
                 Math.max(Math.round(numParam(values, "shatter.seed", 7)), 0) >>>
                 0,
         };
-    },
-
-    defines(): Record<string, string | number> {
-        return {};
     },
 
     // Three families A/B/C (Elem.fam = family index). Shard orientations are random, so ĝ ∥ q for the orders and the

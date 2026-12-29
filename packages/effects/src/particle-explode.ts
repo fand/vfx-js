@@ -11,205 +11,25 @@ import type {
     EffectRenderTarget,
 } from "@vfx-js/core";
 import {
-    GLSL_CURL_NOISE,
-    LIFE_JITTER_MAX,
-    LIFE_JITTER_MIN,
-} from "./_curl-noise.js";
-import {
     clampDt,
-    FRAG_PARTICLE,
-    FRAG_TRAIL_COMPOSITE,
-    GLSL_HASH,
     hexToRgb,
     QUAD_VERTS,
     sanitizeCount,
     stateSizeFromCount,
 } from "./_particle-common.js";
+import { wgslModules } from "./_wgsl-module.js";
+import { wgsl } from "./shaders/particle-explode.wgsl.js";
 
-const LIFE_JITTER_MIN_GLSL = LIFE_JITTER_MIN.toFixed(4);
-const LIFE_JITTER_MAX_GLSL = LIFE_JITTER_MAX.toFixed(4);
+const SHADERS = wgslModules(
+    wgsl,
+    () => import("./shaders/particle-explode.glsl.js"),
+);
 
 // State texture size is decoupled from image resolution and auto-
 // derived from `count` (smallest power-of-two square grid that fits).
 // Each texel is a particle slot; on burst, slots with id < params.count
 // emit at a hashed random uv across the element. 1024² is the 1M cap
 // at the default `count`.
-
-// On burst: slots with id < count emit at a hashed uv (random point on
-// the element); slots beyond count are written dead (age=2). Otherwise
-// advects via curl + radial outward bias.
-const FRAG_UPDATE_POS = `#version 300 es
-precision highp float;
-in vec2 uv;
-out vec4 outColor;
-
-uniform sampler2D posTex;
-uniform vec2 stateSize;
-uniform vec2 elementPixel;
-uniform float time;
-uniform float dt;
-uniform float noiseSpeed;
-uniform float noiseScale;
-uniform float noiseAnimation;
-uniform float speedDecay;
-uniform float outwardBias;
-uniform float duration;
-uniform float count;
-uniform int uBurst;
-${GLSL_HASH}
-${GLSL_CURL_NOISE}
-
-void main() {
-    if (uBurst == 1) {
-        ivec2 pix = ivec2(floor(uv * stateSize));
-        float fid = float(pix.y * int(stateSize.x) + pix.x);
-        if (fid >= count) {
-            outColor = vec4(0.0, 0.0, 0.0, 2.0); // dead
-            return;
-        }
-        vec2 spawnUv = vec2(
-            hash21(uv * 31.7 + 11.13),
-            hash21(uv * 73.13 + 7.71)
-        );
-        float z0 = (hash21(uv * 53.7 + 0.81) - 0.5) * 0.02;
-        outColor = vec4(spawnUv, z0, 0.0);
-        return;
-    }
-
-    vec4 s = texture(posTex, uv);
-    float age = s.w;
-    if (age >= 1.0) {
-        outColor = s;
-        return;
-    }
-
-    vec3 vNoise = sampleCurl(s.xyz, elementPixel, noiseScale, time * noiseAnimation);
-    vec3 outward = vec3(s.xy - vec2(0.5), s.z) * outwardBias;
-
-    float taper = pow(clamp(1.0 - age, 0.0, 1.0), speedDecay);
-    vec3 pos = s.xyz + (vNoise + outward) * noiseSpeed * dt * taper;
-
-    float lifespanScale = mix(
-        ${LIFE_JITTER_MIN_GLSL},
-        ${LIFE_JITTER_MAX_GLSL},
-        hash21(uv * 91.7 + 1.234)
-    );
-    age += dt / max(duration * lifespanScale, 1e-3);
-
-    outColor = vec4(pos, age);
-}
-`;
-
-// Burst-only color seed: slots with id < count sample src at the same
-// hashed uv FRAG_UPDATE_POS uses for their spawn position; slots
-// beyond count are cleared. Color is static after burst, so this runs
-// once per trigger and colorTex is single-buffer (no ping-pong).
-const FRAG_BURST_COLOR = `#version 300 es
-precision highp float;
-in vec2 uv;
-out vec4 outColor;
-
-uniform sampler2D src;
-uniform vec4 srcRectUv;
-uniform vec2 stateSize;
-uniform float count;
-uniform vec3 color;
-uniform float colorMix;
-${GLSL_HASH}
-
-void main() {
-    ivec2 pix = ivec2(floor(uv * stateSize));
-    float fid = float(pix.y * int(stateSize.x) + pix.x);
-    if (fid >= count) {
-        outColor = vec4(0.0);
-        return;
-    }
-    vec2 spawnUv = vec2(
-        hash21(uv * 31.7 + 11.13),
-        hash21(uv * 73.13 + 7.71)
-    );
-    vec2 sampleUv = srcRectUv.xy + spawnUv * srcRectUv.zw;
-    vec4 c = texture(src, sampleUv);
-    // Un-premultiply; the particle shader multiplies by alpha.
-    vec3 rgb = c.a > 0.0 ? c.rgb / c.a : vec3(0.0);
-    outColor = vec4(mix(rgb, color, colorMix), c.a);
-}
-`;
-
-const VERT_PARTICLE = `#version 300 es
-precision highp float;
-in vec2 position;
-
-uniform sampler2D posTex;
-uniform sampler2D colorTex;
-uniform vec2 stateSize;
-uniform float pointSize;
-uniform vec2 elementPixel;
-uniform int particleCount;
-uniform float alpha;
-uniform float alphaDecay;
-uniform float fog;
-uniform vec4 contentRectUv;
-
-out vec2 vCorner;
-out vec4 vColor;
-
-void main() {
-    int id = gl_InstanceID;
-    if (id >= particleCount) {
-        gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
-        vCorner = vec2(0.0);
-        vColor = vec4(0.0);
-        return;
-    }
-    int sx = id % int(stateSize.x);
-    int sy = id / int(stateSize.x);
-    vec2 stateUv = (vec2(float(sx), float(sy)) + 0.5) / stateSize;
-    vec4 s = texture(posTex, stateUv);
-    vec4 c = texture(colorTex, stateUv);
-
-    float age = s.w;
-    // Quarter-cosine envelope: full alpha at trigger, 0 at age=1.
-    // alphaDecay > 1 holds peak alpha longer; < 1 makes the fade snappy.
-    float lifeAlpha = (age >= 0.0 && age < 1.0)
-        ? pow(cos(age * 1.5707963), alphaDecay)
-        : 0.0;
-    if (lifeAlpha <= 0.0) {
-        gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
-        vCorner = vec2(0.0);
-        vColor = vec4(0.0);
-        return;
-    }
-
-    float fogFactor = fog > 0.0
-        ? mix(1.0, smoothstep(1.0, -0.5, s.z), fog)
-        : 1.0;
-
-    vec2 bufferUv = contentRectUv.xy + s.xy * contentRectUv.zw;
-    vec2 ndcPos = bufferUv * 2.0 - 1.0;
-
-    vec2 bufferPixel = elementPixel / max(contentRectUv.zw, vec2(1e-6));
-    vec2 ndcOffset = position * pointSize * 2.0 / bufferPixel;
-    gl_Position = vec4(ndcPos + ndcOffset, 0.0, 1.0);
-
-    vCorner = position;
-    vColor = vec4(c.rgb, c.a * lifeAlpha * alpha * fogFactor);
-}
-`;
-
-// Particles only — the source element is "shattered" away on trigger
-// and never composited back in until reset().
-const FRAG_OUTPUT = `#version 300 es
-precision highp float;
-in vec2 uv;
-out vec4 outColor;
-
-uniform sampler2D trail;
-
-void main() {
-    outColor = texture(trail, uv);
-}
-`;
 
 export type ParticleExplodeParams = {
     /** Particle count. Hard-capped by the state texture size² (default 1M). */
@@ -350,6 +170,38 @@ export class ParticleExplodeEffect implements Effect {
         this.#particleGeometry = {
             attributes: { position: QUAD_VERTS },
         };
+        // Until the burst, the effect only blits. Start loading the burst
+        // shaders right after init() without holding the element back; on
+        // WebGL they compile at the first burst, as they did before.
+        setTimeout(() => {
+            this.#prepareBurst(ctx);
+        }, 0);
+    }
+
+    // Whether every burst pipeline is ready. Asks for all of them.
+    #prepareBurst(ctx: EffectContext): boolean {
+        const pos = this.#posTex;
+        const stamp = this.#stampTex;
+        const geometry = this.#particleGeometry;
+        if (!pos || !stamp || !geometry) {
+            return false;
+        }
+        let ready = ctx.prepare({ wgsl: SHADERS.updatePos, target: pos });
+        ready = ctx.prepare({ wgsl: SHADERS.burstColor, target: pos }) && ready;
+        const blend =
+            this.params.blend === "normal" ? "premultiplied" : "additive";
+        ready =
+            ctx.prepare({
+                wgsl: SHADERS.particle,
+                geometry,
+                target: stamp,
+                blend,
+            }) && ready;
+        ready =
+            ctx.prepare({ wgsl: SHADERS.trailComposite, target: stamp }) &&
+            ready;
+        ready = ctx.prepare({ wgsl: SHADERS.output }) && ready;
+        return ready;
     }
 
     #allocStateRTs(ctx: EffectContext): void {
@@ -405,7 +257,11 @@ export class ParticleExplodeEffect implements Effect {
             this.#allocStateRTs(ctx);
         }
 
-        if (!this.#triggered) {
+        // Hold a new burst until its shaders are ready.
+        if (
+            !this.#triggered ||
+            (this.#burstPending && !this.#prepareBurst(ctx))
+        ) {
             ctx.blit(ctx.src, ctx.target);
             return;
         }
@@ -435,7 +291,7 @@ export class ParticleExplodeEffect implements Effect {
 
             const cap = this.#cap();
             ctx.draw({
-                frag: FRAG_UPDATE_POS,
+                wgsl: SHADERS.updatePos,
                 uniforms: {
                     posTex: this.#posTex,
                     stateSize: this.#stateSize,
@@ -456,7 +312,7 @@ export class ParticleExplodeEffect implements Effect {
 
             if (burst === 1) {
                 ctx.draw({
-                    frag: FRAG_BURST_COLOR,
+                    wgsl: SHADERS.burstColor,
                     uniforms: {
                         src: ctx.src,
                         stateSize: this.#stateSize,
@@ -474,8 +330,7 @@ export class ParticleExplodeEffect implements Effect {
             this.#particleGeometry.instanceCount = cap;
             ctx.clear(this.#stampTex);
             ctx.draw({
-                vert: VERT_PARTICLE,
-                frag: FRAG_PARTICLE,
+                wgsl: SHADERS.particle,
                 uniforms: {
                     posTex: this.#posTex,
                     colorTex: this.#colorTex,
@@ -502,7 +357,7 @@ export class ParticleExplodeEffect implements Effect {
         }
 
         ctx.draw({
-            frag: FRAG_TRAIL_COMPOSITE,
+            wgsl: SHADERS.trailComposite,
             uniforms: {
                 trailPrev: this.#trail,
                 particleStamp: this.#stampTex,
@@ -513,8 +368,8 @@ export class ParticleExplodeEffect implements Effect {
         });
 
         ctx.draw({
-            frag: FRAG_OUTPUT,
-            uniforms: { trail: this.#trail },
+            wgsl: SHADERS.output,
+            uniforms: { tex: this.#trail },
             target: ctx.target,
         });
     }

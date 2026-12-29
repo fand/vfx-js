@@ -4,12 +4,12 @@ This file provides guidance to coding agents when working with code in this repo
 
 ## Project Overview
 
-VFX-JS is a monorepo containing WebGL visual effects libraries for web development. The core library (@vfx-js/core) provides WebGL-powered effects that can be easily attached to HTML elements, with React bindings available via @vfx-js/react.
+VFX-JS is a monorepo of libraries that add shader effects to HTML elements. The core library (@vfx-js/core) renders with WebGL2 or WebGPU, and has bindings for React, Vue, Svelte and Astro.
 
 ## Architecture
 
 This is a Turborepo monorepo with the following key packages:
-- `packages/vfx-js/` - Core VFX library (@vfx-js/core) built with Three.js
+- `packages/vfx-js/` - Core VFX library (@vfx-js/core). No runtime dependencies
 - `packages/react/` - React bindings (@vfx-js/react)
 - `packages/react-vfx/` - Backward-compat wrapper re-exporting @vfx-js/react
 - `packages/vue/` - Vue bindings for transitions and element effects (@vfx-js/vue, with `@vfx-js/vue/nuxt`)
@@ -17,13 +17,16 @@ This is a Turborepo monorepo with the following key packages:
 - `packages/astro/` - Astro components for transitions and element effects (@vfx-js/astro, with `@vfx-js/astro/client`). Ships source, no build
 - `packages/docs/` - Documentation website and demos
 - `packages/storybook/` - Component stories and visual tests
-- `packages/effects/` - Additional effect implementations
+- `packages/effects/` - Prebuilt effects (@vfx-js/effects)
 - `packages/transitions/` - Transition presets for `addTransition` (@vfx-js/transitions)
 - `packages/docs-transitions/` - Transitions demo and docs site (Next.js, private)
 - `packages/framework-testbed/` - Astro, Nuxt, SvelteKit and Void apps to check the bindings locally (private)
 - `packages/docs-react/` - React-specific documentation
+- `packages/examples/` - Example gallery (private)
 
-The core library uses Three.js for WebGL rendering and provides a VFX class that manages effects applied to DOM elements. Effects are shader-based and can be configured with various parameters including uniforms, overflow settings, and timing controls.
+The core library has no rendering framework. It draws through an internal backend interface with two backends: WebGL2 (`src/gl/`, the default) and WebGPU (`src/webgpu/`, opt-in with `backend: "webgpu"`). The `VFX` class manages effects on DOM elements. Effects are shaders configured with uniforms, overflow and timing options.
+
+Built-in shaders (effects, core presets, transitions, some stories) are written once in WGSL. `gen:glsl` makes the GLSL for WebGL2 with naga, and the output is committed. After you edit a `*.wgsl.ts`, run `pnpm --filter <package> gen:glsl` (needs naga-cli; see "Built-in Effects in WGSL" in `CONTRIBUTING.md`). Tests fail when the GLSL is stale. The build does not need naga.
 
 ## Common Commands
 
@@ -41,7 +44,7 @@ The core library uses Three.js for WebGL rendering and provides a VFX class that
 - `pnpm --filter docs test` also fails when a public API uses a type its package does not export, or a doc comment has a `{@link}` that does not resolve. The API reference only lists exported types, so export the type (or add it to `ignored` in `packages/docs/scripts/check-api.mjs`).
 
 ### Testing
-- `pnpm test` - Run tests in every package that has them (core, effects, transitions, react, react-vfx, vue, svelte, astro)
+- `pnpm test` - Run tests in every package that has them (core, effects, transitions, react, react-vfx, vue, svelte, astro, docs)
 - `pnpm --filter @vfx-js/core run test:watch` - Run tests in watch mode
 
 ### Package-specific Development
@@ -62,16 +65,15 @@ The core library uses Three.js for WebGL rendering and provides a VFX class that
 
 ### Code Style
 - Uses Biome for consistent formatting (4-space indentation)
-- TypeScript throughout with dual ESM/CJS builds
-- Three.js is the primary WebGL framework dependency
+- TypeScript throughout
 
 ### Build System
 - Turborepo manages the monorepo builds and caching
-- Each package builds to both ESM and CJS formats
+- Core, effects, transitions, react, react-vfx and vue build to both ESM and CJS
 - The API reference (`/vfx-js/docs/`) is part of the docs site. `@vfx-js/core`'s build writes TypeDoc JSON for core and effects to `packages/vfx-js/docs-build/api.json`, and `packages/docs/src/api/` renders it with Astro. Build core before running the docs site
 
 ### Testing
-- Packages use Vitest for testing
+- Packages use Vitest for testing (docs runs node scripts)
 - Test files are located alongside source files with `.test.ts` extension
 - Run package-specific tests: `pnpm --filter @vfx-js/core run test`
 

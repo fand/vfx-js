@@ -109,7 +109,10 @@ the setup for each framework.
 ## Browser support
 
 VFX-JS needs WebGL. Without it, `VFX.init()` returns `null`, so you can
-leave the page as plain HTML. When the user prefers reduced motion, VFX-JS renders
+leave the page as plain HTML.
+`new VFX({ backend: "webgpu" })` renders with WebGPU instead. It is
+experimental and opt-in; WebGL stays the default. On WebGPU, your own
+shaders and effects need WGSL (see [Effect API](docs/EFFECT.md#webgpu)). When the user prefers reduced motion, VFX-JS renders
 nothing, and transitions cut to the new content.
 
 Effects on `<img>` and `<video>` work the same in every browser.

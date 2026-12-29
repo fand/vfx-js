@@ -360,6 +360,63 @@ The prelude gives you:
 A shader that fails to compile logs the error with line numbers in your
 `frag`, then cuts straight to the new content.
 
+### `ShaderTransition` on WebGPU
+
+`frag` is GLSL, so it runs only on the WebGL backend. With
+`new VFX({ backend: "webgpu" })`, give `wgsl` as well. Build it with
+`transitionWgsl(body, { uniforms })`:
+
+```ts
+import { ShaderTransition, transitionWgsl } from "@vfx-js/core";
+
+class Wipe extends ShaderTransition<{ softness?: number }> {
+    name = "wipe";
+    frag = `...`; // the GLSL above, for WebGL
+    wgsl = transitionWgsl(
+        `
+fn transition(uv: vec2f, t: f32) -> vec4f {
+    let m = smoothstep(t - u.softness, t + u.softness, uv.x);
+    return mix(readTo(uv), readFrom(uv), m);
+}
+`,
+        { uniforms: "softness: f32," },
+    );
+    uniforms() {
+        return { softness: this.params.softness ?? 0.05 };
+    }
+}
+```
+
+- The body defines `fn transition(uv: vec2f, t: f32) -> vec4f`.
+  `transitionWgsl` adds the uniform struct, the textures, the helpers and
+  the entry point.
+- `uv` and `fragCoord` (the pixel position in the target) have y = 0 at the
+  top, as everywhere in WGSL. GLSL's `uv` has y = 0 at the bottom.
+- The helpers are the same: `readFrom(p)`, `readTo(p)`, `inRange(p)`.
+- Uniforms: `u.t`, `u.reverse`, `u.resolution`, `u.time`, and yours,
+  declared as struct members in `uniforms` and filled by name from
+  `uniforms()`. WGSL reserves some names, e.g. `from`, `move`, `target`.
+- The module owns bindings 0 to 4 of group 0; give your own textures 5 and
+  up.
+- A transition with only `frag` logs an error on WebGPU and cuts to the new
+  content. One with only a `wgsl` string does the same on WebGL.
+  `createGLTransition` makes GLSL-only transitions.
+- `Crossfade` and the presets in `@vfx-js/transitions` run on both backends.
+  Their WGSL is the source; the build makes their GLSL with naga
+  (`pnpm --filter @vfx-js/transitions gen:glsl`), and `wgsl` then holds the
+  WGSL with the GLSL made from it, so WebGL runs them without `frag`.
+
+While the pipelines build. `ShaderTransition` prepares its shader in
+`init()`, and a `TransitionEffect` should call `ctx.prepare(...)` in
+`init()` for each draw. The run does not hold the chain for them: it takes
+the snapshot, runs your callback, and keeps showing the old content (the
+held snapshot, which looks like the page before the run) until every
+prepared pipeline is built, then starts. WebGPU builds them off the main
+thread, so this drops no frame. On WebGL a hand-written `frag` is ready at
+once, and a generated one once its GLSL has loaded (a frame or two). If
+the pipelines are not built within 5 seconds, the run cuts to the new
+content with a warning.
+
 ### `TransitionEffect`
 
 For more than one shader, implement `Transition` directly. A transition
@@ -521,6 +578,7 @@ t.run(cb, { transition: Cube, params: { persp: 0.5 } });
   itself. Setting `ease: "smoothstep"` on the spec eases it twice.
 - Shaders that need extra textures (`LumaWipe`, `DisplacementMap`)
   throw.
+- They are GLSL, so they run on the WebGL backend only.
 - A param named like a core uniform (e.g. `reverse` in `BowTie`) is
   renamed to `glParam_<name>` in the shader. Pass it by its own name in
   `params`.

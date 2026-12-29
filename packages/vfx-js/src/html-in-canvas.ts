@@ -281,6 +281,34 @@ export function lockCanvasSize(canvas: HTMLCanvasElement): () => void {
     };
 }
 
+// Wrapper canvases that keep showing their captures, as plain HTML, until
+// the overlay draws the element.
+const plainCanvases = new WeakSet<HTMLCanvasElement>();
+
+/**
+ * Keep the captures on the wrapper canvas, so the element shows as plain
+ * HTML. `capture` is drawn now; later captures stay drawn by themselves.
+ */
+export function showCaptures(
+    canvas: HTMLCanvasElement,
+    capture?: OffscreenCanvas,
+): void {
+    plainCanvases.add(canvas);
+    if (capture) {
+        const ctx = canvas.getContext("2d");
+        ctx?.clearRect(0, 0, canvas.width, canvas.height);
+        ctx?.drawImage(capture, 0, 0, canvas.width, canvas.height);
+    }
+}
+
+/** Clear the wrapper canvas again, once the overlay draws the element. */
+export function hideCaptures(canvas: HTMLCanvasElement): void {
+    if (!plainCanvases.delete(canvas)) {
+        return;
+    }
+    canvas.getContext("2d")?.clearRect(0, 0, canvas.width, canvas.height);
+}
+
 function removeStillCover(canvas: HTMLCanvasElement): void {
     stillCovers.get(canvas)?.();
     stillCovers.delete(canvas);
@@ -298,7 +326,7 @@ export function releaseFirstCapture(
     // The player's frame callback is queued first, so the overlay draws
     // in the same frame that this clears.
     requestAnimationFrame(() => {
-        if (!keepCapture) {
+        if (!keepCapture && !plainCanvases.has(canvas)) {
             canvas
                 .getContext("2d")
                 ?.clearRect(0, 0, canvas.width, canvas.height);
@@ -394,7 +422,7 @@ export async function setupCapture(
         }
 
         // Clear so VFXPlayer's WebGL canvas renders the shader version
-        if (!keepDrawn) {
+        if (!keepDrawn && !plainCanvases.has(canvas)) {
             ctx.clearRect(0, 0, canvas.width, canvas.height);
         }
         onCapture(offscreen);
@@ -454,6 +482,7 @@ export async function setupCapture(
  */
 export function teardownCapture(canvas: HTMLCanvasElement): void {
     canvas.onpaint = null;
+    plainCanvases.delete(canvas);
     flushWaiters(captureWaiters.get(canvas));
     captureWaiters.delete(canvas);
     const onPaint = paintListeners.get(canvas);

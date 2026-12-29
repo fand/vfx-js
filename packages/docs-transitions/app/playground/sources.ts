@@ -82,13 +82,20 @@ export class LabShader extends ShaderTransition<TransitionUniforms> {
 // The lab reads uniforms outside a run, where no context exists.
 const noContext = {} as TransitionEffectContext;
 
-/** The GLSL and uniforms of a shader preset, for the editor. */
+/**
+ * The GLSL and uniforms of a shader transition, for the editor.
+ * The built-in presets are WGSL with generated GLSL, so they have no body to edit.
+ */
 export function shaderOf(transition: Transition) {
     if (!(transition instanceof ShaderTransition)) {
         return undefined;
     }
+    const { frag } = transition as { frag?: string };
+    if (typeof frag !== "string") {
+        return undefined;
+    }
     return {
-        frag: transition.frag.trim(),
+        frag: frag.trim(),
         uniforms: transition.uniforms(noContext),
     };
 }
@@ -383,7 +390,8 @@ export function sourceOf(id: string): Source | undefined {
                 sliders: [],
                 uniforms: {},
                 ease: transition.ease,
-                factory,
+                // Without params, a factory still builds the preset itself.
+                factory: factory ?? { params: [], build: () => new Class() },
                 effect: true,
             };
         }

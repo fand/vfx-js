@@ -34,6 +34,7 @@
     "lint-staged": "lint-staged",
     "test": "vitest --dir src --run",
     "test:watch": "vitest --dir src",
+    "gen:glsl": "node scripts/gen-glsl.mjs src/presets src/transition/shaders",
     "typedoc": "typedoc --options typedoc.packages.json --json docs-build/api.json --excludeExternals"
   },
   "devDependencies": {

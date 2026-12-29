@@ -1,4 +1,4 @@
-import type { VFXPass, VFXPostEffect } from "@vfx-js/core";
+import type { VFXOpts, VFXPass, VFXPostEffect } from "@vfx-js/core";
 import { VFX } from "@vfx-js/core";
 
 const LOG_PREFIX = "[@vfx-js/vue]";
@@ -10,9 +10,20 @@ export type VFXConfig = {
     postEffect?: VFXPostEffect | VFXPass[];
     /** Start the render loop by itself. Default `true`. */
     autoplay?: boolean;
+    /**
+     * Renderer, picked once per instance. See `VFXOpts.backend`.
+     * @experimental
+     */
+    backend?: VFXOpts["backend"];
 };
 
-const CONFIG_KEYS = ["pixelRatio", "zIndex", "postEffect", "autoplay"] as const;
+const CONFIG_KEYS = [
+    "pixelRatio",
+    "zIndex",
+    "postEffect",
+    "autoplay",
+    "backend",
+] as const;
 
 function configEqual(a: VFXConfig, b: VFXConfig): boolean {
     return CONFIG_KEYS.every((key) => a[key] === b[key]);
@@ -103,7 +114,7 @@ function scheduleFlush(): void {
 
 /**
  * Call `attach` with the shared VFX now and after each replace.
- * Returns the release. Nothing attaches when WebGL is unavailable.
+ * Returns the release. Nothing attaches when WebGL (or WebGPU) is unavailable.
  */
 export function attachVFX(attach: Attach): () => void {
     const consumer: Consumer = { attach, detach: null };

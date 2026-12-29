@@ -1,6 +1,7 @@
 # @vfx-js/effects
 
-Prebuilt WebGL effects for [`@vfx-js/core`](https://www.npmjs.com/package/@vfx-js/core).
+Prebuilt effects for [`@vfx-js/core`](https://www.npmjs.com/package/@vfx-js/core).
+Every effect runs on WebGL (the default) and on the experimental WebGPU backend (`new VFX({ backend: "webgpu" })`).
 
 ## Install
 

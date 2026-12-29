@@ -279,12 +279,12 @@ export class Framebuffer implements BackendRenderTarget, Restorable {
     }
 
     /** Copy multisampled depth into {@link depthTexture} if it changed. */
-    resolveDepth(): void {
-        if (!this.#depthDirty) {
-            return;
+    resolveDepth(): boolean {
+        if (this.#depthDirty) {
+            this.#depthDirty = false;
+            this.#blitToResolve(this.gl.DEPTH_BUFFER_BIT);
         }
-        this.#depthDirty = false;
-        this.#blitToResolve(this.gl.DEPTH_BUFFER_BIT);
+        return true;
     }
 
     #blitToResolve(mask: number): void {
@@ -313,15 +313,16 @@ export class Framebuffer implements BackendRenderTarget, Restorable {
      * Regenerate mips from level 0. No-op when this FB was not created
      * with `mipmap: true`.
      */
-    generateMipmaps(): void {
+    generateMipmaps(): boolean {
         if (!this.mipmap) {
-            return;
+            return true;
         }
         this.resolveColor();
         const gl = this.gl;
         gl.bindTexture(gl.TEXTURE_2D, this.texture.texture);
         gl.generateMipmap(gl.TEXTURE_2D);
         gl.bindTexture(gl.TEXTURE_2D, null);
+        return true;
     }
 
     #allocate(): void {

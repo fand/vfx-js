@@ -1,8 +1,9 @@
 // M3 Nebula Glitter (holospot engine/materials/nebula.ts, MIT © 2026 Dmitry Kurash): metallised, embossed PET flakes
 // and concentric-groove "star" dots in a dyed binder over a deep base ink (glitter.glsl: regimes A / B / C).
 // Flakes do not recycle the light they trap (it leaves the flake sideways), so etaNorm runs without recycling.
-import glitter from "../glsl/glitter.js";
-import fragmentMain from "../glsl/holo-nebula.js";
+import { wgslChunkModules } from "../../_wgsl-module.js";
+import { glsl } from "../../shaders/holo-nebula.glsl.js";
+import { wgsl } from "../../shaders/holo-nebula.wgsl.js";
 import { linearOfHex } from "../settings.js";
 import type { GratingSummary, ParamValues, TintInputs } from "../types.js";
 import {
@@ -57,8 +58,7 @@ export function nebulaVisFrac(c1: number, layers: number): number {
 
 export const nebula: MaterialDef = {
     id: "nebula",
-    fragmentMain,
-    extraChunks: [glitter],
+    shaders: wgslChunkModules(wgsl, glsl),
 
     uniforms(values: ParamValues): Uniforms {
         const D = Math.max(numParam(values, "nebula.size", 200), 1) * 1e-3;
@@ -107,10 +107,6 @@ export const nebula: MaterialDef = {
             ),
             uSeed: seedOf(values) >>> 0,
         };
-    },
-
-    defines(): Record<string, string | number> {
-        return {};
     },
 
     // Families: the minimum, middle (harmonic mean) and maximum pitch; no recycling; ĝ ∥ q and orientation means.

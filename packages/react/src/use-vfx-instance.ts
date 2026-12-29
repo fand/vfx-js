@@ -49,7 +49,7 @@ export function useVFXInstance({
 export function useVFXConfig(opts: VFXConfig): void {
     const inProvider = useContext(VFXProviderMarker);
     const [owner] = useState(() => Symbol());
-    const { pixelRatio, zIndex, postEffect, autoplay } = opts;
+    const { pixelRatio, zIndex, postEffect, autoplay, backend } = opts;
 
     // Unregister on unmount only, so option changes keep mount order.
     useEffect(() => () => clearConfig(owner), [owner]);
@@ -62,6 +62,6 @@ export function useVFXConfig(opts: VFXConfig): void {
             );
             return;
         }
-        setConfig(owner, { pixelRatio, zIndex, postEffect, autoplay });
-    }, [owner, inProvider, pixelRatio, zIndex, postEffect, autoplay]);
+        setConfig(owner, { pixelRatio, zIndex, postEffect, autoplay, backend });
+    }, [owner, inProvider, pixelRatio, zIndex, postEffect, autoplay, backend]);
 }

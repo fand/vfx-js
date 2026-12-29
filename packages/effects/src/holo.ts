@@ -8,10 +8,12 @@ import type {
     Effect,
     EffectContext,
     EffectDims,
+    EffectGeometry,
     EffectRenderTarget,
     EffectTexture,
+    EffectWgslModule,
 } from "@vfx-js/core";
-import { captureContent } from "./_capture.js";
+import { captureContent, prepareCapture } from "./_capture.js";
 import { LOOKS } from "./_holo/data/looks.js";
 import { MATERIAL_PRESETS } from "./_holo/data/material-presets.js";
 import type { HoloSettingId } from "./_holo/data/params.js";
@@ -23,13 +25,7 @@ import {
 import { STUDIO_PRESETS } from "./_holo/data/studio-presets.js";
 import type { EmbossAssets, LogoImage } from "./_holo/emboss-assets.js";
 import { HoloGlare } from "./_holo/glare.js";
-import outputFrag from "./_holo/glsl/output.js";
-import {
-    FRAG_DECODE_RGBA_MAIN,
-    LTC_IMAGE,
-    LTC_SIZE,
-    ltcImageBytes,
-} from "./_holo/ltc.js";
+import { LTC_IMAGE, LTC_SIZE, ltcImageBytes } from "./_holo/ltc.js";
 import type { MaterialDef, Uniforms } from "./_holo/materials/build.js";
 import {
     isMaterialName,
@@ -37,6 +33,7 @@ import {
     loadMaterial,
     MATERIAL_NAMES,
 } from "./_holo/materials/registry.js";
+import { PASSES } from "./_holo/passes.js";
 import {
     type EnvLevels,
     envLevels,
@@ -49,7 +46,6 @@ import {
     ENV_LEVELS,
     ENV_SIZE,
     envRotation,
-    FRAG_ENV_PREFILTER,
     sameLevels,
 } from "./_holo/scene/env.js";
 import { computeLights, emptyLightSet } from "./_holo/scene/lights.js";
@@ -70,16 +66,7 @@ import {
     sceneStateFrom,
     warnOnce,
 } from "./_holo/settings.js";
-import {
-    assembleMaterial,
-    CARD_VERT,
-    FRAG_CARD_BASE,
-    FRAG_PREFIX,
-    GLSL_COMMON,
-    PLAIN_VERT,
-} from "./_holo/shader.js";
 import { ATLAS, SpectralAtlas } from "./_holo/spectral/atlas.js";
-import { GLSL_DECODE_FLOAT24 } from "./_holo/spectral/float24.js";
 import { detectTier, TIERS } from "./_holo/tier.js";
 import {
     type Mat3,
@@ -674,90 +661,18 @@ function colMajor(m: Mat3, out = new Float32Array(9)): Float32Array {
     return out;
 }
 
-const FRAG_DECODE = `#version 300 es
-precision highp float;
-precision highp int;
-precision highp sampler2D;
-uniform sampler2D uBytes;
-uniform int uRowOffset;
-out vec4 outColor;
-${GLSL_DECODE_FLOAT24}
-void main() {
-    ivec2 t = ivec2(gl_FragCoord.xy);
-    int y = t.y + uRowOffset;
-    outColor = vec4(
-        decodeFloat24(texelFetch(uBytes, ivec2(3 * t.x, y), 0).rgb),
-        decodeFloat24(texelFetch(uBytes, ivec2(3 * t.x + 1, y), 0).rgb),
-        decodeFloat24(texelFetch(uBytes, ivec2(3 * t.x + 2, y), 0).rgb),
-        1.0);
-}
-`;
+/** Frames an upload into a mipmapped target is decoded on (see `#uploads`). */
+const UPLOAD_FRAMES = 3;
 
-/** Decodes a float24 byte image (4 values per output texel) into an RGBA float target: the LTC tables, the logo and the paper maps. */
-const FRAG_DECODE_RGBA = `#version 300 es
-precision highp float;
-precision highp int;
-precision highp sampler2D;
-${GLSL_DECODE_FLOAT24}
-${FRAG_DECODE_RGBA_MAIN}`;
-
-const FRAG_ZERO = `#version 300 es
-precision highp float;
-out vec4 outColor;
-void main() { outColor = vec4(0.0); }
-`;
-
-// output.frag's helpers (tone curves, gamut map, sRGB transfer, dither, grain) with a main for the element: decode
-// the card target, expose, tone-map, encode, then composite with the element by the foil mask.
-const OUTPUT_HELPERS = outputFrag
-    .slice(0, outputFrag.indexOf("void main()"))
-    .replace("varying vec2 vUv;\n", "");
-const FRAG_OUTPUT = `${FRAG_PREFIX}
-${GLSL_COMMON}
-${OUTPUT_HELPERS}
-in vec2 uv;
-in vec2 uvContent;
-in vec2 uvSrc;
-uniform sampler2D src;
-uniform sampler2D uBase;   // 3d view: the element mapped onto the card
-uniform int uMask;
-uniform int uPersp;
-void main() {
-  // flat view: the card target covers the element; 3d view: the whole (grown) output
-  vec2 hu = uPersp == 1 ? uv : uvContent;
-  vec4 s = uPersp == 1 ? (uMask == 1 ? texture(uBase, uv) : vec4(0.0)) : texture(src, uvSrc);
-  if (uPersp == 0 && (uvContent.x < 0.0 || uvContent.x > 1.0 || uvContent.y < 0.0 || uvContent.y > 1.0)) {
-    gl_FragColor = s;
-    return;
-  }
-  vec4 P = textureLod(tHdr, clamp(hu, 0.0, 1.0), 0.0);
-  float a = clamp(P.a, 0.0, 1.0); vec3 c = vec3(0.0);
-  if (a > 1e-5) { vec3 cu = P.rgb / a; c = cu / (ENC_S * max(1.0 - max(max3(cu), 0.0), 1e-4)); }
-  vec3 G = uGW0 * textureLod(tG0, hu * uG0Scale, 0.0).rgb;   // premultiplied linear glare
-  vec3 card  = toDisplay(((1.0 - uGlare) * c + uGlare * G) * uExposure);
-  vec3 spill = toDisplay(uGlare * G * uExposure);
-  // The foil's coverage (the mask, applied by the material pass) is the card target's alpha, then the foil goes over
-  // what is left of the element (luma mask) with the glare spill on it. holospot screens the spill onto the page: in
-  // premultiplied output that is the spill with alpha = its largest channel (exact on black, invisible on white).
-  float cov = a;
-  vec4 base = uMask == 1 ? s : vec4(0.0);
-  vec3 se = srgbOETF(spill);
-  vec4 spillP = vec4(se, max3(se));
-  base = spillP + (1.0 - spillP.a) * base;
-  vec3 enc = srgbOETF(card);
-  // A4.1 film grain in display space, after the tone curve and before the dither (output.frag).
-  if (uGrain > 0.0) {
-    vec2 fc = gl_FragCoord.xy;
-    vec3 n = uGrainRgb == 1
-      ? vec3(grainNoise(fc, uGrainSeed), grainNoise(fc, uGrainSeed + 171.0), grainNoise(fc, uGrainSeed + 342.0))
-      : vec3(grainNoise(fc, uGrainSeed));
-    enc += uGrain * n;
-    if (uGrainBg == 1) base.rgb = clamp(base.rgb + uGrain * n * base.a, 0.0, 1.0);
-  }
-  if (cov > 0.0 || max3(spill) > 1e-4) enc += triangularDither(gl_FragCoord.xy) / 255.0;
-  gl_FragColor = vec4(clamp(enc, 0.0, 1.0), 1.0) * cov + base * (1.0 - cov);
-}
-`;
+/** The card: two triangles over clip space, as the fullscreen quad. */
+const CARD_GEOMETRY: EffectGeometry = {
+    attributes: {
+        position: {
+            data: new Float32Array([-1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, 1]),
+            itemSize: 2,
+        },
+    },
+};
 
 /**
  * Holographic foil: the diffraction foils of holo.spot (Prism Rainbow and friends) on an element, ported from
@@ -787,7 +702,7 @@ void main() {
  *
  * holospot's physics is kept: the grating equation, order efficiencies, η renormalisation, material- and
  * SPD-convolved spectral tables, LTC rect lights, the studio environment, coat, wear, glare, grain and tone curves.
- * Its GLSL is used as is, without comments. What differs:
+ * Its shaders are ported line by line to WGSL, without comments. What differs:
  *
  * - The environment is a prefiltered octahedral atlas (an importance-sampled GGX lobe per level) instead of three's
  *   PMREM.
@@ -936,7 +851,8 @@ export class HoloEffect implements Effect {
     /** Per-frame uniform buffers, reused. */
     #binLam = new Float32Array(8);
     #binW = new Float32Array(72);
-    #frag = "";
+    /** The card shader drawn now (switches once the next one is ready). */
+    #shader: EffectWgslModule | null = null;
     #mouseStart: readonly [number, number] | null = null;
     #pointerSeen = false;
     #started = false;
@@ -1136,7 +1052,7 @@ export class HoloEffect implements Effect {
         return { ...r.values, "motion.pose": { x: r.pose.ry, y: r.pose.rx } };
     }
 
-    /** The tier `quality: "auto"` picks, detected once from the GL context. */
+    /** The tier `quality: "auto"` picks, detected once from the GPU's name. */
     #autoTier: Tier | null = null;
     #tier(): TierConfig {
         const q = this.#p.quality;
@@ -1159,6 +1075,7 @@ export class HoloEffect implements Effect {
     #life = 0;
 
     async init(ctx: EffectContext): Promise<void> {
+        prepareCapture(ctx);
         const life = ++this.#life;
         this.#disposed = false;
         this.#sync();
@@ -1170,21 +1087,77 @@ export class HoloEffect implements Effect {
         // after a context loss the render targets come back empty (wrapped canvases are re-uploaded): fill them
         // again from the CPU-side data, which survives
         this.#restoreUnsub = ctx.onContextRestored(() => {
-            this.#autoTier = detectTier(ctx.gl);
+            this.#autoTier = detectTier(ctx.capabilities.renderer);
+            // the first frames after a restore may be dropped while pipelines build: fill the tables on a few
+            this.#refill = 3;
             this.#atlasUploaded = -1;
             this.#ltcReady = false;
             this.#blackReady = false;
             this.#envDrawn = null;
             this.#logoUp = this.#paperUp = -1;
+            this.#dropUploads();
             this.#capKey = "";
             this.#capInFlight = false;
             this.#capToken++;
         });
         this.#setup(ctx);
+        this.#prepareAll(ctx);
+    }
+
+    /**
+     * Declares the first frame's shaders: the table passes, the glare chain, the output and the current material's
+     * card shader (other materials and tiers are prepared when they are first drawn).
+     */
+    #prepareAll(ctx: EffectContext): void {
+        const float = this.#conv;
+        if (!float || !this.#black || !this.#hdr || !this.#env) {
+            return;
+        }
+        ctx.prepare({ wgsl: PASSES.zero, target: this.#black });
+        ctx.prepare({ wgsl: PASSES.decode, target: float });
+        ctx.prepare({ wgsl: PASSES.decodeRgba, target: float });
+        ctx.prepare({ wgsl: PASSES.envPrefilter, target: this.#env });
+        HoloGlare.prepare(ctx, float, this.#tier().glareStartDiv);
+        ctx.prepare({ wgsl: PASSES.output });
+        if (this.#standIn) {
+            ctx.prepare({
+                wgsl: PASSES.cardBase,
+                geometry: CARD_GEOMETRY,
+                target: this.#standIn,
+            });
+        }
+        const def = loadedMaterial(this.#p.material);
+        if (def) {
+            const r = resolveSettings(
+                def.id as HoloMaterial,
+                "plain",
+                this.#p.settings as Readonly<Record<string, ParamValue>>,
+            );
+            ctx.prepare(this.#cardDraw(this.#shaderFor(def, r)));
+        }
+    }
+
+    /** Draws that may be dropped on the frames after a restore are repeated this many frames. */
+    #refill = 0;
+    /** A 1 px target of the base layer's format, to prepare its shader before the base exists. */
+    #standIn: EffectRenderTarget | null = null;
+    #mipWarm: EffectRenderTarget | null = null;
+    /** Upload textures to free once the frame that read them is done. */
+    #trash: EffectTexture[] = [];
+
+    /** The card shader for a material, its settings and the tier. */
+    #shaderFor(def: MaterialDef, r: Resolved): EffectWgslModule {
+        const tier = this.#tier().tier;
+        const clear = def.id === "emboss" && this.#clearPaper(def, r);
+        return def.shaders[clear ? `${tier}_clear` : tier];
+    }
+
+    #cardDraw(shader: EffectWgslModule) {
+        return { wgsl: shader, geometry: CARD_GEOMETRY, target: this.#hdr };
     }
 
     #setup(ctx: EffectContext): void {
-        this.#autoTier = detectTier(ctx.gl);
+        this.#autoTier = detectTier(ctx.capabilities.renderer);
         this.#dirty = true; // resolve again: the new atlas takes the material's tint
         this.#atlas = new SpectralAtlas();
         const canvas = this.#makeCanvas(ATLAS.imageWidth, ATLAS.imageHeight);
@@ -1202,6 +1175,13 @@ export class HoloEffect implements Effect {
         this.#cum = ctx.createRenderTarget(tableOpts);
         this.#ensureHdr(ctx);
         this.#black = ctx.createRenderTarget({ size: [1, 1], float: true });
+        // a mipmapped float target starts building the mip pipelines the emboss maps need
+        this.#mipWarm = ctx.createRenderTarget({
+            size: [1, 1],
+            float: true,
+            filter: "linear",
+            mipmap: true,
+        });
         const ltcCanvas = this.#makeCanvas(LTC_IMAGE.width, LTC_IMAGE.height);
         this.#ctx2d(ltcCanvas)?.putImageData(
             new ImageData(ltcImageBytes(), LTC_IMAGE.width, LTC_IMAGE.height),
@@ -1227,6 +1207,12 @@ export class HoloEffect implements Effect {
     }
 
     #samples: 1 | 4 = 1;
+    /** The card target and stand-in for a new `antialias`, until their shaders are ready. */
+    #nextHdr: {
+        samples: 1 | 4;
+        hdr: EffectRenderTarget;
+        standIn: EffectRenderTarget;
+    } | null = null;
 
     /** The card target (float, the output's size) and the 3d view's base layer, with `antialias` (4× half float). */
     #ensureHdr(ctx: EffectContext): void {
@@ -1234,14 +1220,42 @@ export class HoloEffect implements Effect {
         if (this.#hdr && this.#samples === samples) {
             return;
         }
+        if (this.#nextHdr?.samples !== samples) {
+            this.#nextHdr?.hdr.dispose();
+            this.#nextHdr?.standIn.dispose();
+            this.#nextHdr = {
+                samples,
+                hdr: ctx.createRenderTarget({
+                    float: true,
+                    filter: "nearest",
+                    samples,
+                }),
+                standIn: ctx.createRenderTarget({ size: [1, 1], samples }),
+            };
+        }
+        const { hdr, standIn } = this.#nextHdr;
+        if (this.#hdr && this.#shader) {
+            // a change of `antialias`: keep the current targets until the shaders for the new ones are ready
+            const card = ctx.prepare({
+                ...this.#cardDraw(this.#shader),
+                target: hdr,
+            });
+            const base = ctx.prepare({
+                wgsl: PASSES.cardBase,
+                geometry: CARD_GEOMETRY,
+                target: standIn,
+            });
+            if (!card || !base) {
+                return;
+            }
+        }
+        this.#nextHdr = null;
         this.#hdr?.dispose();
         this.#base?.dispose();
         this.#base = null;
-        this.#hdr = ctx.createRenderTarget({
-            float: true,
-            filter: "nearest",
-            samples,
-        });
+        this.#standIn?.dispose();
+        this.#standIn = standIn;
+        this.#hdr = hdr;
         this.#samples = samples;
     }
 
@@ -1316,7 +1330,7 @@ export class HoloEffect implements Effect {
         return p;
     }
 
-    #resolve(): void {
+    #resolve(ctx: EffectContext): void {
         const p = this.#p;
         let def = loadedMaterial(p.material);
         if (!def) {
@@ -1329,12 +1343,27 @@ export class HoloEffect implements Effect {
                 return; // nothing drawn yet
             }
         }
-        this.#renderDef = def;
-        this.#resolved = resolveSettings(
+        const resolved = resolveSettings(
             def.id as HoloMaterial,
             "plain",
             p.settings as Readonly<Record<string, ParamValue>>,
         );
+        const shader = this.#shaderFor(def, resolved);
+        if (this.#shader && shader !== this.#shader && this.#conv) {
+            // a new material or tier: keep drawing the current shader until the next one is ready
+            const card = ctx.prepare(this.#cardDraw(shader));
+            const glare = HoloGlare.prepare(
+                ctx,
+                this.#conv,
+                this.#tier().glareStartDiv,
+            );
+            if (!card || !glare) {
+                return;
+            }
+        }
+        this.#shader = shader;
+        this.#renderDef = def;
+        this.#resolved = resolved;
         this.#scene = sceneStateFrom(this.#resolved.values);
         this.#matUniforms = def.uniforms(this.#resolved.values);
         this.#atlas?.setTint(def.gratingSummary(this.#resolved.values).tint);
@@ -1349,19 +1378,6 @@ export class HoloEffect implements Effect {
                 layer: c.embossLayer,
             },
             tier.waves,
-        );
-        this.#frag = assembleMaterial(
-            {
-                ...tier.defines,
-                ...def.defines(tier),
-                [`MATERIAL_${def.id.toUpperCase()}`]: 1,
-                ...(this.#clearPaper() ? { HOLO_CLEAR_PAPER: 1 } : {}),
-                NSPD: 5,
-                MAX_LIGHTS: 4,
-                DEBUG_VIEW: 0,
-            },
-            def.extraChunks,
-            def.fragmentMain,
         );
         this.#dirty = false;
     }
@@ -1386,7 +1402,7 @@ export class HoloEffect implements Effect {
     update(ctx: EffectContext): void {
         this.#sync();
         if (this.#dirty || !this.#resolved) {
-            this.#resolve();
+            this.#resolve(ctx);
         }
         const r = this.#resolved;
         const s = this.#scene;
@@ -1538,18 +1554,24 @@ export class HoloEffect implements Effect {
             !this.#cum ||
             !this.#black ||
             !this.#bytesTex ||
-            !this.#eta
+            !this.#eta ||
+            !this.#shader
         ) {
             ctx.blit(ctx.src, ctx.target);
             return;
         }
+        for (const t of this.#trash.splice(0)) {
+            t.dispose();
+        }
         this.#ensureHdr(ctx);
+        if (this.#refill > 0) {
+            this.#refill--;
+            this.#blackReady = this.#ltcReady = false;
+            this.#atlasUploaded = -1;
+            this.#envDrawn = null;
+        }
         if (!this.#blackReady) {
-            ctx.draw({
-                frag: FRAG_ZERO,
-                vert: PLAIN_VERT,
-                target: this.#black,
-            });
+            ctx.draw({ wgsl: PASSES.zero, target: this.#black });
             this.#blackReady = true;
         }
         if (!this.#ltcReady && this.#ltcTex && this.#ltc1 && this.#ltc2) {
@@ -1558,10 +1580,13 @@ export class HoloEffect implements Effect {
                 [this.#ltc2, LTC_SIZE],
             ] as const) {
                 ctx.draw({
-                    frag: FRAG_DECODE_RGBA,
-                    vert: PLAIN_VERT,
+                    wgsl: PASSES.decodeRgba,
                     target,
-                    uniforms: { uBytes: this.#ltcTex, uRowOffset: row },
+                    uniforms: {
+                        uBytes: this.#ltcTex,
+                        uRowOffset: row,
+                        uTargetH: LTC_SIZE,
+                    },
                 });
             }
             this.#ltcReady = true;
@@ -1573,8 +1598,7 @@ export class HoloEffect implements Effect {
         const levels = envLevels(s.studio.ambient, tone);
         if (this.#env && !sameLevels(this.#envDrawn, levels)) {
             ctx.draw({
-                frag: FRAG_ENV_PREFILTER,
-                vert: PLAIN_VERT,
+                wgsl: PASSES.envPrefilter,
                 target: this.#env,
                 uniforms: {
                     uRims: levels.rims,
@@ -1623,17 +1647,21 @@ export class HoloEffect implements Effect {
                 const base = this.#ensureBase(ctx);
                 ctx.clear(base);
                 ctx.draw({
-                    frag: FRAG_CARD_BASE,
-                    vert: CARD_VERT,
+                    wgsl: PASSES.cardBase,
+                    geometry: CARD_GEOMETRY,
                     target: base,
-                    uniforms: { ...card, src: ctx.src },
+                    uniforms: {
+                        uCardWorldMm: card.uCardWorldMm,
+                        uVisRot: card.uVisRot,
+                        uViewProj: card.uViewProj,
+                        uPersp: card.uPersp,
+                        src: ctx.src,
+                    },
                 });
             }
         }
         ctx.draw({
-            frag: this.#frag,
-            vert: CARD_VERT,
-            target: this.#hdr,
+            ...this.#cardDraw(this.#shader),
             uniforms: {
                 ...this.#matUniforms,
                 ...emb,
@@ -1715,9 +1743,10 @@ export class HoloEffect implements Effect {
         const g0 = glare > 0 ? this.#glare.level0 : null;
 
         ctx.draw({
-            frag: FRAG_OUTPUT,
+            wgsl: PASSES.output,
             target: ctx.target,
             uniforms: {
+                uTargetH: ctx.target?.height ?? ctx.dims.canvasPixel[1],
                 tHdr: this.#hdr,
                 src: ctx.src,
                 uExposure: exposureMultiplier(s.display.ev, tone),
@@ -1784,11 +1813,11 @@ export class HoloEffect implements Effect {
     }
 
     /** emboss with the element as its logo, and neither `emboss.print` nor `emboss.paperColour`: no ground. */
-    #clearPaper(): boolean {
-        const v = this.#resolved?.values;
+    #clearPaper(def: MaterialDef, r: Resolved): boolean {
+        const v = r.values;
         return (
-            this.#renderDef?.id === "emboss" &&
-            v?.["emboss.logo"] === "element" &&
+            def.id === "emboss" &&
+            v["emboss.logo"] === "element" &&
             !givenImage(v["emboss.print"]) &&
             this.#p.settings["emboss.paperColour"] === undefined
         );
@@ -2025,6 +2054,7 @@ export class HoloEffect implements Effect {
             this.#upload(ctx, a.paper.mom, this.#paperRt.mom);
             this.#upload(ctx, a.paper.aux, this.#paperRt.aux);
         }
+        this.#runUploads(ctx);
         return {
             ...print,
             ...this.#logoPlacement(),
@@ -2053,13 +2083,41 @@ export class HoloEffect implements Effect {
             autoUpdate: false,
             filter: "nearest",
         });
-        ctx.draw({
-            frag: FRAG_DECODE_RGBA,
-            vert: PLAIN_VERT,
-            target,
-            uniforms: { uBytes: tex, uRowOffset: 0 },
-        });
-        tex.dispose();
+        const old = this.#uploads.get(target);
+        if (old) {
+            this.#trash.push(old.tex);
+        }
+        this.#uploads.set(target, { tex, h: img.h, frames: UPLOAD_FRAMES });
+    }
+
+    /**
+     * Pending uploads by target. Each is decoded on a few frames: on WebGPU a frame is dropped while a pipeline it
+     * needs builds (the target's mip chain), and the decode drawn in it with it.
+     */
+    #uploads = new Map<
+        EffectRenderTarget,
+        { tex: EffectTexture; h: number; frames: number }
+    >();
+
+    #runUploads(ctx: EffectContext): void {
+        for (const [target, u] of this.#uploads) {
+            ctx.draw({
+                wgsl: PASSES.decodeRgba,
+                target,
+                uniforms: { uBytes: u.tex, uRowOffset: 0, uTargetH: u.h },
+            });
+            if (--u.frames <= 0) {
+                this.#uploads.delete(target);
+                this.#trash.push(u.tex);
+            }
+        }
+    }
+
+    #dropUploads(): void {
+        for (const u of this.#uploads.values()) {
+            u.tex.dispose();
+        }
+        this.#uploads.clear();
     }
 
     dispose(): void {
@@ -2093,6 +2151,16 @@ export class HoloEffect implements Effect {
         }
         this.#bytesTex?.dispose();
         this.#ltcTex?.dispose();
+        this.#standIn?.dispose();
+        this.#standIn = null;
+        this.#mipWarm?.dispose();
+        this.#mipWarm = null;
+        this.#nextHdr?.hdr.dispose();
+        this.#nextHdr?.standIn.dispose();
+        this.#nextHdr = null;
+        for (const t of this.#trash.splice(0)) {
+            t.dispose();
+        }
         this.#glare.dispose();
         this.#releaseEmboss();
         this.#conv = this.#cum = this.#hdr = this.#black = this.#env = null;
@@ -2109,6 +2177,7 @@ export class HoloEffect implements Effect {
     #releaseEmboss(): void {
         this.#emboss?.dispose();
         this.#emboss = null;
+        this.#dropUploads();
         this.#logoRt?.dispose();
         this.#logoRt = null;
         this.#paperRt?.mom.dispose();
@@ -2145,16 +2214,22 @@ export class HoloEffect implements Effect {
         );
         this.#bytesTex.update();
         ctx.draw({
-            frag: FRAG_DECODE,
-            vert: PLAIN_VERT,
+            wgsl: PASSES.decode,
             target: this.#conv,
-            uniforms: { uBytes: this.#bytesTex, uRowOffset: 0 },
+            uniforms: {
+                uBytes: this.#bytesTex,
+                uRowOffset: 0,
+                uTargetH: ATLAS.height,
+            },
         });
         ctx.draw({
-            frag: FRAG_DECODE,
-            vert: PLAIN_VERT,
+            wgsl: PASSES.decode,
             target: this.#cum,
-            uniforms: { uBytes: this.#bytesTex, uRowOffset: ATLAS.height },
+            uniforms: {
+                uBytes: this.#bytesTex,
+                uRowOffset: ATLAS.height,
+                uTargetH: ATLAS.height,
+            },
         });
         this.#atlasUploaded = atlas.version;
     }

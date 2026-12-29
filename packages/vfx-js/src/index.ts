@@ -9,6 +9,7 @@ export type { CaptureOpts } from "./html-in-canvas.js";
 export { setupCapture, teardownCapture } from "./html-in-canvas.js";
 export { supportsHtmlInCanvas } from "./html-in-canvas-support.js";
 export type { MarginOpts } from "./rect.js";
+export { shaders } from "./shaders.js";
 export { Crossfade } from "./transition/crossfade.js";
 export { ShaderTransition } from "./transition/shader.js";
 export type {
@@ -29,19 +30,28 @@ export type {
     TransitionUniforms,
     TransitionWaitFor,
 } from "./transition/types.js";
+export {
+    type TransitionWgslOpts,
+    transitionWgsl,
+} from "./transition/wgsl.js";
 export type {
     Effect,
     EffectAttributeDescriptor,
     EffectAttributeTypedArray,
     EffectBlendMode,
     EffectBlitOpts,
+    EffectCapabilities,
     EffectClearOpts,
     EffectContext,
     EffectCullMode,
+    EffectDataTextureFormat,
+    EffectDataTextureOpts,
     EffectDepthFunc,
     EffectDims,
     EffectDrawOpts,
     EffectGeometry,
+    EffectGlsl,
+    EffectPrepareOpts,
     EffectQuad,
     EffectRenderTarget,
     EffectRenderTargetOpts,
@@ -52,6 +62,7 @@ export type {
     EffectUniforms,
     EffectUniformValue,
     EffectVFXProps,
+    EffectWgslModule,
     GlslVersion,
     VFXCapture,
     VFXCaptureOpts,

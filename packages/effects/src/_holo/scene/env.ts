@@ -2,16 +2,16 @@
 //
 // holospot renders env.frag into a cube and prefilters it with three's PMREM, read as textureLod(samplerCube, dir,
 // uEnvMaxLod·r(2 − r)). vfx-js binds only 2D textures, so this port evaluates the same procedural studio (env.frag's
-// functions, verbatim) straight into an octahedral atlas of ENV_LEVELS tiles, one per mip of that mapping: tile m holds
-// the environment prefiltered with a GGX lobe of roughness r_m, r_m(2 − r_m) = m/uEnvMaxLod (split-sum, N = V = R,
-// importance-sampled). Lookups blend the two nearest tiles (shader.ts `envOctLod`).
-import envFrag from "../glsl/env.js";
+// functions, `envPrefilter` in ../../shaders/holo.wgsl.ts) straight into an octahedral atlas of ENV_LEVELS tiles,
+// one per mip of that mapping: tile m holds the environment prefiltered with a GGX lobe of roughness r_m, r_m(2 − r_m) = m/uEnvMaxLod (split-sum, N = V = R,
+// importance-sampled). Lookups blend the two nearest tiles (`envOctLod` in ../../shaders/_holo-card.wgsl.ts).
 import type { EnvLevels } from "../physics/geometry.js";
-import { ENV_LEVELS, ENV_SIZE, GLSL_OCT } from "../shader.js";
 import type { Mat3 } from "../types.js";
 import { mulberry32 } from "./relief.js";
 
-export { ENV_LEVELS, ENV_SIZE };
+/** Tiles of the environment atlas (= uEnvMaxLod + 1) and their size [texels]. */
+export const ENV_LEVELS = 7;
+export const ENV_SIZE = 128;
 
 /** Fixed seed of the camera-side texture blobs (5 soft blobs, angular σ 12–25°, §5.3). */
 const CAMERA_SIDE_SEED = 0x51ed;
@@ -101,62 +101,3 @@ export function sameLevels(a: EnvLevels | null, b: EnvLevels): boolean {
         a.behind === b.behind
     );
 }
-
-const ENV_FUNCS = envFrag
-    .slice(0, envFrag.indexOf("void main()"))
-    .replace("varying vec3 vDir;\n", "");
-
-/** Prefilter pass: draws the whole atlas (ENV_SIZE × ENV_SIZE·ENV_LEVELS). */
-export const FRAG_ENV_PREFILTER = `#version 300 es
-precision highp float;
-precision highp int;
-#define gl_FragColor pc_fragColor
-layout(location = 0) out highp vec4 pc_fragColor;
-${ENV_FUNCS}
-${GLSL_OCT}
-const float ENV_SIZE_F = ${ENV_SIZE.toFixed(1)};
-const float ENV_MAX_LOD = ${(ENV_LEVELS - 1).toFixed(1)};
-const int SAMPLES = 192;
-
-vec2 hammersley(int i, int n) {
-  uint b = uint(i);
-  b = (b << 16u) | (b >> 16u);
-  b = ((b & 0x55555555u) << 1u) | ((b & 0xAAAAAAAAu) >> 1u);
-  b = ((b & 0x33333333u) << 2u) | ((b & 0xCCCCCCCCu) >> 2u);
-  b = ((b & 0x0F0F0F0Fu) << 4u) | ((b & 0xF0F0F0F0u) >> 4u);
-  b = ((b & 0x00FF00FFu) << 8u) | ((b & 0xFF00FF00u) >> 8u);
-  return vec2(float(i) / float(n), float(b) * 2.3283064365386963e-10);
-}
-
-void main() {
-  float tile = floor(gl_FragCoord.y / ENV_SIZE_F);
-  vec2 uv = vec2(gl_FragCoord.x, gl_FragCoord.y - tile * ENV_SIZE_F) / ENV_SIZE_F;
-  vec3 n = octDecode(uv);
-  if (tile < 0.5) {
-    // the sharp level: 4× supersampled over the texel, as env.frag
-    float h = 0.25 / ENV_SIZE_F;
-    float L = 0.25 * (envStudio(octDecode(uv + vec2(-h, -h))) + envStudio(octDecode(uv + vec2(h, -h)))
-                    + envStudio(octDecode(uv + vec2(-h, h))) + envStudio(octDecode(uv + vec2(h, h))));
-    gl_FragColor = vec4(vec3(L), 1.0);
-    return;
-  }
-  float r = 1.0 - sqrt(max(1.0 - tile / ENV_MAX_LOD, 0.0));   // tile = ENV_MAX_LOD·r(2 − r)
-  float a = max(r * r, 1e-4);
-  vec3 up = abs(n.z) < 0.999 ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0);
-  vec3 tx = normalize(cross(up, n)), ty = cross(n, tx);
-  float sum = 0.0, wsum = 0.0;
-  for (int i = 0; i < SAMPLES; ++i) {
-    vec2 xi = hammersley(i, SAMPLES);
-    float phi = 6.28318530718 * xi.y;
-    float ct = sqrt((1.0 - xi.x) / (1.0 + (a * a - 1.0) * xi.x));
-    float st = sqrt(1.0 - ct * ct);
-    vec3 hv = normalize(tx * (st * cos(phi)) + ty * (st * sin(phi)) + n * ct);
-    vec3 l = reflect(-n, hv);
-    float nl = dot(n, l);
-    if (nl <= 0.0) continue;
-    sum += envStudio(l) * nl;
-    wsum += nl;
-  }
-  gl_FragColor = vec4(vec3(sum / max(wsum, 1e-6)), 1.0);
-}
-`;

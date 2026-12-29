@@ -22,273 +22,11 @@
 // The YCbCr 4:2:0 path swaps decode for luma (full res) + chroma (half
 // res, truncated MV); the truncation is what makes color drift off edges.
 import type { Effect, EffectContext, EffectRenderTarget } from "@vfx-js/core";
-import { captureContent } from "./_capture.js";
+import { captureContent, prepareCapture } from "./_capture.js";
+import { wgslModules } from "./_wgsl-module.js";
+import { wgsl } from "./shaders/datamosh.wgsl.js";
 
-// Copy of an internal RT (premultiplied) to the canvas. `uvContent` maps
-// the content rect into the target buffer.
-// Transparent outside the content, so a padded target doesn't stretch the edges.
-const FRAG_DISPLAY = `#version 300 es
-precision highp float;
-in vec2 uvContent;
-out vec4 outColor;
-uniform sampler2D tex;
-void main() {
-    if (any(lessThan(uvContent, vec2(0.0))) || any(greaterThan(uvContent, vec2(1.0)))) {
-        outColor = vec4(0.0);
-        return;
-    }
-    outColor = texture(tex, uvContent);
-}
-`;
-
-// Motion estimation: one fragment per block. SAD block-matching searches
-// the reference over a +/-uSearch px window and writes the displacement
-// (px) that best matches the current block, into .rg of a float RT.
-// A small length bias breaks ties toward (0,0) so flat blocks don't latch
-// onto spurious large vectors.
-// Also picks the block mode into .b (1 = intra): random refresh, or a
-// poor best match, like an encoder falling back to intra.
-const FRAG_ME = `#version 300 es
-precision highp float;
-out vec4 outMV;
-uniform sampler2D uCur, uRef;
-uniform vec2 uResolution;   // [w, h] in px
-uniform float uBlock;       // block size in px
-uniform float uSearch;      // search radius, in steps
-uniform float uStep;        // px per step (coverage = uSearch * uStep px)
-uniform float uHealRate;
-uniform float uHealThreshold;
-uniform float uFrame;
-float hash(vec3 p) {
-    uvec3 q = uvec3(p) * uvec3(1597334673u, 3812015801u, 2798796415u);
-    return float((q.x ^ q.y ^ q.z) * 1597334673u) / 4294967295.0;
-}
-void main() {
-    vec2 block = floor(gl_FragCoord.xy);
-    vec2 base = block * uBlock;     // top-left pixel of this block
-
-    // Cache the current block's 3x3 samples and their (offset, px) within
-    // the block — the offsets are invariant across candidates.
-    vec3 cs[9];
-    vec2 off[9];
-    for (int i = 0; i < 3; i++) {
-      for (int j = 0; j < 3; j++) {
-        int k = i * 3 + j;
-        off[k] = vec2(1 + i * 2, 1 + j * 2) / 6.0 * uBlock;
-        cs[k] = texture(uCur, (base + off[k] + 0.5) / uResolution).rgb;
-      }
-    }
-
-    vec2 move = vec2(0.0);
-    float bestSad = 1e9;
-    float bestRaw = 0.0;
-    for (float by = -uSearch; by <= uSearch; by++) {
-      for (float bx = -uSearch; bx <= uSearch; bx++) {
-        vec2 cand = vec2(bx, by) * uStep;   // candidate displacement, px
-        float sad = 0.0;
-        for (int k = 0; k < 9; k++) {
-          vec3 cRef = texture(uRef, (base + off[k] + cand + 0.5) / uResolution).rgb;
-          sad += dot(abs(cs[k] - cRef), vec3(1.0));
-        }
-        float raw = sad;
-        sad += length(cand) * 0.0025;   // prefer small motion on ties
-        if (sad < bestSad) {
-          bestSad = sad;
-          bestRaw = raw;
-          move = cand;
-        }
-      }
-    }
-
-    // Mean abs diff per channel, 0..1.
-    float err = bestRaw / 27.0;
-    bool intra = hash(vec3(block, uFrame)) < uHealRate || err > uHealThreshold;
-    outMV = vec4(move, intra ? 1.0 : 0.0, 1.0);
-}
-`;
-
-// Residual = cur - motionComp(ref, mv). Signed -> needs a float RT.
-const FRAG_RESIDUAL = `#version 300 es
-precision highp float;
-in vec2 uv;
-out vec4 outColor;
-uniform sampler2D uCur, uRef, uMV;
-uniform vec2 uResolution;
-void main() {
-    vec2 mv = texture(uMV, uv).rg; // px
-    vec3 cur = texture(uCur, uv).rgb;
-    vec3 pred = texture(uRef, uv + mv / uResolution).rgb;
-    outColor = vec4(cur - pred, 1.0);
-}
-`;
-
-// Decode. intra -> seed from the clean source. inter -> motion-comp the
-// held accumulator and add the residual (this is where the mosh lives).
-const FRAG_DECODE = `#version 300 es
-precision highp float;
-in vec2 uv;
-out vec4 outColor;
-uniform sampler2D uAccum, uMV, uVideo, uResidual;
-uniform vec2 uResolution;
-uniform bool uIntra;
-uniform bool uUseResidual;
-void main() {
-    if (uIntra || texture(uMV, uv).b > 0.5) {
-        outColor = vec4(texture(uVideo, uv).rgb, 1.0);
-        return;
-    }
-    vec2 mv = texture(uMV, uv).rg; // px
-    vec3 pred = texture(uAccum, uv + mv / uResolution).rgb;
-    vec3 res = uUseResidual ? texture(uResidual, uv).rgb : vec3(0.0);
-    // Clamp like an 8-bit decoder so the feedback can't run away to white.
-    outColor = vec4(clamp(pred + res, 0.0, 1.0), 1.0);
-}
-`;
-
-// Debug view: motion field as HSV (hue = direction, value = magnitude).
-const FRAG_VIEW_MOTION = `#version 300 es
-precision highp float;
-in vec2 uvContent;
-out vec4 outColor;
-uniform sampler2D uMV;
-uniform float uMvScale;     // magnitude normalization, px
-vec3 hsv(vec3 c) {
-    vec4 K = vec4(1.0, 2.0 / 3.0, 1.0 / 3.0, 3.0);
-    vec3 p = abs(fract(c.xxx + K.xyz) * 6.0 - K.www);
-    return c.z * mix(K.xxx, clamp(p - K.xxx, 0.0, 1.0), c.y);
-}
-void main() {
-    vec2 mv = texture(uMV, uvContent).rg;
-    float ang = atan(mv.y, mv.x) / 6.28318 + 0.5;
-    float mag = clamp(length(mv) / max(uMvScale, 1.0), 0.0, 1.0);
-    outColor = vec4(hsv(vec3(ang, 0.9, 0.15 + 0.85 * mag)), 1.0);
-}
-`;
-
-// Debug view: signed residual remapped to gray (0.5 = zero).
-const FRAG_VIEW_RESIDUAL = `#version 300 es
-precision highp float;
-in vec2 uvContent;
-out vec4 outColor;
-uniform sampler2D uResidual;
-void main() {
-    vec3 r = texture(uResidual, uvContent).rgb;
-    outColor = vec4(clamp(r * 0.5 + 0.5, 0.0, 1.0), 1.0);
-}
-`;
-
-// BT.601 luma / chroma. Both are linear, so the residual planes are
-// derived from the shared RGB residual: luma(res) and chroma(res) - 0.5.
-const Y601 = `
-float luma(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
-vec2 chroma(vec3 c) {
-    return vec2(dot(c, vec3(-0.168736, -0.331264, 0.5)),
-                dot(c, vec3(0.5, -0.418688, -0.081312))) + 0.5;
-}
-`;
-
-// Chroma residual (half res), zero-centered (Cb,Cr). Built with the SAME
-// truncated chroma MV as the decode prediction, so the two cancel when
-// residual is on — leaving the truncation drift to show only in pure-motion.
-const FRAG_RESIDUAL_C = `#version 300 es
-precision highp float;
-${Y601}
-in vec2 uv;
-out vec4 outColor;
-uniform sampler2D uCur, uRef, uMV;
-uniform vec2 uChromaRes;
-void main() {
-    vec2 mvc = floor(texture(uMV, uv).rg * 0.5);
-    vec2 pred = chroma(texture(uRef, uv + mvc / uChromaRes).rgb);
-    outColor = vec4(chroma(texture(uCur, uv).rgb) - pred, 0.0, 1.0);
-}
-`;
-
-// Luma decode (full res). Writes Y into .r of the shared accumulator.
-const FRAG_DECODE_Y = `#version 300 es
-precision highp float;
-${Y601}
-in vec2 uv;
-out vec4 outColor;
-uniform sampler2D uAccum, uMV, uVideo, uResidual;
-uniform vec2 uResolution;
-uniform bool uIntra;
-uniform bool uUseResidual;
-void main() {
-    // I-frame: passthrough the input
-    if (uIntra || texture(uMV, uv).b > 0.5) {
-        outColor = vec4(luma(texture(uVideo, uv).rgb), 0.0, 0.0, 1.0);
-        return;
-    }
-
-    // P-frame: compose luma from acc + residual
-    vec2 mv = texture(uMV, uv).rg; // px
-    float pred = texture(uAccum, uv + mv / uResolution).r;
-    float res = uUseResidual ? luma(texture(uResidual, uv).rgb) : 0.0;
-    float Y = clamp(pred + res, 0.0, 1.0);
-
-    outColor = vec4(Y, 0.0, 0.0, 1.0);
-}
-`;
-
-// Chroma decode (half res). Writes (Cb,Cr) into .rg of the chroma plane.
-// The truncated chroma MV (mvc = floor(mv * 0.5)) is the datamosh color
-// drift: chroma is dragged by half the luma motion, rounded down, so color
-// slides off the luma edges.
-const FRAG_DECODE_C = `#version 300 es
-precision highp float;
-${Y601}
-in vec2 uv;
-out vec4 outColor;
-uniform sampler2D uChromaAcc, uMV, uVideo, uResidualC;
-uniform vec2 uChromaRes;
-uniform bool uIntra;
-uniform bool uUseResidual;
-void main() {
-    // I-frame: passthrough the input
-    if (uIntra || texture(uMV, uv).b > 0.5) {
-        outColor = vec4(chroma(texture(uVideo, uv).rgb), 0.0, 1.0);
-        return;
-    }
-
-    // P-frame: compose chroma from acc + residual. uResidualC is the
-    // zero-centered chroma residual (built with the SAME truncated MV as
-    // the prediction below, so they cancel when residual is on).
-    vec2 mv = texture(uMV, uv).rg; // px (luma units)
-    vec2 mvc = floor(mv * 0.5);
-    vec2 pred = texture(uChromaAcc, uv + mvc / uChromaRes).rg;
-    vec2 res = uUseResidual ? texture(uResidualC, uv).rg : vec2(0);
-    vec2 C = clamp(pred + res, 0.0, 1.0);
-
-    outColor = vec4(C, 0.0, 1.0);
-}
-`;
-
-// YCbCr 4:2:0 -> RGB. Luma full res, chroma upsampled (bilinear) from the
-// half-res plane. `uChromaGain` boosts saturation. Premultiplied for the
-// canvas.
-const FRAG_DISPLAY_YCBCR = `#version 300 es
-precision highp float;
-in vec2 uvContent;
-out vec4 outColor;
-uniform sampler2D uLumaAcc;
-uniform sampler2D uChromaAcc;
-uniform float uChromaGain;
-void main() {
-    if (any(lessThan(uvContent, vec2(0.0))) || any(greaterThan(uvContent, vec2(1.0)))) {
-        outColor = vec4(0.0);
-        return;
-    }
-    float Y = texture(uLumaAcc, uvContent).r;
-    vec2 cbcr = (texture(uChromaAcc, uvContent).rg - 0.5) * uChromaGain;
-    vec3 rgb = vec3(
-        Y + 1.402 * cbcr.y,
-        Y - 0.344136 * cbcr.x - 0.714136 * cbcr.y,
-        Y + 1.772 * cbcr.x
-    );
-    outColor = vec4(clamp(rgb, 0.0, 1.0), 1.0);
-}
-`;
+const SHADERS = wgslModules(wgsl, () => import("./shaders/datamosh.glsl.js"));
 
 export type DatamoshColorSpace = "rgb" | "ycbcr";
 
@@ -377,10 +115,77 @@ export class DatamoshEffect implements Effect {
     #frame = 0;
     // Re-seed when the color model flips (accumulators change meaning).
     #lastColorSpace: DatamoshColorSpace;
+    // The color model and view drawn now. They follow `params` once the
+    // shaders they need are ready, so a switch never drops a frame.
+    #colorSpace: DatamoshColorSpace;
+    #view: DatamoshView;
+    // Whether the shaders for #colorSpace / #view are ready.
+    #ready = false;
+    #readyKeys = new Set<string>();
+    // 1x1 targets to prepare pipelines for each target format.
+    #standIns: { rgba8: EffectRenderTarget; float: EffectRenderTarget } | null =
+        null;
 
     constructor(initial: Partial<DatamoshParams> = {}) {
         this.params = { ...DEFAULT_PARAMS, ...initial };
         this.#lastColorSpace = this.params.colorSpace;
+        this.#colorSpace = this.params.colorSpace;
+        this.#view = this.params.view;
+    }
+
+    // Prepare only what the current params draw: compiling every variant
+    // up front is slow on WebGL, and the effect starts disabled.
+    update(ctx: EffectContext): void {
+        if (!this.#enabled) {
+            return;
+        }
+        const { colorSpace, view } = this.params;
+        if (this.#prepare(ctx, colorSpace, view)) {
+            this.#colorSpace = colorSpace;
+            this.#view = view;
+            this.#ready = true;
+        }
+    }
+
+    // Whether the shaders for this color model and view are ready.
+    #prepare(
+        ctx: EffectContext,
+        colorSpace: DatamoshColorSpace,
+        view: DatamoshView,
+    ): boolean {
+        const key = `${colorSpace}/${view}`;
+        if (this.#readyKeys.has(key)) {
+            return true;
+        }
+        // Pipelines depend on the target format, so prepare them on
+        // stand-in targets; the real ones depend on the element size.
+        this.#standIns ??= {
+            rgba8: ctx.createRenderTarget({ size: [1, 1] }),
+            float: ctx.createRenderTarget({ size: [1, 1], float: true }),
+        };
+        const { rgba8, float } = this.#standIns;
+        const ycbcr = colorSpace === "ycbcr";
+        const toFloat = ycbcr
+            ? [SHADERS.residualChroma, SHADERS.decodeLuma, SHADERS.decodeChroma]
+            : [SHADERS.decode];
+        toFloat.push(SHADERS.motionEstimate, SHADERS.residual);
+        const toStage =
+            view === "motion"
+                ? SHADERS.viewMotion
+                : view === "residual"
+                  ? SHADERS.viewResidual
+                  : view === "output" && ycbcr
+                    ? SHADERS.displayYcbcr
+                    : SHADERS.display;
+        let ready = prepareCapture(ctx, rgba8);
+        for (const shader of toFloat) {
+            ready = ctx.prepare({ wgsl: shader, target: float }) && ready;
+        }
+        ready = ctx.prepare({ wgsl: toStage }) && ready;
+        if (ready) {
+            this.#readyKeys.add(key);
+        }
+        return ready;
     }
 
     setParams(partial: Partial<DatamoshParams>): void {
@@ -396,6 +201,10 @@ export class DatamoshEffect implements Effect {
         this.#seed = true;
     }
 
+    /**
+     * Whether the mosh is on. After `enable()`, the input passes through
+     * until the shaders have loaded.
+     */
     get enabled(): boolean {
         return this.#enabled;
     }
@@ -467,6 +276,11 @@ export class DatamoshEffect implements Effect {
     }
 
     render(ctx: EffectContext): void {
+        // Pass the input through until the shaders have loaded.
+        if (!this.#ready) {
+            ctx.blit(ctx.src);
+            return;
+        }
         this.#ensureSize(ctx);
         const cur = this.#curRT;
         const prev = this.#prevRT;
@@ -488,8 +302,8 @@ export class DatamoshEffect implements Effect {
         }
 
         // Flipping the color model repurposes the accumulators, so re-seed.
-        if (this.params.colorSpace !== this.#lastColorSpace) {
-            this.#lastColorSpace = this.params.colorSpace;
+        if (this.#colorSpace !== this.#lastColorSpace) {
+            this.#lastColorSpace = this.#colorSpace;
             this.#seed = true;
         }
 
@@ -500,30 +314,31 @@ export class DatamoshEffect implements Effect {
 
         // ME + residual feed both the decoder and the debug views, so run
         // them whenever moshing OR inspecting an intermediate stage.
-        const debug = this.params.view !== "output";
+        const debug = this.#view !== "output";
         if (this.#enabled || debug) {
             ctx.draw({
-                frag: FRAG_ME,
+                wgsl: SHADERS.motionEstimate,
                 uniforms: {
-                    uCur: cur,
-                    uRef: prev,
-                    uResolution: resolution,
-                    uBlock: this.#block,
-                    uSearch: this.params.searchRange,
-                    uStep: this.params.searchStep,
-                    uHealRate: this.params.healRate,
-                    uHealThreshold: this.params.healThreshold,
-                    uFrame: this.#frame++ % 65536,
+                    curTex: cur,
+                    refTex: prev,
+                    resolution,
+                    blockGrid: [mv.width, mv.height],
+                    blockSize: this.#block,
+                    search: this.params.searchRange,
+                    stepPx: this.params.searchStep,
+                    healRate: this.params.healRate,
+                    healThreshold: this.params.healThreshold,
+                    frame: this.#frame++ % 65536,
                 },
                 target: mv,
             });
             ctx.draw({
-                frag: FRAG_RESIDUAL,
+                wgsl: SHADERS.residual,
                 uniforms: {
-                    uCur: cur,
-                    uRef: prev,
-                    uMV: mv,
-                    uResolution: resolution,
+                    curTex: cur,
+                    refTex: prev,
+                    mvTex: mv,
+                    resolution,
                 },
                 target: res,
             });
@@ -536,60 +351,60 @@ export class DatamoshEffect implements Effect {
             // the smear. Residual lands on the first pass only.
             const reps = this.#seed ? 1 : 1 + this.params.dup;
             const chromaRes: [number, number] = [this.#cw, this.#ch];
-            if (this.params.colorSpace === "ycbcr") {
+            if (this.#colorSpace === "ycbcr") {
                 // Chroma residual with the truncated MV (matches DECC's
                 // prediction so it cancels when residual is on).
                 ctx.draw({
-                    frag: FRAG_RESIDUAL_C,
+                    wgsl: SHADERS.residualChroma,
                     uniforms: {
-                        uCur: cur,
-                        uRef: prev,
-                        uMV: mv,
-                        uChromaRes: chromaRes,
+                        curTex: cur,
+                        refTex: prev,
+                        mvTex: mv,
+                        chromaRes,
                     },
                     target: chromaResidual,
                 });
             }
             for (let r = 0; r < reps; r++) {
                 const useResidual = this.params.useResidual && r === 0;
-                if (this.params.colorSpace === "ycbcr") {
+                if (this.#colorSpace === "ycbcr") {
                     ctx.draw({
-                        frag: FRAG_DECODE_Y,
+                        wgsl: SHADERS.decodeLuma,
                         uniforms: {
-                            uAccum: acc,
-                            uMV: mv,
-                            uVideo: cur,
-                            uResidual: res,
-                            uResolution: resolution,
-                            uIntra: this.#seed,
-                            uUseResidual: useResidual,
+                            accumTex: acc,
+                            mvTex: mv,
+                            videoTex: cur,
+                            residualTex: res,
+                            resolution,
+                            intra: this.#seed,
+                            useResidual,
                         },
                         target: acc,
                     });
                     ctx.draw({
-                        frag: FRAG_DECODE_C,
+                        wgsl: SHADERS.decodeChroma,
                         uniforms: {
-                            uChromaAcc: chromaAcc,
-                            uMV: mv,
-                            uVideo: cur,
-                            uResidualC: chromaResidual,
-                            uChromaRes: chromaRes,
-                            uIntra: this.#seed,
-                            uUseResidual: useResidual,
+                            chromaAccTex: chromaAcc,
+                            mvTex: mv,
+                            videoTex: cur,
+                            residualChromaTex: chromaResidual,
+                            chromaRes,
+                            intra: this.#seed,
+                            useResidual,
                         },
                         target: chromaAcc,
                     });
                 } else {
                     ctx.draw({
-                        frag: FRAG_DECODE,
+                        wgsl: SHADERS.decode,
                         uniforms: {
-                            uAccum: acc,
-                            uMV: mv,
-                            uVideo: cur,
-                            uResidual: res,
-                            uResolution: resolution,
-                            uIntra: this.#seed,
-                            uUseResidual: useResidual,
+                            accumTex: acc,
+                            mvTex: mv,
+                            videoTex: cur,
+                            residualTex: res,
+                            resolution,
+                            intra: this.#seed,
+                            useResidual,
                         },
                         target: acc,
                     });
@@ -618,13 +433,13 @@ export class DatamoshEffect implements Effect {
         acc: EffectRenderTarget,
         chromaAcc: EffectRenderTarget,
     ): void {
-        switch (this.params.view) {
+        switch (this.#view) {
             case "motion":
                 ctx.draw({
-                    frag: FRAG_VIEW_MOTION,
+                    wgsl: SHADERS.viewMotion,
                     uniforms: {
-                        uMV: mv,
-                        uMvScale:
+                        mvTex: mv,
+                        mvScale:
                             this.params.searchRange * this.params.searchStep,
                     },
                     target: ctx.target,
@@ -632,40 +447,40 @@ export class DatamoshEffect implements Effect {
                 return;
             case "residual":
                 ctx.draw({
-                    frag: FRAG_VIEW_RESIDUAL,
-                    uniforms: { uResidual: res },
+                    wgsl: SHADERS.viewResidual,
+                    uniforms: { residualTex: res },
                     target: ctx.target,
                 });
                 return;
             case "current":
                 ctx.draw({
-                    frag: FRAG_DISPLAY,
+                    wgsl: SHADERS.display,
                     uniforms: { tex: cur },
                     target: ctx.target,
                 });
                 return;
             case "previous":
                 ctx.draw({
-                    frag: FRAG_DISPLAY,
+                    wgsl: SHADERS.display,
                     uniforms: { tex: prev },
                     target: ctx.target,
                 });
                 return;
             default:
                 // "output": decoded result while moshing, live frame otherwise.
-                if (this.#enabled && this.params.colorSpace === "ycbcr") {
+                if (this.#enabled && this.#colorSpace === "ycbcr") {
                     ctx.draw({
-                        frag: FRAG_DISPLAY_YCBCR,
+                        wgsl: SHADERS.displayYcbcr,
                         uniforms: {
-                            uLumaAcc: acc,
-                            uChromaAcc: chromaAcc,
-                            uChromaGain: this.params.chromaGain,
+                            lumaAccTex: acc,
+                            chromaAccTex: chromaAcc,
+                            chromaGain: this.params.chromaGain,
                         },
                         target: ctx.target,
                     });
                 } else {
                     ctx.draw({
-                        frag: FRAG_DISPLAY,
+                        wgsl: SHADERS.display,
                         uniforms: { tex: this.#enabled ? acc : cur },
                         target: ctx.target,
                     });
@@ -681,5 +496,10 @@ export class DatamoshEffect implements Effect {
         this.#ch = 0;
         this.#block = 0;
         this.#seed = true;
+        this.#standIns?.rgba8.dispose();
+        this.#standIns?.float.dispose();
+        this.#standIns = null;
+        this.#readyKeys.clear();
+        this.#ready = false;
     }
 }

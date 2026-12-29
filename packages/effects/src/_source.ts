@@ -2,7 +2,7 @@
 // from it on the CPU (the silhouette effects). The capture loop is shared
 // here; what to read and what to do with the pixels stays in the effect.
 import type { EffectContext } from "@vfx-js/core";
-import { captureContent } from "./_capture.js";
+import { captureContent, prepareCapture } from "./_capture.js";
 
 /**
  * Which channel of the element is read as a shape: `"alpha"` (where it is
@@ -210,6 +210,11 @@ export class SourceCapture {
             aspect >= 1 ? Math.round(long / aspect) : long,
         );
         const mask = ctx.createRenderTarget({ size: [width, height] });
+        if (!prepareCapture(ctx, mask)) {
+            // The shader is not ready: try again next frame.
+            mask.dispose();
+            return;
+        }
         captureContent(ctx, mask);
         this.#phase = "reading";
         const token = this.#token;

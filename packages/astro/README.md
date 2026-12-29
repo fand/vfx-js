@@ -109,7 +109,7 @@ import { VFXImg, VFXSpan } from "@vfx-js/astro";
 
 - Changing `data-vfx` later re-adds the effect. Removing it, or the element, removes the effect.
 - Text and attribute changes inside the element update its texture.
-- Elements and `<VFXTransition>` share one WebGL canvas.
+- Elements and `<VFXTransition>` share one canvas.
 
 ## `registerVFX`
 
@@ -128,7 +128,7 @@ Register them by name in a client `<script>`, e.g. in the layout:
 
     registerVFX({
         transitions: { slowSwipe: new Swipe({ direction: "up" }) },
-        uniforms: { mouse: { mouse: () => mouse } },
+        uniforms: { mouse: { pointer: () => mouse } },
         shaders: { blur: [pass1, pass2] },
         eases: { easeOutCubic: (x) => 1 - (1 - x) ** 3 },
         vfx: { pixelRatio: 1 },
@@ -151,6 +151,7 @@ Then refer to them by name:
 - `ease` also takes `"smoothstep"` and `"linear"` without registering.
 - `vfx` sets the options of the shared VFX. It applies only before the VFX is made,
   so call `registerVFX` in the layout, not in a page.
+  `vfx: { backend: "webgpu" }` renders with WebGPU (experimental; the default is WebGL).
 
 ## API
 
@@ -182,7 +183,7 @@ See [`registerVFX`](#registervfx).
 
 ### `getVFX()` (`@vfx-js/astro/client`)
 
-The shared VFX, made on first use. `null` when WebGL is not available.
+The shared VFX, made on first use. `null` when WebGL (or WebGPU, with `backend: "webgpu"`) is not available.
 
 ### `install()` (`@vfx-js/astro/client`)
 

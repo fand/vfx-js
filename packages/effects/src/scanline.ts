@@ -1,28 +1,9 @@
 // Zero-runtime-dep effect — imports ONLY types from @vfx-js/core.
 import type { Effect, EffectContext } from "@vfx-js/core";
+import { wgslModules } from "./_wgsl-module.js";
+import { wgsl } from "./shaders/scanline.wgsl.js";
 
-const FRAG_SCANLINE = `#version 300 es
-precision highp float;
-in vec2 uvSrc;
-in vec2 uvContent;
-out vec4 outColor;
-uniform sampler2D src;
-uniform float innerHeight;
-uniform float spacing;
-
-void main() {
-    vec4 c = vec4(0.0);
-    if (uvContent.x >= 0.0 && uvContent.x <= 1.0 &&
-        uvContent.y >= 0.0 && uvContent.y <= 1.0) {
-        // Keep one 1-px line per spacing-px band; rest goes black.
-        float yPx = uvContent.y * innerHeight;
-        if (mod(floor(yPx), spacing) < 1.0) {
-            c = texture(src, uvSrc);
-        }
-    }
-    outColor = c;
-}
-`;
+const SHADERS = wgslModules(wgsl, () => import("./shaders/scanline.glsl.js"));
 
 export type ScanlineParams = {
     /** Line spacing in CSS px. */
@@ -42,10 +23,14 @@ export class ScanlineEffect implements Effect {
         Object.assign(this.params, updates);
     }
 
+    init(ctx: EffectContext): void {
+        ctx.prepare({ wgsl: SHADERS.scanline });
+    }
+
     render(ctx: EffectContext): void {
         const { spacing } = this.params;
         ctx.draw({
-            frag: FRAG_SCANLINE,
+            wgsl: SHADERS.scanline,
             uniforms: {
                 src: ctx.src,
                 innerHeight: ctx.dims.element[1] || 1,

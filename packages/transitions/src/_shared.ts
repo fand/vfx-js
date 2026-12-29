@@ -1,6 +1,7 @@
 import {
     type EffectContext,
     type EffectDims,
+    type EffectPrepareOpts,
     type EffectRenderTarget,
     type EffectTexture,
     ShaderTransition,
@@ -9,43 +10,44 @@ import {
     type TransitionEffectContext,
     type TransitionRun,
 } from "@vfx-js/core";
+import { wgslModules } from "./_wgsl-module.js";
+import { wgsl } from "./shaders/cut.wgsl.js";
 
-/** Reads R, G and B at their own uvs from the old or new content. */
-export const SPLIT_READ = `
-vec4 splitRead(vec2 uvr, vec2 uvg, vec2 uvb, bool to) {
-  vec4 r = to ? readTo(uvr) : readFrom(uvr);
-  vec4 g = to ? readTo(uvg) : readFrom(uvg);
-  vec4 b = to ? readTo(uvb) : readFrom(uvb);
-  return vec4(r.r, g.g, b.b, (r.a + g.a + b.a) / 3.0);
-}
-`;
-
-/** Interleaved gradient noise: a per-pixel offset that hides the bands between blur taps. */
-export const IGN = `
-float ign(vec2 p) {
-  return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
-}
-`;
-
-/** Mirrors reads past the edge, so a warp shows content instead of holes. */
-export const MIRROR = `
-vec2 mirror(vec2 p) {
-  return 1.0 - abs(1.0 - mod(p, 2.0));
-}
-`;
+export const CUTS = wgslModules(wgsl, () => import("./shaders/cut.glsl.js"));
 
 /** Hard cut at halfway, under effects that draw the glitch on top. */
 export class HardCut extends ShaderTransition {
     readonly name = "hard_cut";
-    readonly frag = `
-vec4 transition(vec2 uv, float t) {
-  return t < 0.5 ? readFrom(uv) : readTo(uv);
+    /** @internal */
+    readonly wgsl = CUTS.hardCut;
 }
-`;
+
+/** Height of the draw's target, for `fragCoordYUp()` in the shaders. */
+export function targetHeight(ctx: TransitionEffectContext): number {
+    return ctx.target ? ctx.target.height : ctx.dims.canvasPixel[1];
 }
 
 const isActive = (stage: TransitionEffect) =>
     typeof stage.render === "function" && stage.enabled !== false;
+
+// A ctx whose `prepare` builds draws into `buffer` by default.
+// A Proxy keeps the getters a spread would lose.
+function prepareInto(
+    ctx: EffectContext,
+    buffer: EffectRenderTarget,
+): EffectContext {
+    const prepare = (opts: EffectPrepareOpts) =>
+        ctx.prepare({ ...opts, target: opts.target ?? buffer });
+    return new Proxy(ctx, {
+        get(target, key) {
+            if (key === "prepare") {
+                return prepare;
+            }
+            const value = Reflect.get(target, key, target);
+            return typeof value === "function" ? value.bind(target) : value;
+        },
+    });
+}
 
 // A ctx whose stage input and output are `src` and `buffer`.
 function intoBuffer(
@@ -58,6 +60,8 @@ function intoBuffer(
         src,
         target: buffer,
         draw: (opts) => ctx.draw({ ...opts, target: opts.target ?? buffer }),
+        prepare: (opts) =>
+            ctx.prepare({ ...opts, target: opts.target ?? buffer }),
         blit: (source, target, opts) =>
             ctx.blit(source, target ?? buffer, opts),
         clear: (target) => ctx.clear(target ?? buffer),
@@ -85,8 +89,10 @@ export abstract class StagedTransition<P extends object = object>
         this.#buffers = this.stages
             .slice(1)
             .map(() => ctx.createRenderTarget());
-        for (const stage of this.stages) {
-            await stage.init?.(ctx);
+        // Buffers share one format, so a pipeline built for one fits them all.
+        for (const [i, stage] of this.stages.entries()) {
+            const buffer = this.#buffers[i];
+            await stage.init?.(buffer ? prepareInto(ctx, buffer) : ctx);
         }
     }
 

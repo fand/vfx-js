@@ -1,6 +1,8 @@
 import type {
     EffectContext,
+    EffectPrepareOpts,
     EffectRenderTarget,
+    EffectWgslModule,
     ShaderTransition,
     Transition,
     TransitionClass,
@@ -23,6 +25,7 @@ const frame = (t: number, x = t) =>
         deltaTime: 0.016,
         src: {},
         target: null,
+        dims: { canvasPixel: [800, 600] },
         draw: vi.fn(),
         blit: vi.fn(),
         clear: vi.fn(),
@@ -31,6 +34,12 @@ const frame = (t: number, x = t) =>
 // Exposes the stages of a staged preset.
 const stagesOf = (transition: Transition) =>
     (transition as unknown as { stages: TransitionEffect[] }).stages;
+
+type Sources = { frag?: string; wgsl?: EffectWgslModule };
+
+// The WGSL of a preset, which the GLSL is made from.
+const codeOf = (transition: ShaderTransition) =>
+    (transition as Sources).wgsl?.code ?? "";
 
 const shaderPresets: [string, new () => ShaderTransition][] = [
     ["Crossfade", presets.Crossfade],
@@ -84,8 +93,10 @@ describe("transition presets", () => {
     test.each(shaderPresets)(
         "%s declares the transition function",
         (_key, Class) => {
-            expect(new Class().frag).toContain(
-                "vec4 transition(vec2 uv, float t)",
+            const transition = new Class();
+            expect((transition as Sources).frag).toBeUndefined();
+            expect(codeOf(transition)).toContain(
+                "fn transition(uv: vec2f, t: f32) -> vec4f",
             );
         },
     );
@@ -101,8 +112,8 @@ describe("transition presets", () => {
         ["SlitScan", presets.SlitScan],
         ["Tile", presets.Tile],
     ])("%s stays inside the element", (_key, Class) => {
-        expect(new Class().frag).toContain(
-            "if (!inRange(uv)) return vec4(0.0);",
+        expect(codeOf(new Class())).toMatch(
+            /if \(!inRange\(uv\)\) \{\s*return vec4f\(0\.0\);/,
         );
     });
 
@@ -122,13 +133,16 @@ describe("transition presets", () => {
 
     test("swipe passes the direction as a uniform", () => {
         const swipe = new presets.Swipe();
-        expect(uniformsOf(swipe)).toEqual({ move: [-1, 0] });
+        expect(uniformsOf(swipe)).toEqual({
+            direction: [-1, 0],
+            targetHeight: 600,
+        });
         const up = new presets.Swipe({ direction: "up" });
-        expect(uniformsOf(up)).toEqual({ move: [0, 1] });
-        expect(up.frag).toBe(swipe.frag);
+        expect(uniformsOf(up)).toMatchObject({ direction: [0, 1] });
+        expect(up.wgsl).toBe(swipe.wgsl);
         // Params read each frame, so an instance can change them while it runs.
         up.params = { direction: "down" };
-        expect(uniformsOf(up)).toEqual({ move: [0, -1] });
+        expect(uniformsOf(up)).toMatchObject({ direction: [0, -1] });
     });
 
     test("pixelScan passes the direction as a uniform", () => {
@@ -155,9 +169,13 @@ describe("transition presets", () => {
             shadow: 1,
             sweep: [0, 1],
         });
-        expect(tile.frag).not.toContain("HEX");
+        expect(codeOf(tile)).not.toContain("HEX");
         const hex = new presets.Tile();
-        expect(hex.frag).toContain("HEX");
+        expect(codeOf(hex)).toContain("HEX");
+        // The shape is read each frame too.
+        hex.params = { shape: "square" };
+        expect(hex.wgsl).toBe(tile.wgsl);
+        hex.params = {};
         expect(uniformsOf(hex)).toEqual({
             count: 12,
             shadow: 0.5,
@@ -165,11 +183,32 @@ describe("transition presets", () => {
         });
     });
 
+    test("fragCoord presets get the height of the draw's target", () => {
+        const ctx = {
+            ...frame(0.5),
+            target: { height: 100 },
+        } as unknown as TransitionEffectContext;
+        for (const transition of [
+            new presets.Crosszoom(),
+            new presets.LensDistortion(),
+            new presets.Swipe(),
+            new presets.ZoomBlur(),
+        ]) {
+            expect(transition.uniforms(frame(0.5))).toMatchObject({
+                targetHeight: 600,
+            });
+            expect(transition.uniforms(ctx)).toMatchObject({
+                targetHeight: 100,
+            });
+        }
+    });
+
     test("lensDistortion passes options as uniforms", () => {
         expect(uniformsOf(new presets.LensDistortion())).toEqual({
             strength: 1,
             dispersion: 0.6,
             zoom: 3,
+            targetHeight: 600,
         });
         expect(
             uniformsOf(new presets.LensDistortion({ dispersion: -1 })),
@@ -280,6 +319,28 @@ describe("StagedTransition", () => {
         expect(vi.mocked(ctx.clear).mock.calls).toEqual([
             [buffers[0]],
             [buffers[1]],
+        ]);
+    });
+
+    test("inner stages prepare draws into their buffer", async () => {
+        const { a, b, c, transition, initCtx, buffers } = setup();
+        const prepare = vi.fn((_opts: EffectPrepareOpts) => true);
+        for (const stage of [a, b, c]) {
+            Object.assign(stage, {
+                init: (ctx: EffectContext) => ctx.prepare({ wgsl: "init" }),
+                render: (ctx: TransitionEffectContext) =>
+                    ctx.prepare({ wgsl: "render" }),
+            });
+        }
+        await transition.init({ ...initCtx, prepare } as EffectContext);
+        transition.render({ ...frame(0.5), prepare });
+        expect(prepare.mock.calls).toEqual([
+            [{ wgsl: "init", target: buffers[0] }],
+            [{ wgsl: "init", target: buffers[1] }],
+            [{ wgsl: "init" }],
+            [{ wgsl: "render", target: buffers[0] }],
+            [{ wgsl: "render", target: buffers[1] }],
+            [{ wgsl: "render" }],
         ]);
     });
 

@@ -16,7 +16,7 @@ export { rAl };
 
 /**
  * J_m(x) by the 8-term power series Σ_{k=0}^{7} (−1)^k (x/2)^{2k+m} / (k!(k+m)!) (R02 §2.6; |error| < 4·10⁻⁵ for
- * x ≤ 4, < 1.4·10⁻³ at x = 5; Appendix A.3). Twin of GLSL `besselJ(int, float)`; negative m by J_{−m} = (−1)^m J_m.
+ * x ≤ 4, < 1.4·10⁻³ at x = 5; Appendix A.3). Twin of WGSL `besselJ`; negative m by J_{−m} = (−1)^m J_m.
  */
 export function besselJ(m: number, x: number): number {
     const am = Math.abs(m),
@@ -36,7 +36,7 @@ export function besselJ(m: number, x: number): number {
 
 /**
  * Scalar thin-phase efficiency of a buried sinusoid (§4.4.1): η_m = J_m²(Φ), Φ = π·n_c·h·(c_i′ + c_o′)/λ, with the
- * phase clamped at 5.5 like the GLSL `orderEff` (the series' range).
+ * phase clamped at 5.5 like the WGSL `orderEff` (the series' range).
  */
 export function orderEff(
     m: number,
@@ -68,7 +68,7 @@ export function fresnelDiel(c: number, nc: number): number {
     return 0.5 * (rs * rs + rp * rp);
 }
 
-/** Piecewise-linear interpolation of a per-node vec4 at λ (nodes 430/510/590/670 nm), constant beyond the end nodes (twin of GLSL `etaAt`). */
+/** Piecewise-linear interpolation of a per-node vec4 at λ (nodes 430/510/590/670 nm), constant beyond the end nodes (twin of WGSL `etaAt`). */
 export function etaAt(
     e: ArrayLike<number>,
     lambdaNm: number,
@@ -82,7 +82,7 @@ export function etaAt(
     return s;
 }
 
-/** Zeroth-order factor at the 4 spectral nodes without the flat part: f1_k = etaM_k·J₀²(Φ(λ_k)) (twin of GLSL `mirrorF1`). */
+/** Zeroth-order factor at the 4 spectral nodes without the flat part: f1_k = etaM_k·J₀²(Φ(λ_k)) (twin of WGSL `mirrorF1`). */
 export function mirrorF1(
     depthNm: number,
     nc: number,

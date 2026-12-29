@@ -19,6 +19,7 @@ export function vfxConfig(config: VFXConfig | (() => VFXConfig)): void {
             zIndex: value.zIndex,
             postEffect: value.postEffect,
             autoplay: value.autoplay,
+            backend: value.backend,
         };
     };
     // Set now, before children mount and make the VFX.

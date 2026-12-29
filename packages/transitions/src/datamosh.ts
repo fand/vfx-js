@@ -5,7 +5,7 @@ import {
     type TransitionRun,
 } from "@vfx-js/core";
 import { DatamoshEffect } from "@vfx-js/effects";
-import { StagedTransition } from "./_shared.js";
+import { CUTS, StagedTransition } from "./_shared.js";
 
 export type DatamoshParams = {
     /** Block size in px, 2 or more. Default 32. */
@@ -21,11 +21,8 @@ const DEFAULT_BLOCK_SIZE = 32;
 // The cut always lands on the new content, in both directions.
 class Cut extends ShaderTransition {
     readonly name = "datamosh";
-    readonly frag = `
-vec4 transition(vec2 uv, float t) {
-  return reverse > 0.5 ? readFrom(uv) : readTo(uv);
-}
-`;
+    /** @internal */
+    readonly wgsl = CUTS.datamosh;
 }
 
 function validBlockSize(size: number | undefined): number {

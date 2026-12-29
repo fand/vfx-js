@@ -8,260 +8,25 @@ import type {
     EffectRenderTarget,
     EffectTexture,
 } from "@vfx-js/core";
-import { captureContent, copyRT } from "./_capture.js";
+import { captureContent, prepareCapture } from "./_capture.js";
+import { wgslModules } from "./_wgsl-module.js";
+import { wgsl } from "./shaders/pixelsort.wgsl.js";
 
-const KEY_FUNC = `
-float key(vec3 c, int mode) {
-    if (mode == 0) return dot(c, vec3(0.299, 0.587, 0.114));
-    if (mode == 1) return c.r;
-    if (mode == 2) return c.g;
-    if (mode == 3) return c.b;
-    float mx = max(max(c.r, c.g), c.b);
-    float mn = min(min(c.r, c.g), c.b);
-    float d  = mx - mn;
-    if (mode == 5) return mx > 0.0 ? d / mx : 0.0;
-    if (d < 1e-5) return 0.0;
-    float h;
-    if (mx == c.r)      h = (c.g - c.b) / d + (c.g < c.b ? 6.0 : 0.0);
-    else if (mx == c.g) h = (c.b - c.r) / d + 2.0;
-    else                h = (c.r - c.g) / d + 4.0;
-    return h / 6.0;
-}
-`;
-
-const SEGMENT_SCAN = `
-ivec2 toXY(int a, int b, int axis) { return axis == 0 ? ivec2(a, b) : ivec2(b, a); }
-
-// Map a box point (centred coords) back into source pixel space — the same
-// box -> source rotation rotate-in uses.
-vec2 boxToSrc(vec2 boxPx, vec2 imgSize, vec2 rot) {
-    vec2 dSrc = vec2(rot.x * boxPx.x + rot.y * boxPx.y, -rot.y * boxPx.x + rot.x * boxPx.y);
-    return dSrc + imgSize * 0.5;
-}
-
-// Rotated path: does the low-res cell (a along axis, b across) overlap the
-// source rect? Run membership is LENIENT — the bound is grown by one cell so a
-// boundary cell straddling the source edge still counts as inside. That keeps
-// every full-res inside pixel backed by a sorted cell; the crisp edge is
-// reimposed per output pixel in the gather (see boxToSrc clip). Without the
-// slack, boundary cells fall out of the run at coarse sortRes and the gather
-// shows the original image in a staircase along the edge.
-bool insideSrc(int a, int b, int axis, vec2 lowSize, vec2 boxSize, vec2 imgSize, vec2 rot) {
-    vec2 boxPx = (vec2(toXY(a, b, axis)) + 0.5) / lowSize * boxSize - boxSize * 0.5;
-    vec2 sp = boxToSrc(boxPx, imgSize, rot);
-    float m = axis == 0 ? boxSize.x / lowSize.x : boxSize.y / lowSize.y;
-    return sp.x >= -m && sp.x <= imgSize.x + m && sp.y >= -m && sp.y <= imgSize.y + m;
-}
-
-// A cell belongs to a sort run when it is inside the source AND its key falls
-// in the [lo, hi] band. Both ends are inclusive so the defaults lo == 0 /
-// hi == 1 keep every source pixel instead of dropping pure-black or pure-white
-// ones. In the rotated path the source bound comes from \`insideSrc\`
-// (coordinate), decoupled from the band, so the run never extends into padding.
-bool runActive(sampler2D s, int a, int b, int axis, int keyMode, float lo, float hi, int masked, vec2 lowSize, vec2 boxSize, vec2 imgSize, vec2 rot) {
-    if (masked == 1 && !insideSrc(a, b, axis, lowSize, boxSize, imgSize, rot)) return false;
-    float k = key(texelFetch(s, toXY(a, b, axis), 0).rgb, keyMode);
-    return k >= lo && k <= hi;
-}
-
-void scanSegment(sampler2D s, int a, int b, int L, int keyMode, float lo, float hi, int axis, int masked, vec2 lowSize, vec2 boxSize, vec2 imgSize, vec2 rot, out int segStart, out int segEnd) {
-    segStart = a;
-    for (int i = 0; i < 8192; i++) {
-        if (segStart <= 0) break;
-        if (i >= L) break;
-        if (!runActive(s, segStart - 1, b, axis, keyMode, lo, hi, masked, lowSize, boxSize, imgSize, rot)) break;
-        segStart--;
-    }
-    segEnd = a + 1;
-    for (int i = 0; i < 8192; i++) {
-        if (segEnd >= L) break;
-        if (i >= L) break;
-        if (!runActive(s, segEnd, b, axis, keyMode, lo, hi, masked, lowSize, boxSize, imgSize, rot)) break;
-        segEnd++;
-    }
-}
-`;
-
-const FRAG_RANK = `#version 300 es
-precision highp float;
-in vec2 uv;
-out vec4 outColor;
-uniform sampler2D src;
-uniform vec2 srcSize;
-uniform float threshold;
-uniform float thresholdHigh;
-uniform int keyMode;
-uniform int direction;
-uniform int axis;
-uniform int masked;
-uniform vec2 boxSize;
-uniform vec2 imgSize;
-uniform vec2 rot;
-${KEY_FUNC}
-${SEGMENT_SCAN}
-void main() {
-    ivec2 p = ivec2(gl_FragCoord.xy);
-    int a = axis == 0 ? p.x : p.y;
-    int b = axis == 0 ? p.y : p.x;
-    int L = int(axis == 0 ? srcSize.x : srcSize.y);
-    float myKey = key(texelFetch(src, p, 0).rgb, keyMode);
-    if (!runActive(src, a, b, axis, keyMode, threshold, thresholdHigh, masked, srcSize, boxSize, imgSize, rot)) {
-        outColor = vec4(0.0, 0.0, 0.0, 1.0);
-        return;
-    }
-    int segStart, segEnd;
-    scanSegment(src, a, b, L, keyMode, threshold, thresholdHigh, axis, masked, srcSize, boxSize, imgSize, rot, segStart, segEnd);
-    int rank = 0;
-    for (int i = segStart; i < segEnd; i++) {
-        if (i == a) continue;
-        float k = key(texelFetch(src, toXY(i, b, axis), 0).rgb, keyMode);
-        if (direction == 0) {
-            if (k < myKey || (k == myKey && i < a)) rank++;
-        } else {
-            if (k > myKey || (k == myKey && i < a)) rank++;
-        }
-    }
-    outColor = vec4(float(rank), float(segEnd - segStart), 0.0, 1.0);
-}
-`;
-
-// Unrotated: writes the padded `ctx.target`, so the low-res buffers use
-// `uvContent` and `srcHi` (`ctx.src`) uses `uvSrc`.
-// Rotated: writes the box-sized `sortedRT`, so every buffer uses `uv`.
-const FRAG_GATHER = `#version 300 es
-precision highp float;
-in vec2 uv;
-in vec2 uvContent;
-in vec2 uvSrc;
-out vec4 outColor;
-uniform sampler2D src;
-uniform sampler2D srcHi;
-uniform sampler2D rankTex;
-uniform vec2 lowSize;
-uniform float threshold;
-uniform float thresholdHigh;
-uniform int keyMode;
-uniform int axis;
-uniform int masked;
-uniform vec2 boxSize;
-uniform vec2 imgSize;
-uniform vec2 rot;
-${KEY_FUNC}
-${SEGMENT_SCAN}
-void main() {
-    vec2 p = masked == 1 ? uv : uvContent;
-    vec2 hiUv = masked == 1 ? uv : uvSrc;
-    if (any(lessThan(p, vec2(0.0))) || any(greaterThan(p, vec2(1.0)))) {
-        outColor = vec4(0.0);
-        return;
-    }
-    // Crisp source edge at full output resolution. The lenient low-res run
-    // membership lets sorted content spill up to a cell into the padding;
-    // clip it back to the exact rotated rect here so the boundary is sharp
-    // and never reveals the padding, independent of sortRes.
-    if (masked == 1) {
-        vec2 sp = boxToSrc(p * boxSize - boxSize * 0.5, imgSize, rot);
-        if (sp.x < 0.0 || sp.x > imgSize.x || sp.y < 0.0 || sp.y > imgSize.y) {
-            outColor = vec4(0.0);
-            return;
-        }
-    }
-    int lowA = axis == 0 ? int(p.x * lowSize.x) : int(p.y * lowSize.y);
-    int b    = axis == 0 ? int(p.y * lowSize.y) : int(p.x * lowSize.x);
-    int L    = int(axis == 0 ? lowSize.x : lowSize.y);
-    ivec2 lowP = toXY(lowA, b, axis);
-    float myKey = key(texelFetch(src, lowP, 0).rgb, keyMode);
-    if (!runActive(src, lowA, b, axis, keyMode, threshold, thresholdHigh, masked, lowSize, boxSize, imgSize, rot)) {
-        // padding / out-of-band pixels skip the low-res buffer entirely.
-        outColor = texture(srcHi, hiUv);
-        return;
-    }
-    int segStart, segEnd;
-    scanSegment(src, lowA, b, L, keyMode, threshold, thresholdHigh, axis, masked, lowSize, boxSize, imgSize, rot, segStart, segEnd);
-    int targetRank = lowA - segStart;
-    for (int i = segStart; i < segEnd; i++) {
-        int r = int(texelFetch(rankTex, toXY(i, b, axis), 0).r + 0.5);
-        if (r == targetRank) {
-            // unmoved pixels keep the hi-res source; moved pixels take the low-res sorted color
-            if (i == lowA) {
-                outColor = texture(srcHi, hiUv);
-            } else {
-                outColor = texelFetch(src, toXY(i, b, axis), 0);
-            }
-            return;
-        }
-    }
-    outColor = texture(srcHi, hiUv);
-}
-`;
-
-// `src` is premultiplied, so it composites as-is.
-const BYPASS_FRAG = `#version 300 es
-precision highp float;
-in vec2 uvSrc;
-out vec4 outColor;
-uniform sampler2D src;
-void main() {
-    outColor = texture(src, uvSrc);
-}
-`;
-
-// Rotate the source into the centre of a bounding-box buffer so the sort axis
-// can run at an arbitrary `angle`. Rotation is in pixel space (uv × size) so
-// non-square inputs keep their aspect ratio. Pixels outside the source clamp
-// to the nearest edge (bleed) rather than going black, so the bilinear
-// downsample never mixes padding darkness into edge cells — the sort masks the
-// padding out by coordinate, not colour. `rot` is [cos(angle), sin(angle)].
-const ROTATE_IN = `#version 300 es
-precision highp float;
-in vec2 uv;
-out vec4 outColor;
-uniform sampler2D src;
-uniform vec4 srcRectUv;
-uniform vec2 srcSize;
-uniform vec2 boxSize;
-uniform vec2 rot;
-void main() {
-    vec2 dBox = uv * boxSize - boxSize * 0.5;
-    vec2 dSrc = vec2(
-        rot.x * dBox.x + rot.y * dBox.y,
-        -rot.y * dBox.x + rot.x * dBox.y
-    );
-    vec2 uvS = clamp((dSrc + srcSize * 0.5) / srcSize, 0.0, 1.0);
-    outColor = texture(src, srcRectUv.xy + uvS * srcRectUv.zw);
-}
-`;
-
-// Inverse of ROTATE_IN: for each output pixel, sample the sorted bounding-box
-// buffer at the rotated location, restoring the original orientation. `src`
-// is already premultiplied, so it composites as-is.
-// Transparent outside the content, so a padded target doesn't stretch the box edge.
-const ROTATE_OUT = `#version 300 es
-precision highp float;
-in vec2 uvContent;
-out vec4 outColor;
-uniform sampler2D src;
-uniform vec2 srcSize;
-uniform vec2 boxSize;
-uniform vec2 rot;
-void main() {
-    if (any(lessThan(uvContent, vec2(0.0))) || any(greaterThan(uvContent, vec2(1.0)))) {
-        outColor = vec4(0.0);
-        return;
-    }
-    vec2 dSrc = uvContent * srcSize - srcSize * 0.5;
-    vec2 dBox = vec2(
-        rot.x * dSrc.x - rot.y * dSrc.y,
-        rot.y * dSrc.x + rot.x * dSrc.y
-    );
-    vec2 uvB = (dBox + boxSize * 0.5) / boxSize;
-    outColor = texture(src, uvB);
-}
-`;
+const SHADERS = wgslModules(wgsl, () => import("./shaders/pixelsort.glsl.js"));
 
 // Sort direction → shader (axis, direction) uniforms.
 // axis 0 = horizontal scan, 1 = vertical scan; direction picks which end of
 // each segment the bright pixels gather toward.
+// Which set of passes a frame draws.
+type SortMode = "bypass" | "flat" | "rotated";
+
+function sortMode(angle: number, bypass: boolean): SortMode {
+    if (bypass) {
+        return "bypass";
+    }
+    return angle === 0 ? "flat" : "rotated";
+}
+
 const DIRECTIONS = {
     right: { axis: 0, direction: 0 },
     left: { axis: 0, direction: 1 },
@@ -332,12 +97,74 @@ export class PixelSortEffect implements Effect {
     #bh = 0;
     #lowW = 0;
     #lowH = 0;
+    // The angle and bypass drawn now. They follow `params` once the
+    // shaders they need are ready, so a switch never drops a frame.
+    #drawAngle: number;
+    #drawBypass: boolean;
+    #readyModes = new Set<SortMode>();
+    // 1x1 targets to prepare pipelines for each target format.
+    #standIns: { rgba8: EffectRenderTarget; float: EffectRenderTarget } | null =
+        null;
 
     constructor(initial: Partial<PixelSortParams> = {}) {
         this.params = { ...DEFAULT_PARAMS, ...initial };
         // Own the tuple: the spread above shares the source array, so clone it
         // to keep in-place `range[0]` writes from leaking across instances.
         this.params.range = [...this.params.range];
+        this.#drawAngle = this.params.angle;
+        this.#drawBypass = this.params.bypass;
+    }
+
+    // Prepare only what the current params draw: compiling every variant
+    // up front is slow on WebGL.
+    init(ctx: EffectContext): void {
+        this.#drawAngle = this.params.angle;
+        this.#drawBypass = this.params.bypass;
+        this.#prepare(ctx, sortMode(this.#drawAngle, this.#drawBypass));
+    }
+
+    update(ctx: EffectContext): void {
+        const { angle, bypass } = this.params;
+        if (this.#prepare(ctx, sortMode(angle, bypass))) {
+            this.#drawAngle = angle;
+            this.#drawBypass = bypass;
+        }
+    }
+
+    // Whether the shaders for this mode are ready.
+    #prepare(ctx: EffectContext, mode: SortMode): boolean {
+        if (this.#readyModes.has(mode)) {
+            return true;
+        }
+        // Pipelines depend on the target format, so prepare them on
+        // stand-in targets; the real ones depend on the element size.
+        this.#standIns ??= {
+            rgba8: ctx.createRenderTarget({ size: [1, 1] }),
+            float: ctx.createRenderTarget({ size: [1, 1], float: true }),
+        };
+        const { rgba8, float } = this.#standIns;
+        let ready: boolean;
+        if (mode === "bypass") {
+            ready = ctx.prepare({ wgsl: SHADERS.bypass });
+        } else if (mode === "flat") {
+            ready = [
+                prepareCapture(ctx, rgba8),
+                ctx.prepare({ wgsl: SHADERS.rank, target: float }),
+                ctx.prepare({ wgsl: SHADERS.gather }),
+            ].every(Boolean);
+        } else {
+            ready = [
+                ctx.prepare({ wgsl: SHADERS.rotateIn, target: rgba8 }),
+                ctx.prepare({ wgsl: SHADERS.copy, target: rgba8 }),
+                ctx.prepare({ wgsl: SHADERS.rank, target: float }),
+                ctx.prepare({ wgsl: SHADERS.gather, target: rgba8 }),
+                ctx.prepare({ wgsl: SHADERS.rotateOut }),
+            ].every(Boolean);
+        }
+        if (ready) {
+            this.#readyModes.add(mode);
+        }
+        return ready;
     }
 
     setParams(partial: Partial<PixelSortParams>): void {
@@ -361,7 +188,7 @@ export class PixelSortEffect implements Effect {
     #ensureSize(ctx: EffectContext): void {
         const [w, h] = ctx.dims.elementPixel;
         const { axis } = DIRECTIONS[this.params.direction];
-        const { angle } = this.params;
+        const angle = this.#drawAngle;
         const low = this.params.sortRes;
         // Bounding box that fully contains the input rotated by `angle`.
         let bw = w;
@@ -417,9 +244,9 @@ export class PixelSortEffect implements Effect {
 
     render(ctx: EffectContext): void {
         this.#ensureSize(ctx);
-        if (this.params.bypass || !this.#lowRT || !this.#rankRT) {
+        if (this.#drawBypass || !this.#lowRT || !this.#rankRT) {
             ctx.draw({
-                frag: BYPASS_FRAG,
+                wgsl: SHADERS.bypass,
                 uniforms: { src: ctx.src },
                 target: ctx.target,
             });
@@ -437,7 +264,7 @@ export class PixelSortEffect implements Effect {
         const rotRT = this.#rotRT;
         const sortedRT = this.#sortedRT;
         const rotated =
-            this.params.angle !== 0 && rotRT !== null && sortedRT !== null;
+            this.#drawAngle !== 0 && rotRT !== null && sortedRT !== null;
         let sortHi: EffectTexture | EffectRenderTarget = ctx.src;
         let sortTarget = ctx.target;
         let rot = [1, 0];
@@ -445,11 +272,11 @@ export class PixelSortEffect implements Effect {
         if (rotated) {
             // Negate so positive `angle` tilts the streaks clockwise on
             // screen: rotate-in maps by -angle, rotate-out by +angle.
-            const r = (-this.params.angle * Math.PI) / 180;
+            const r = (-this.#drawAngle * Math.PI) / 180;
             rot = [Math.cos(r), Math.sin(r)];
             boxSize = [this.#bw, this.#bh];
             ctx.draw({
-                frag: ROTATE_IN,
+                wgsl: SHADERS.rotateIn,
                 uniforms: { src: ctx.src, srcSize: [w, h], boxSize, rot },
                 target: rotRT,
             });
@@ -458,7 +285,11 @@ export class PixelSortEffect implements Effect {
         }
 
         if (rotated && rotRT !== null) {
-            copyRT(ctx, rotRT, this.#lowRT);
+            ctx.draw({
+                wgsl: SHADERS.copy,
+                uniforms: { src: rotRT },
+                target: this.#lowRT,
+            });
         } else {
             captureContent(ctx, this.#lowRT);
         }
@@ -468,10 +299,10 @@ export class PixelSortEffect implements Effect {
         const masked = rotated ? 1 : 0;
         const imgSize = [w, h];
         ctx.draw({
-            frag: FRAG_RANK,
+            wgsl: SHADERS.rank,
             uniforms: {
                 src: this.#lowRT,
-                srcSize: lowSize,
+                lowSize,
                 threshold: rangeLo,
                 thresholdHigh: rangeHi,
                 keyMode,
@@ -485,7 +316,7 @@ export class PixelSortEffect implements Effect {
             target: this.#rankRT,
         });
         ctx.draw({
-            frag: FRAG_GATHER,
+            wgsl: SHADERS.gather,
             uniforms: {
                 src: this.#lowRT,
                 srcHi: sortHi,
@@ -494,6 +325,7 @@ export class PixelSortEffect implements Effect {
                 threshold: rangeLo,
                 thresholdHigh: rangeHi,
                 keyMode,
+                direction,
                 axis,
                 masked,
                 boxSize,
@@ -505,7 +337,7 @@ export class PixelSortEffect implements Effect {
 
         if (rotated) {
             ctx.draw({
-                frag: ROTATE_OUT,
+                wgsl: SHADERS.rotateOut,
                 uniforms: { src: sortedRT, srcSize: [w, h], boxSize, rot },
                 target: ctx.target,
             });
@@ -521,5 +353,9 @@ export class PixelSortEffect implements Effect {
         this.#bh = 0;
         this.#lowW = 0;
         this.#lowH = 0;
+        this.#standIns?.rgba8.dispose();
+        this.#standIns?.float.dispose();
+        this.#standIns = null;
+        this.#readyModes.clear();
     }
 }

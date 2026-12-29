@@ -64,6 +64,8 @@ function resolveBackdrop(key: string): GlassParams["backdrop"] {
 }
 
 type Args = {
+    /** The VFX backend; both must draw the same image. */
+    backend?: "webgl" | "webgpu";
     source: SourceKey;
     /** A pattern name or a key of `IMAGES`. */
     backdrop: string;
@@ -105,12 +107,13 @@ function whenLoaded(el: HTMLElement): Promise<void> {
 export default {
     title: "Effect/Glass",
     parameters: { layout: "fullscreen", controls: { disable: true } },
+    args: { backend: "webgl" },
     render: (args) => {
         const root = document.createElement("div");
         root.style.cssText =
             "position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; background: #000";
 
-        const vfx = initVFX();
+        const vfx = initVFX({ backend: args.backend });
         const still = isChromatic();
         const defaults = new GlassEffect({
             drag: true,
@@ -251,4 +254,17 @@ export const htmlButton: StoryObj<Args> = {
         backdrop: "grid",
         params: { relief: -0.05 },
     },
+};
+
+// The other kinds of backdrop, for the backend comparison.
+export const marble: StoryObj<Args> = {
+    args: { source: "VFX-JS logo", backdrop: "marble" },
+};
+
+export const image: StoryObj<Args> = {
+    args: { source: "amagi", backdrop: "image: jellyfish" },
+};
+
+export const none: StoryObj<Args> = {
+    args: { source: "VFX-JS logo", backdrop: "none" },
 };

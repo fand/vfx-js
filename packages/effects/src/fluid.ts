@@ -8,220 +8,10 @@
 // version composes with other effects (`vfx.add(el, { effect: [fluid,
 // bloom] })`), is reusable per element, and tracks its own mouse delta.
 import type { Effect, EffectContext, EffectRenderTarget } from "@vfx-js/core";
+import { wgslModules } from "./_wgsl-module.js";
+import { wgsl } from "./shaders/fluid.wgsl.js";
 
-const FRAG_CURL = `#version 300 es
-precision highp float;
-in vec2 uv;
-out vec4 outColor;
-uniform sampler2D velocity;
-uniform vec2 simTexel;
-
-void main() {
-    float L = texture(velocity, uv - vec2(simTexel.x, 0.0)).y;
-    float R = texture(velocity, uv + vec2(simTexel.x, 0.0)).y;
-    float T = texture(velocity, uv + vec2(0.0, simTexel.y)).x;
-    float B = texture(velocity, uv - vec2(0.0, simTexel.y)).x;
-    outColor = vec4(0.5 * (R - L - T + B), 0.0, 0.0, 1.0);
-}
-`;
-
-const FRAG_VORTICITY = `#version 300 es
-precision highp float;
-in vec2 uv;
-out vec4 outColor;
-uniform sampler2D velocity;
-uniform sampler2D curl;
-uniform vec2 simTexel;
-uniform float aspect;
-uniform vec2 mouseUv;
-uniform vec2 mouseDeltaUv;
-uniform float curlStrength;
-uniform float splatForce;
-uniform float splatRadius;
-
-void main() {
-    float L = abs(texture(curl, uv - vec2(simTexel.x, 0.0)).x);
-    float R = abs(texture(curl, uv + vec2(simTexel.x, 0.0)).x);
-    float T = abs(texture(curl, uv + vec2(0.0, simTexel.y)).x);
-    float B = abs(texture(curl, uv - vec2(0.0, simTexel.y)).x);
-    float C = texture(curl, uv).x;
-
-    vec2 force = vec2(T - B, R - L);
-    float len = length(force);
-    force = len > 0.0001 ? force / len : vec2(0.0);
-    force *= curlStrength * C;
-    force.y *= -1.0;
-
-    vec2 vel = texture(velocity, uv).xy;
-    vel += force * 0.016;
-    vel = clamp(vel, vec2(-1000.0), vec2(1000.0));
-
-    // Mouse splat. diff is in uv space; aspect-correct so the falloff
-    // is circular regardless of element shape.
-    vec2 diff = uv - mouseUv;
-    diff.x *= aspect;
-    float mSplat = exp(-dot(diff, diff) / splatRadius);
-    vel += mouseDeltaUv * mSplat * splatForce;
-
-    outColor = vec4(vel, 0.0, 1.0);
-}
-`;
-
-const FRAG_DIVERGENCE = `#version 300 es
-precision highp float;
-in vec2 uv;
-out vec4 outColor;
-uniform sampler2D vortVel;
-uniform vec2 simTexel;
-
-void main() {
-    float L = texture(vortVel, uv - vec2(simTexel.x, 0.0)).x;
-    float R = texture(vortVel, uv + vec2(simTexel.x, 0.0)).x;
-    float T = texture(vortVel, uv + vec2(0.0, simTexel.y)).y;
-    float B = texture(vortVel, uv - vec2(0.0, simTexel.y)).y;
-    vec2 C = texture(vortVel, uv).xy;
-    // No-flow-through walls: reflect velocity at boundaries.
-    if (uv.x - simTexel.x < 0.0) L = -C.x;
-    if (uv.x + simTexel.x > 1.0) R = -C.x;
-    if (uv.y + simTexel.y > 1.0) T = -C.y;
-    if (uv.y - simTexel.y < 0.0) B = -C.y;
-    outColor = vec4(0.5 * (R - L + T - B), 0.0, 0.0, 1.0);
-}
-`;
-
-const FRAG_PRESSURE = `#version 300 es
-precision highp float;
-in vec2 uv;
-out vec4 outColor;
-uniform sampler2D pressure;
-uniform sampler2D divergence;
-uniform vec2 simTexel;
-
-void main() {
-    float L = texture(pressure, uv - vec2(simTexel.x, 0.0)).x;
-    float R = texture(pressure, uv + vec2(simTexel.x, 0.0)).x;
-    float T = texture(pressure, uv + vec2(0.0, simTexel.y)).x;
-    float B = texture(pressure, uv - vec2(0.0, simTexel.y)).x;
-    float div = texture(divergence, uv).x;
-    outColor = vec4((L + R + B + T - div) * 0.25, 0.0, 0.0, 1.0);
-}
-`;
-
-const FRAG_GRADIENT = `#version 300 es
-precision highp float;
-in vec2 uv;
-out vec4 outColor;
-uniform sampler2D vortVel;
-uniform sampler2D pressure;
-uniform vec2 simTexel;
-
-void main() {
-    float L = texture(pressure, uv - vec2(simTexel.x, 0.0)).x;
-    float R = texture(pressure, uv + vec2(simTexel.x, 0.0)).x;
-    float T = texture(pressure, uv + vec2(0.0, simTexel.y)).x;
-    float B = texture(pressure, uv - vec2(0.0, simTexel.y)).x;
-    vec2 vel = texture(vortVel, uv).xy;
-    vel -= vec2(R - L, T - B);
-    outColor = vec4(vel, 0.0, 1.0);
-}
-`;
-
-const FRAG_ADVECT_VEL = `#version 300 es
-precision highp float;
-in vec2 uv;
-out vec4 outColor;
-uniform sampler2D projVel;
-uniform vec2 simTexel;
-uniform float velocityDissipation;
-
-void main() {
-    vec2 vel = texture(projVel, uv).xy;
-    vec2 coord = uv - vel * simTexel * 0.016;
-    vec2 advected = texture(projVel, coord).xy;
-    advected /= 1.0 + velocityDissipation * 0.016;
-    outColor = vec4(advected, 0.0, 1.0);
-}
-`;
-
-const FRAG_ADVECT_DYE = `#version 300 es
-precision highp float;
-in vec2 uv;
-out vec4 outColor;
-uniform sampler2D velocity;
-uniform sampler2D dye;
-uniform float time;
-uniform float aspect;
-uniform vec2 mouseUv;
-uniform vec2 mouseDeltaUv;
-uniform vec2 simSize;
-uniform float densityDissipation;
-uniform float dyeSplatRadius;
-uniform float dyeSplatIntensity;
-
-vec3 hsv2rgb(vec3 c) {
-    vec4 K = vec4(1.0, 2.0/3.0, 1.0/3.0, 3.0);
-    vec3 p = abs(fract(c.xxx + K.xyz) * 6.0 - K.www);
-    return c.z * mix(K.xxx, clamp(p - K.xxx, 0.0, 1.0), c.y);
-}
-
-void main() {
-    // Velocity is in sim-texel units; convert to UV displacement.
-    vec2 vel = texture(velocity, uv).xy;
-    vec2 velTexel = 1.0 / simSize;
-    vec2 coord = uv - vel * velTexel * 0.016;
-    vec3 d = texture(dye, coord).rgb;
-
-    d /= 1.0 + densityDissipation * 0.016;
-
-    // Mouse dye splat (speed-dependent, hue cycles with time).
-    vec2 diff = uv - mouseUv;
-    diff.x *= aspect;
-    float mSplat = exp(-dot(diff, diff) / dyeSplatRadius);
-    float mSpeed = length(mouseDeltaUv) * max(simSize.x, simSize.y);
-    vec3 mColor = hsv2rgb(vec3(fract(time * 0.06), 0.85, 1.0));
-    d += mColor * mSplat * clamp(mSpeed * dyeSplatIntensity, 0.0, 3.0);
-
-    outColor = vec4(max(d, vec3(0.0)), 1.0);
-}
-`;
-
-const FRAG_DISPLAY = `#version 300 es
-precision highp float;
-in vec2 uv;
-in vec2 uvSrc;
-out vec4 outColor;
-uniform sampler2D src;
-uniform sampler2D dye;
-uniform sampler2D velocity;
-uniform vec2 simSize;
-uniform float showDye;
-uniform float time;
-
-vec3 spectrum(float x) {
-    return cos((x - vec3(0, .5, 1)) * vec3(.6, 1., .5) * 3.14);
-}
-
-void main() {
-    vec3 c = texture(dye, uv).rgb;
-
-    if (showDye > 0.5) {
-        float a = max(c.r, max(c.g, c.b));
-        outColor = vec4(c, a);
-    } else {
-        vec2 vel = texture(velocity, uv).xy;
-        vec2 disp = vel / simSize;
-
-        vec2 cr = texture(src, uvSrc - disp * 0.080).ra;
-        vec2 cg = texture(src, uvSrc - disp * 0.060).ga;
-        vec2 cb = texture(src, uvSrc - disp * 0.040).ba;
-        outColor = vec4(cr.x, cg.x, cb.x, (cr.y + cg.y + cb.y) / 3.);
-
-        float v = length(disp);
-        outColor += vec4(spectrum(sin(v * 3. + time) * 0.4 + 0.5), 1)
-                  * smoothstep(.2, .8, v) * 0.2;
-    }
-}
-`;
+const SHADERS = wgslModules(wgsl, () => import("./shaders/fluid.glsl.js"));
 
 export type FluidParams = {
     /** Simulation grid resolution in physical px. */
@@ -300,6 +90,11 @@ export class FluidEffect implements Effect {
             persistent: true,
         });
         this.#dye = ctx.createRenderTarget({ float: true, persistent: true });
+        const { display, ...steps } = SHADERS;
+        for (const step of Object.values(steps)) {
+            ctx.prepare({ wgsl: step, target: this.#curl });
+        }
+        ctx.prepare({ wgsl: display });
     }
 
     render(ctx: EffectContext): void {
@@ -332,10 +127,9 @@ export class FluidEffect implements Effect {
 
         const [elementW, elementH] = ctx.dims.elementPixel;
         const aspect = elementW / elementH;
-        // GLSL uv runs bottom-up; ctx.mouse is top-left.
         const mouseUv: [number, number] = [
             ctx.mouse[0] / elementW,
-            1 - ctx.mouse[1] / elementH,
+            ctx.mouse[1] / elementH,
         ];
         const mouseDeltaUv: [number, number] = this.#prevMouseValid
             ? [
@@ -347,13 +141,13 @@ export class FluidEffect implements Effect {
         this.#prevMouseValid = true;
 
         ctx.draw({
-            frag: FRAG_CURL,
+            wgsl: SHADERS.curl,
             uniforms: { velocity: this.#velocity, simTexel },
             target: this.#curl,
         });
 
         ctx.draw({
-            frag: FRAG_VORTICITY,
+            wgsl: SHADERS.vorticity,
             uniforms: {
                 velocity: this.#velocity,
                 curl: this.#curl,
@@ -369,7 +163,7 @@ export class FluidEffect implements Effect {
         });
 
         ctx.draw({
-            frag: FRAG_DIVERGENCE,
+            wgsl: SHADERS.divergence,
             uniforms: { vortVel: this.#vortVel, simTexel },
             target: this.#divergence,
         });
@@ -381,7 +175,7 @@ export class FluidEffect implements Effect {
         let pNext = this.#pB;
         for (let i = 0; i < pressureIterations; i++) {
             ctx.draw({
-                frag: FRAG_PRESSURE,
+                wgsl: SHADERS.pressure,
                 uniforms: {
                     pressure: pCurr,
                     divergence: this.#divergence,
@@ -395,7 +189,7 @@ export class FluidEffect implements Effect {
         }
 
         ctx.draw({
-            frag: FRAG_GRADIENT,
+            wgsl: SHADERS.gradient,
             uniforms: {
                 vortVel: this.#vortVel,
                 pressure: pCurr,
@@ -405,7 +199,7 @@ export class FluidEffect implements Effect {
         });
 
         ctx.draw({
-            frag: FRAG_ADVECT_VEL,
+            wgsl: SHADERS.advectVel,
             uniforms: {
                 projVel: this.#projVel,
                 simTexel,
@@ -415,7 +209,7 @@ export class FluidEffect implements Effect {
         });
 
         ctx.draw({
-            frag: FRAG_ADVECT_DYE,
+            wgsl: SHADERS.advectDye,
             uniforms: {
                 velocity: this.#velocity,
                 dye: this.#dye,
@@ -432,7 +226,7 @@ export class FluidEffect implements Effect {
         });
 
         ctx.draw({
-            frag: FRAG_DISPLAY,
+            wgsl: SHADERS.display,
             uniforms: {
                 src: ctx.src,
                 dye: this.#dye,

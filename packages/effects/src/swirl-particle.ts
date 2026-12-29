@@ -21,16 +21,17 @@ import type {
     Effect,
     EffectContext,
     EffectDims,
+    EffectDrawOpts,
     EffectGeometry,
     EffectRenderTarget,
     EffectTexture,
     EffectUniforms,
 } from "@vfx-js/core";
 import {
+    BLOOM_SHADERS,
     type BloomPyramid,
     createBloomPyramid,
     disposeBloomPyramid,
-    GLSL_BLOOM_KNEE,
     upsampleBloomPyramid,
 } from "./_bloom-common.js";
 import { parseHexColor } from "./_figma-common.js";
@@ -43,18 +44,26 @@ import {
 import { padOf, padOutputRect } from "./_pad.js";
 import { clampDt, QUAD_VERTS, stateSizeFromCount } from "./_particle-common.js";
 import { buildShapeAsync } from "./_shape-worker.js";
-import {
-    GLSL_SDF,
-    MASK_LONG,
-    type ShapeData,
-    SPAWN_SIZE,
-} from "./_silhouette.js";
+import { MASK_LONG, type ShapeData, SPAWN_SIZE } from "./_silhouette.js";
 import {
     SourceCapture,
     type SourceChannel,
     type SourceReadback,
     sourceChannelOf,
 } from "./_source.js";
+import { wgslModules } from "./_wgsl-module.js";
+import {
+    HIST_COLS,
+    HIST_ROWS,
+    PALETTE_SIZE,
+    TRAIL_SAMPLES,
+    wgsl,
+} from "./shaders/swirl-particle.wgsl.js";
+
+const SHADERS = wgslModules(
+    wgsl,
+    () => import("./shaders/swirl-particle.glsl.js"),
+);
 
 /**
  * One stop of a {@link SwirlParticleParams.palette} gradient, like a
@@ -365,10 +374,6 @@ const MAX_COUNT = 1 << 20;
 const BLOOM_LEVELS = 6;
 // How much of each coarser bloom level adds into the next finer one.
 const BLOOM_SCATTER = 0.85;
-// Brightness above which pixels bloom: only the HDR sparkles reach it.
-const BLOOM_THRESHOLD = 1.0;
-// Texels of the baked palette gradient.
-const PALETTE_SIZE = 256;
 // Longest simulation step. A frame's dt (capped at 0.1 s by clampDt) is
 // split into ceil(dt / SIM_STEP) equal steps, so the flow keeps real time
 // down to 10 fps and stays as stable as at 30 fps. Below 30 fps each frame
@@ -392,34 +397,15 @@ function spawnSideShare(shape: ShapeData | null, halfDepth: number): number {
 // Near / far planes relative to the camera distance.
 const NEAR_K = 0.05 / 3.2;
 const FAR_K = 1 + 6 / 3.2;
-// Past positions kept per particle. The trail is TRAIL_SAMPLES segments:
-// current position → newest sample → … → oldest sample, cut at `streak`.
-const TRAIL_SAMPLES = 6;
-// The history slots are tiled in one atlas render target.
-const HIST_COLS = Math.ceil(Math.sqrt(TRAIL_SAMPLES));
-const HIST_ROWS = Math.ceil(TRAIL_SAMPLES / HIST_COLS);
 // The most particles a GPU can hold: the state is a power-of-two square,
 // and the trail history tiles HIST_COLS × HIST_ROWS of it in one texture.
-function maxCountFor(gl: WebGL2RenderingContext): number {
-    const maxTex = gl.getParameter(gl.MAX_TEXTURE_SIZE) as number;
+function maxCountFor(maxTex: number): number {
     const side = Math.floor(maxTex / Math.max(HIST_COLS, HIST_ROWS));
     const width = 2 ** Math.floor(Math.log2(Math.max(side, 1)));
     return Math.min(MAX_COUNT, width * width);
 }
 // Ago of a slot that holds no sample.
 const HIST_NEVER = 1e9;
-// Generations wrap at this, so they stay exact in a 16-bit float
-// (integers up to 2048 are) and fit the trail's respawn check. The
-// generation of a particle's first life after an `intro` is GEN_WRAP
-// itself, which the wrap never reaches: that life is shortened (see
-// lifeOf), and the next generation is 1.
-const GEN_WRAP = 1024;
-// The first life after an `intro` is uniform in [FIRST_LIFE_MIN, 1] ×
-// the particle's life, close to the life a particle has left at a random
-// moment of the steady flow. So the deaths, and the wisps peeling off,
-// keep their steady rate after the intro instead of coming in waves.
-// Kept above 0 so no life is 0 s long.
-const FIRST_LIFE_MIN = 0.05;
 // Shadow coverage levels, from 1/2 to 1/16 of the scene resolution. The
 // blur runs on the coarsest level it still needs, so wide blurs stay cheap.
 const SHADOW_LEVELS = 4;
@@ -433,860 +419,6 @@ const SHADOW_TAU = 0.1;
 const REPEL_FADE = 0.15;
 // Time constant of the smoothed pointer that "repel" pushes from, seconds.
 const REPEL_POS_TAU = 0.06;
-// Push speed at the pointer, in radii (at the particle's depth) per
-// second, at pointerStrength 1.
-const REPEL_K = 4;
-
-// ---------------------------------------------------------------------------
-// GLSL
-// ---------------------------------------------------------------------------
-
-// Ashima / Stefan Gustavson 3D simplex noise with analytic gradient (MIT).
-const GLSL_NOISE = `
-vec3 mod289(vec3 x) { return x - floor(x * (1.0 / 289.0)) * 289.0; }
-vec4 mod289(vec4 x) { return x - floor(x * (1.0 / 289.0)) * 289.0; }
-vec4 permute(vec4 x) { return mod289(((x * 34.0) + 10.0) * x); }
-vec4 taylorInvSqrt(vec4 r) { return 1.79284291400159 - 0.85373472095314 * r; }
-
-float snoiseGrad(vec3 v, out vec3 gradient) {
-    const vec2 C = vec2(1.0 / 6.0, 1.0 / 3.0);
-    const vec4 D = vec4(0.0, 0.5, 1.0, 2.0);
-    vec3 i = floor(v + dot(v, C.yyy));
-    vec3 x0 = v - i + dot(i, C.xxx);
-    vec3 g = step(x0.yzx, x0.xyz);
-    vec3 l = 1.0 - g;
-    vec3 i1 = min(g.xyz, l.zxy);
-    vec3 i2 = max(g.xyz, l.zxy);
-    vec3 x1 = x0 - i1 + C.xxx;
-    vec3 x2 = x0 - i2 + C.yyy;
-    vec3 x3 = x0 - D.yyy;
-    i = mod289(i);
-    vec4 p = permute(permute(permute(
-                i.z + vec4(0.0, i1.z, i2.z, 1.0))
-            + i.y + vec4(0.0, i1.y, i2.y, 1.0))
-            + i.x + vec4(0.0, i1.x, i2.x, 1.0));
-    float n_ = 0.142857142857;
-    vec3 ns = n_ * D.wyz - D.xzx;
-    vec4 j = p - 49.0 * floor(p * ns.z * ns.z);
-    vec4 x_ = floor(j * ns.z);
-    vec4 y_ = floor(j - 7.0 * x_);
-    vec4 x = x_ * ns.x + ns.yyyy;
-    vec4 y = y_ * ns.x + ns.yyyy;
-    vec4 h = 1.0 - abs(x) - abs(y);
-    vec4 b0 = vec4(x.xy, y.xy);
-    vec4 b1 = vec4(x.zw, y.zw);
-    vec4 s0 = floor(b0) * 2.0 + 1.0;
-    vec4 s1 = floor(b1) * 2.0 + 1.0;
-    vec4 sh = -step(h, vec4(0.0));
-    vec4 a0 = b0.xzyw + s0.xzyw * sh.xxyy;
-    vec4 a1 = b1.xzyw + s1.xzyw * sh.zzww;
-    vec3 p0 = vec3(a0.xy, h.x);
-    vec3 p1 = vec3(a0.zw, h.y);
-    vec3 p2 = vec3(a1.xy, h.z);
-    vec3 p3 = vec3(a1.zw, h.w);
-    vec4 norm = taylorInvSqrt(vec4(dot(p0, p0), dot(p1, p1), dot(p2, p2), dot(p3, p3)));
-    p0 *= norm.x;
-    p1 *= norm.y;
-    p2 *= norm.z;
-    p3 *= norm.w;
-    vec4 m = max(0.5 - vec4(dot(x0, x0), dot(x1, x1), dot(x2, x2), dot(x3, x3)), 0.0);
-    vec4 m2 = m * m;
-    vec4 m4 = m2 * m2;
-    vec4 pdotx = vec4(dot(p0, x0), dot(p1, x1), dot(p2, x2), dot(p3, x3));
-    vec4 temp = m2 * m * pdotx;
-    gradient = -8.0 * (temp.x * x0 + temp.y * x1 + temp.z * x2 + temp.w * x3);
-    gradient += m4.x * p0 + m4.y * p1 + m4.z * p2 + m4.w * p3;
-    gradient *= 105.0;
-    return 105.0 * dot(m4, pdotx);
-}
-`;
-
-const GLSL_HASH = `
-uint pcg(uint v) {
-    uint s = v * 747796405u + 2891336453u;
-    uint w = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u;
-    return (w >> 22u) ^ w;
-}
-float rnd(uint v) {
-    return float(pcg(v)) * (1.0 / 4294967296.0);
-}
-`;
-
-// Spawn points are a pure function of (id, generation), so the colour
-// pass can find where a particle was born without storing it.
-const GLSL_SPAWN = `
-uniform sampler2D spawnTex;
-uniform int spawnSize;
-// Share of births on the side wall, by area at the current depth.
-uniform float spawnSideShare;
-
-uint spawnKey(uint id, float gen) {
-    return pcg(id ^ (uint(gen) * 2654435769u));
-}
-
-// xy = world position, z = position along the depth / halfDepth (-1..1).
-// The first half of the points are on the side wall, the second on the caps.
-vec4 spawnPoint(uint key) {
-    int half_ = spawnSize * spawnSize / 2;
-    bool side = float(key & 0xffffu) < spawnSideShare * 65536.0;
-    int idx = int((key >> 16u) % uint(half_)) + (side ? 0 : half_);
-    return texelFetch(spawnTex, ivec2(idx % spawnSize, idx / spawnSize), 0);
-}
-`;
-
-const FRAG_SIM = `#version 300 es
-precision highp float;
-precision highp int;
-precision highp sampler2D;
-
-// State: pos = xyz + age / life (0..1; < 0 while waiting to be born in
-// an intro), vel = xyz + generation (wraps at GEN_WRAP). Both stay
-// meaningful in 16-bit float targets.
-uniform sampler2D posTex;
-uniform sampler2D velTex;
-uniform int stateWidth;
-// Ids at or past \`count\` are not drawn and keep their state.
-uniform int count;
-// 1: respawn every particle. 2: the state grew; copy the first
-// \`oldCount\` particles from the old, \`oldWidth\` wide state, respawn the rest.
-uniform int reset;
-// Seconds over which respawned particles are born; 0: all at once.
-uniform float intro;
-uniform sampler2D oldPosTex;
-uniform sampler2D oldVelTex;
-uniform int oldWidth;
-uniform int oldCount;
-// 1: the state targets are 16-bit floats.
-uniform int halfState;
-uniform int frameSeed;
-uniform float lifeMean;
-uniform float time;
-uniform float dt;
-uniform float swirl;
-uniform float curl;
-uniform float curlScale;
-uniform float speed;
-uniform float attract;
-uniform float peel;
-// Pointer repel: strength × fade (0 = off), the smoothed pointer and the
-// radius in buffer px, and the camera that draws the particles.
-uniform float repelForce;
-uniform vec2 repelPx;
-uniform float repelRadiusPx;
-uniform mat3 viewRot;
-uniform float camDist;
-uniform float focalPx;
-uniform vec2 eye;
-uniform vec2 principalPx;
-
-layout(location = 0) out vec4 outPos;
-layout(location = 1) out vec4 outVel;
-
-${GLSL_HASH}
-${GLSL_NOISE}
-${GLSL_SDF}
-${GLSL_SPAWN}
-
-float lifeOf(uint id, float gen) {
-    float life = lifeMean * mix(0.6, 1.4, rnd(id * 1664525u + uint(gen) * 1013904223u + 7u));
-    // The first life after an intro is cut short at random, so the
-    // particles born together die over a whole life, not together.
-    if (gen >= ${GEN_WRAP.toFixed(1)}) {
-        life *= mix(${FIRST_LIFE_MIN.toFixed(2)}, 1.0, rnd(id * 40503u + 23u));
-    }
-    return life;
-}
-
-// Round onto the 16-bit float grid, up or down at random. In 16-bit
-// state targets, a step smaller than half a step of the grid would
-// otherwise round away every frame: the particle would never die or
-// move. This way the steps add up on average.
-float roundHalf(float x, float r) {
-    float e = exp2(floor(log2(max(abs(x), 6.2e-5))) - 10.0);
-    return floor(x / e + r) * e;
-}
-
-vec3 spawn(uint id, float gen) {
-    uint key = spawnKey(id, gen);
-    vec4 s = spawnPoint(key);
-    vec3 p = vec3(s.xy, s.z * halfDepth);
-    // A thin fuzzy layer instead of an exact shell.
-    vec4 d = sdf3(p);
-    return p + d.yzw * (rnd(key + 11u) * 0.012 - d.x);
-}
-
-void main() {
-    ivec2 texel = ivec2(gl_FragCoord.xy);
-    int i = texel.y * stateWidth + texel.x;
-    uint id = uint(i);
-
-    if (reset == 2 && i < oldCount) {
-        ivec2 o = ivec2(i % oldWidth, i / oldWidth);
-        outPos = texelFetch(oldPosTex, o, 0);
-        outVel = texelFetch(oldVelTex, o, 0);
-        return;
-    }
-    if (reset != 0) {
-        if (intro > 0.0) {
-            // Born at a random moment in the next \`intro\` seconds: until
-            // then the age is negative and the particle waits, undrawn.
-            // The births speed up (the share born by time t is
-            // (t / intro)²): a few particles already show the whole
-            // shape, so a steady rate would look done a third of the way in.
-            float gen0 = ${GEN_WRAP.toFixed(1)};
-            float wait = sqrt(rnd(id * 7919u + 3u)) * intro;
-            outPos = vec4(spawn(id, gen0), -wait / lifeOf(id, gen0));
-            outVel = vec4(0.0, 0.0, 0.0, gen0);
-            return;
-        }
-        // Random ages, so the particles don't all respawn together.
-        outPos = vec4(spawn(id, 0.0), rnd(id * 7919u + 3u));
-        outVel = vec4(0.0);
-        return;
-    }
-
-    vec4 P = texelFetch(posTex, texel, 0);
-    vec4 V = texelFetch(velTex, texel, 0);
-    if (i >= count) {
-        outPos = P;
-        outVel = V;
-        return;
-    }
-
-    float gen = V.w;
-    float life = lifeOf(id, gen);
-    float ageN = P.w + dt / life;
-    if (halfState == 1) {
-        ageN = roundHalf(ageN, rnd(id * 2654435761u + uint(frameSeed) * 2246822519u + 29u));
-    }
-    if (ageN < 0.0) {
-        // Not born yet: hold on the spawn point, at rest. It grows in
-        // once the age passes 0 (see lifeScale). After a refresh() it
-        // flows onto the new shape from there, like the others.
-        outPos = vec4(P.xyz, ageN);
-        outVel = vec4(0.0, 0.0, 0.0, gen);
-        return;
-    }
-    if (ageN >= 1.0) {
-        gen = mod(gen + 1.0, ${GEN_WRAP.toFixed(1)});
-        outPos = vec4(spawn(id, gen), 0.0);
-        outVel = vec4(0.0, 0.0, 0.0, gen);
-        return;
-    }
-
-    vec3 p = P.xyz;
-    vec3 v = V.xyz;
-    vec4 s = sdf3(p);
-    vec3 n = s.yzw;
-    float d = s.x;
-
-    // How firmly this particle still holds on to the surface.
-    float peeler = smoothstep(0.5, 0.9, rnd(id * 31u + uint(gen) * 17u + 5u));
-    float hold = 1.0 - peel * peeler * smoothstep(0.2, 0.9, ageN);
-
-    // Tangential flow: cross(normal, A), with A a slow, low-frequency
-    // vector field around a drifting main axis.
-    vec3 ga;
-    snoiseGrad(p * 0.55 + vec3(0.0, 0.0, time * 0.05), ga);
-    vec3 axis = normalize(vec3(0.35 * sin(time * 0.11), 1.0, 0.45 * cos(time * 0.07)));
-    vec3 A = normalize(axis + ga * 0.35);
-    vec3 sw = cross(n, A);
-
-    // Divergence-free noise: cross of two noise gradients.
-    vec3 g1;
-    vec3 g2;
-    vec3 q = p * curlScale;
-    snoiseGrad(q + vec3(time * 0.09, 0.0, 0.0), g1);
-    snoiseGrad(q + vec3(31.4, 17.7, 9.2) - vec3(0.0, time * 0.08, 0.0), g2);
-    vec3 cu = cross(g1, g2) * 0.12;
-    // Attached particles stay tangent; peeled ones may lift off.
-    vec3 cuT = cu - n * dot(cu, n) * hold;
-
-    float near = exp(-max(d, 0.0) * 5.0);
-    vec3 target = speed * (sw * swirl * mix(0.5, 1.0, near) + cuT * curl)
-                - n * d * attract * hold
-                + n * speed * 0.8 * (1.0 - hold);
-
-    // Repel: measured on screen, with the camera that draws the particle,
-    // pushed in the view plane. The push is in radii (at the particle's
-    // depth) per second, so the hole is the same on any element size.
-    if (repelForce > 0.0) {
-        vec3 qv = viewRot * p;
-        float depth = camDist - qv.z;
-        if (depth > 1e-3) {
-            vec2 dd = principalPx + (qv.xy - eye) * focalPx / depth - repelPx;
-            float r = length(dd) / repelRadiusPx;
-            if (r < 1.0) {
-                float f = 1.0 - r * r;
-                f *= f;
-                float a = rnd(id * 97u + 1u) * 6.2831853;
-                vec2 dir = r > 1e-3 ? dd / (r * repelRadiusPx) : vec2(cos(a), sin(a));
-                float radiusW = repelRadiusPx * depth / focalPx;
-                // Inverse rotation: view plane → world.
-                target += (vec3(dir, 0.0) * viewRot) * (repelForce * ${REPEL_K.toFixed(1)} * radiusW * f);
-            }
-        }
-    }
-
-    v = mix(v, target, 1.0 - exp(-dt * 5.0));
-    p += v * dt;
-    if (halfState == 1) {
-        // As for the age: small moves would round away, and slow particles freeze.
-        uint k = id * 2654435761u + uint(frameSeed) * 2246822519u;
-        p = vec3(
-            roundHalf(p.x, rnd(k + 31u)),
-            roundHalf(p.y, rnd(k + 37u)),
-            roundHalf(p.z, rnd(k + 41u))
-        );
-    }
-
-    outPos = vec4(p, ageN);
-    outVel = vec4(v, gen);
-}
-`;
-
-// Per particle, once a frame: the lit colour the body and every segment
-// of its trail share, and how far the particle is off the surface (0..1).
-// Lighting here, not per vertex, saves the SDF lookups of every corner of
-// every segment.
-const FRAG_ATTR = `#version 300 es
-precision highp float;
-precision highp int;
-precision highp sampler2D;
-
-uniform sampler2D posTex;
-uniform sampler2D velTex;
-uniform sampler2D paletteTex;
-uniform sampler2D src;
-uniform vec4 srcRectUv;
-uniform vec2 shapeHalf;
-uniform float sourceColor;
-uniform float time;
-uniform float speed;
-uniform int stateWidth;
-uniform int count;
-uniform mat3 viewRot;
-uniform vec3 lightDir;
-uniform vec3 lightColor;
-uniform float lightIntensity;
-uniform float ambient;
-uniform float occlusion;
-uniform float glintAmount;
-
-// rgb = the lit colour, a = how far the particle is off the surface.
-out vec4 outA;
-
-${GLSL_HASH}
-${GLSL_NOISE}
-${GLSL_SDF}
-${GLSL_SPAWN}
-
-vec3 ramp(float t) {
-    float u = (clamp(t, 0.0, 1.0) * ${(PALETTE_SIZE - 1).toFixed(1)} + 0.5) / ${PALETTE_SIZE.toFixed(1)};
-    return textureLod(paletteTex, vec2(u, 0.5), 0.0).rgb;
-}
-
-// Straight colour of the source where this particle was born.
-vec3 spawnColor(uint id, float gen) {
-    vec2 xy = spawnPoint(spawnKey(id, gen)).xy;
-    // Side-wall points sit on the contour; step inside to skip the AA edge.
-    vec3 s = sd2(xy);
-    xy -= s.yz * max(s.x + 0.01, 0.0);
-    vec2 uv = clamp(xy / (2.0 * shapeHalf) + 0.5, 0.0, 1.0);
-    vec4 c = textureLod(src, srcRectUv.xy + uv * srcRectUv.zw, 0.0);
-    return c.a > 1e-3 ? c.rgb / c.a : vec3(0.0);
-}
-
-void main() {
-    ivec2 texel = ivec2(gl_FragCoord.xy);
-    int i = texel.y * stateWidth + texel.x;
-    if (i >= count) {
-        outA = vec4(0.0);
-        return;
-    }
-    uint id = uint(i);
-    vec4 P = texelFetch(posTex, texel, 0);
-    vec4 V = texelFetch(velTex, texel, 0);
-    vec3 p = P.xyz;
-    vec4 s = sdf3(p);
-    float off = clamp(s.x / 0.08, 0.0, 1.0);
-    float r = rnd(id * 2246822519u + 13u);
-
-    // Colour attribute: slow noise over the surface + speed + per particle.
-    vec3 gn;
-    float nz = snoiseGrad(p * 1.6 + vec3(0.0, time * 0.05, 0.0), gn);
-    float spd = length(V.xyz) / max(speed, 1e-4);
-    float t = 0.3 + 0.35 * nz + 0.3 * clamp(spd - 0.5, 0.0, 1.5) + 0.3 * (r - 0.5);
-    t += 0.4 * off;
-    vec3 base = ramp(t);
-    vec3 highlight = ramp(1.0);
-    if (sourceColor > 0.0) {
-        // Carried from the spawn point like paint; t keeps some texture.
-        vec3 sc = spawnColor(id, V.w);
-        base = mix(base, sc * mix(0.85, 1.15, clamp(t, 0.0, 1.0)), sourceColor);
-        highlight = mix(highlight, mix(sc, vec3(1.0), 0.5), sourceColor);
-    }
-
-    // Lit once per particle, from the SDF normal at its head, in view
-    // space; every segment of its trail takes this colour.
-    vec3 nv = viewRot * s.yzw;
-    float ndl = dot(nv, lightDir);
-    float wrap = 0.5 + 0.5 * ndl;
-    // Cheap occlusion: how far the field is clear along the normal.
-    float aoDist = sdf3(p + s.yzw * 0.07).x;
-    float ao = mix(1.0 - occlusion, 1.0, clamp(aoDist / 0.07, 0.0, 1.0));
-    vec3 col = base * (ambient + 0.9 * lightIntensity * wrap * lightColor) * ao;
-    // Some fibres catch the light.
-    float glint = pow(max(ndl, 0.0), 3.0) * step(0.65, fract(r * 7.13));
-    col += highlight * lightColor * glint * glintAmount * ao;
-    // Peeled-off wisps get lighter.
-    col = mix(col, highlight * 0.85, off * 0.5);
-    outA = vec4(col, off);
-}
-`;
-
-type ParticlePass = "body" | "shadow" | "firefly";
-
-// - body: instanced trails. Each instance is TRAIL_SAMPLES quads, one per
-//   segment of the particle's recent path, so the fibres curve. A quad
-//   runs half its width past both ends of its segment, so consecutive
-//   segments overlap at bends.
-// - shadow: the head segment of each body particle, flattened onto the
-//   page along the light, into the shadow coverage target.
-// - firefly: points.
-function makeParticleVert(pass: ParticlePass): string {
-    return `#version 300 es
-precision highp float;
-precision highp int;
-precision highp sampler2D;
-#define ${pass.toUpperCase()}
-#define TRAIL_SAMPLES ${TRAIL_SAMPLES}
-#define HIST_COLS ${HIST_COLS}
-
-uniform int idOffset;
-// Instances from here on are spare room in the geometry: drawn as nothing.
-uniform int idEnd;
-#ifdef FIREFLY
-uniform float fireflyIntensity;
-uniform vec3 fireflyColor;
-uniform float time;
-#else
-in vec2 position;
-uniform sampler2D velTex;
-uniform float streak;
-uniform sampler2D histTex;
-// Newest first: slot in the history atlas, and seconds since it was written.
-uniform float histSlot[TRAIL_SAMPLES];
-uniform float histAgo[TRAIL_SAMPLES];
-uniform sampler2D attrA;
-#endif
-#ifdef BODY
-in float seg;
-#endif
-#ifdef SHADOW
-// Towards the light, z > 0; the page is at view z = -shadowDepth
-// (shadowDistance behind the front face, so shadowDepth can be negative).
-uniform vec3 shadowLight;
-uniform float shadowDepth;
-#endif
-
-uniform sampler2D posTex;
-uniform int stateWidth;
-uniform mat3 viewRot;
-uniform float camDist;
-uniform float camNear;
-uniform float camFar;
-uniform float focalPx;
-// The eye in view space is (eye, camDist); its axis meets the buffer at
-// principalPx (see _orbit-camera.ts).
-uniform vec2 eye;
-uniform vec2 principalPx;
-uniform vec2 bufferPx;
-uniform float pointPx;
-
-out vec3 vColor;
-out vec2 vLocal;
-out vec2 vShape;
-
-${GLSL_HASH}
-
-void cull() {
-    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
-    gl_PointSize = 0.0;
-    vColor = vec3(0.0);
-    vLocal = vec2(0.0);
-    vShape = vec2(0.0);
-}
-
-// Camera space: xy in buffer px, z = distance from the camera.
-vec3 project(vec3 p) {
-    vec3 q = viewRot * p;
-#ifdef SHADOW
-    // Flatten onto the page along the light. Points behind the page
-    // (the page cuts the shape when shadowDistance is under depth) lie
-    // on it.
-    q -= shadowLight * (max(q.z + shadowDepth, 0.0) / shadowLight.z);
-#endif
-    float depth = camDist - q.z;
-    return vec3(principalPx + (q.xy - eye) * focalPx / max(depth, 1e-3), depth);
-}
-
-#ifndef FIREFLY
-vec4 histAt(int k, ivec2 texel) {
-    int slot = int(histSlot[k]);
-    ivec2 o = ivec2(slot % HIST_COLS, slot / HIST_COLS) * stateWidth;
-    return texelFetch(histTex, o + texel, 0);
-}
-#endif
-
-void main() {
-    int i = gl_InstanceID + idOffset;
-    if (i >= idEnd) {
-        cull();
-        return;
-    }
-    ivec2 texel = ivec2(i % stateWidth, i / stateWidth);
-    uint id = uint(i);
-    vec4 P = texelFetch(posTex, texel, 0);
-    vec3 p = P.xyz;
-    float ageN = P.w;
-
-    // Grow in, shrink out: opaque particles can't fade.
-    float lifeScale = smoothstep(0.0, 0.08, ageN) * (1.0 - smoothstep(0.85, 1.0, ageN));
-    vec3 c = project(p);
-    if (lifeScale <= 0.01 || c.z < camNear) {
-        cull();
-        return;
-    }
-    float persp = camDist / c.z;
-    float r = rnd(id * 2246822519u + 13u);
-
-#ifdef FIREFLY
-    float zLin = (c.z - camNear) / (camFar - camNear);
-    float flick = pow(0.5 + 0.5 * sin(time * (3.0 + r * 5.0) + r * 40.0), 6.0);
-    // Nudge towards the camera so the fibres don't bury every sparkle.
-    zLin -= 0.03 / (camFar - camNear);
-    gl_Position = vec4(c.xy / bufferPx * 2.0 - 1.0, zLin * 2.0 - 1.0, 1.0);
-    gl_PointSize = pointPx * persp * (1.4 + 1.6 * flick) * lifeScale;
-    vColor = fireflyColor * fireflyIntensity * (0.25 + 1.75 * flick);
-    vLocal = vec2(0.0);
-    vShape = vec2(0.0);
-#else
-    vec4 A = texelFetch(attrA, texel, 0);
-    float off = A.w;
-    float w = max(pointPx * persp * lifeScale * mix(1.0, 0.6, off), 1.0);
-#ifdef BODY
-    int sg = int(seg + 0.5);
-#else
-    int sg = 0;
-#endif
-
-    // Walk the trail from the head to segment sg. Point j + 1 is history
-    // sample j. A sample from another generation (written before the
-    // particle's last respawn, or never written: -1) ends the trail, so a
-    // respawn never draws a line back. The trail is cut at \`streak\`
-    // seconds and, like a speed cap, at 14 widths on screen per 0.3 s of
-    // streak (the default), never fewer than 14.
-    float gen = texelFetch(velTex, texel, 0).w;
-    float capLen = w * 14.0 * max(streak / 0.3, 1.0);
-    float used = 0.0;
-    vec3 pa = p;
-    vec3 ca = c;
-    float agoA = 0.0;
-    vec3 cb = c;
-    bool reached = false;
-    for (int j = 0; j < TRAIL_SAMPLES; j++) {
-        vec4 h = histAt(j, texel);
-        float ago = histAgo[j];
-        // ago == agoA: the newest sample was written this frame.
-        bool valid = agoA < streak && used < capLen && ago >= agoA
-            && abs(h.w - gen) < 0.5;
-        vec3 cn = ca;
-        vec3 pn = pa;
-        if (valid) {
-            float f = ago > agoA ? min((streak - agoA) / (ago - agoA), 1.0) : 1.0;
-            pn = mix(pa, h.xyz, f);
-            cn = project(pn);
-            float l = length(cn.xy - ca.xy);
-            float room = capLen - used;
-            if (l > room) {
-                float k = room / l;
-                cn = mix(ca, cn, k);
-                pn = mix(pa, pn, k);
-                l = room;
-            }
-            used += l;
-        }
-        if (j == sg) {
-            cb = cn;
-            // The head segment always draws, as a dot if need be.
-            reached = valid || sg == 0;
-            break;
-        }
-        if (!valid) {
-            break;
-        }
-        pa = pn;
-        ca = cn;
-        agoA = ago;
-    }
-    if (!reached) {
-        cull();
-        return;
-    }
-
-    // Quad from the segment's start (ca, towards the head) to its end,
-    // ws wide and ws / 2 longer at each end. The body draws it whole, the
-    // shadow cuts a capsule out of it.
-    float ws = w * mix(1.0, 0.55, clamp(agoA / max(streak, 1e-4), 0.0, 1.0));
-#ifdef SHADOW
-    // The coverage target is half-res: twice as wide (at least one of its
-    // texels), so the dense body reads as solid rather than speckled.
-    ws = max(ws * 2.0, 2.0);
-#endif
-    vec2 d = ca.xy - cb.xy;
-    float len = length(d);
-    vec2 ax = len > 1e-3 ? d / len : vec2(1.0, 0.0);
-    vec2 pe = vec2(-ax.y, ax.x);
-    vec2 mid = ca.xy - ax * len * 0.5;
-    vec2 local = position * vec2(len + ws, ws);
-    vec2 px = mid + ax * local.x + pe * local.y;
-    float zA = clamp((ca.z - camNear) / (camFar - camNear), 0.0, 1.0);
-    float zB = clamp((cb.z - camNear) / (camFar - camNear), 0.0, 1.0);
-    float zLin = mix(zB, zA, position.x + 0.5);
-    gl_Position = vec4(px / bufferPx * 2.0 - 1.0, zLin * 2.0 - 1.0, 1.0);
-    vLocal = local;
-    vShape = vec2(len * 0.5, ws * 0.5);
-
-#ifdef BODY
-    vColor = A.rgb;
-#else
-    vColor = vec3(1.0);
-#endif
-#endif
-}
-`;
-}
-
-const VERT_BODY = makeParticleVert("body");
-const VERT_SHADOW = makeParticleVert("shadow");
-const VERT_FIREFLY = makeParticleVert("firefly");
-
-const FRAG_BODY = `#version 300 es
-precision highp float;
-in vec3 vColor;
-in vec2 vLocal;
-in vec2 vShape;
-out vec4 outColor;
-
-// No discard: the quad's sides are the fibre's edges, so multisampling
-// (antialias) smooths them. Round caps would be invisible at fibre
-// widths anyway.
-void main() {
-    // Rounded shading across the width (vShape.y = half width).
-    float r = vLocal.y / max(vShape.y, 1e-3);
-    outColor = vec4(vColor * (1.0 - 0.3 * r * r), 1.0);
-}
-`;
-
-// Shadow coverage: 1 inside the flattened capsule.
-const FRAG_SHADOW_COVER = `#version 300 es
-precision highp float;
-in vec2 vLocal;
-in vec2 vShape;
-out vec4 outColor;
-
-void main() {
-    vec2 q = vec2(max(abs(vLocal.x) - vShape.x, 0.0), vLocal.y);
-    if (length(q) > max(vShape.y, 1e-3)) discard;
-    outColor = vec4(1.0);
-}
-`;
-
-// Running average of the coverage: hist = mix(hist, cur, amount).
-const FRAG_SHADOW_ACCUM = `#version 300 es
-precision highp float;
-in vec2 uv;
-uniform sampler2D curTex;
-uniform sampler2D histTex;
-uniform float amount;
-out vec4 outColor;
-
-void main() {
-    float c = texture(curTex, uv).r;
-    // amount 1 restarts the average; skip whatever the history holds.
-    float v = amount >= 1.0 ? c : mix(texture(histTex, uv).r, c, amount);
-    outColor = vec4(v, 0.0, 0.0, 1.0);
-}
-`;
-
-// One direction of a separable gaussian on the coverage (red channel).
-const FRAG_SHADOW_BLUR = `#version 300 es
-precision highp float;
-in vec2 uv;
-uniform sampler2D srcTex;
-uniform vec2 dir;
-uniform float sigma;
-uniform int radius;
-out vec4 outColor;
-
-void main() {
-    float k = -0.5 / (sigma * sigma);
-    float sum = texture(srcTex, uv).r;
-    float wsum = 1.0;
-    for (int i = 1; i <= 24; i++) {
-        if (i > radius) break;
-        float w = exp(float(i * i) * k);
-        sum += (texture(srcTex, uv + dir * float(i)).r
-              + texture(srcTex, uv - dir * float(i)).r) * w;
-        wsum += 2.0 * w;
-    }
-    outColor = vec4(sum / wsum, 0.0, 0.0, 1.0);
-}
-`;
-
-// Trail history: copy the position texture into one slot of the atlas.
-const VERT_HIST = `#version 300 es
-in vec2 position;
-uniform vec4 slotRect;
-void main() {
-    gl_Position = vec4(mix(slotRect.xy, slotRect.zw, position + 0.5), 0.0, 1.0);
-}
-`;
-
-// A sample is the position and the generation it was written in.
-const FRAG_HIST_PUSH = `#version 300 es
-precision highp float;
-precision highp sampler2D;
-uniform sampler2D posTex;
-uniform sampler2D velTex;
-uniform vec2 slotOrigin;
-out vec4 outColor;
-void main() {
-    ivec2 texel = ivec2(gl_FragCoord.xy - slotOrigin);
-    outColor = vec4(texelFetch(posTex, texel, 0).xyz, texelFetch(velTex, texel, 0).w);
-}
-`;
-
-// A generation no particle has, so every sample reads as stale.
-const FRAG_HIST_CLEAR = `#version 300 es
-precision highp float;
-out vec4 outColor;
-void main() {
-    outColor = vec4(0.0, 0.0, 0.0, -1.0);
-}
-`;
-
-const FRAG_FIREFLY = `#version 300 es
-precision highp float;
-in vec3 vColor;
-out vec4 outColor;
-
-void main() {
-    vec2 c = gl_PointCoord * 2.0 - 1.0;
-    float r2 = dot(c, c);
-    // A hot core with a small 4-point star.
-    float core = exp(-r2 * 10.0);
-    float star = exp(-abs(c.x) * 14.0) * exp(-abs(c.y) * 2.5)
-               + exp(-abs(c.y) * 14.0) * exp(-abs(c.x) * 2.5);
-    float a = core + star * 0.45;
-    if (a < 0.003) discard;
-    outColor = vec4(vColor * a, 0.0);
-}
-`;
-
-const FRAG_BLOOM_PREFILTER = `#version 300 es
-precision highp float;
-in vec2 uv;
-uniform sampler2D scene;
-uniform vec2 texel;
-out vec4 outColor;
-
-const float threshold = ${BLOOM_THRESHOLD.toFixed(1)};
-${GLSL_BLOOM_KNEE}
-void main() {
-    vec3 c = texture(scene, uv + texel * vec2(-0.5, -0.5)).rgb
-           + texture(scene, uv + texel * vec2(0.5, -0.5)).rgb
-           + texture(scene, uv + texel * vec2(-0.5, 0.5)).rgb
-           + texture(scene, uv + texel * vec2(0.5, 0.5)).rgb;
-    c *= 0.25;
-    float br = max(c.r, max(c.g, c.b));
-    outColor = vec4(c * bloomKnee(br, threshold, 0.5), 1.0);
-}
-`;
-
-// 5-tap downsample of the bloom and the shadow chains.
-const FRAG_BLOOM_DOWN = `#version 300 es
-precision highp float;
-in vec2 uv;
-uniform sampler2D srcTex;
-uniform vec2 texel;
-out vec4 outColor;
-
-void main() {
-    vec3 c = texture(srcTex, uv).rgb * 0.5;
-    c += texture(srcTex, uv + texel * vec2(-1.0, -1.0)).rgb * 0.125;
-    c += texture(srcTex, uv + texel * vec2(1.0, -1.0)).rgb * 0.125;
-    c += texture(srcTex, uv + texel * vec2(-1.0, 1.0)).rgb * 0.125;
-    c += texture(srcTex, uv + texel * vec2(1.0, 1.0)).rgb * 0.125;
-    outColor = vec4(c, 1.0);
-}
-`;
-
-// Premultiplied particles + bloom over transparency, over the shadow.
-// Alpha covers the bloom and the shadow too, so both composite over any
-// page background.
-const FRAG_COMPOSITE = `#version 300 es
-precision highp float;
-in vec2 uv;
-uniform sampler2D scene;
-uniform sampler2D bloomTex;
-uniform sampler2D shadowTex;
-uniform int hasScene;
-uniform float bloom;
-// shadowOpacity, or 0 with the shadow off.
-uniform float shadowAmount;
-uniform vec3 shadowColor;
-out vec4 outColor;
-
-vec3 softClip(vec3 x) {
-    vec3 k = 0.8 + 0.2 * (1.0 - exp(-(x - 0.8) / 0.2));
-    return mix(x, k, step(0.8, x));
-}
-
-void main() {
-    if (hasScene == 0) {
-        outColor = vec4(0.0);
-        return;
-    }
-    vec4 s = texture(scene, uv);
-    vec3 col = s.rgb + texture(bloomTex, uv).rgb * bloom;
-    col = softClip(max(col, 0.0));
-    float a = clamp(max(s.a, max(col.r, max(col.g, col.b))), 0.0, 1.0);
-    if (shadowAmount > 0.0) {
-        float sh = shadowAmount * clamp(texture(shadowTex, uv).r, 0.0, 1.0);
-        col += shadowColor * sh * (1.0 - a);
-        a += sh * (1.0 - a);
-    }
-    // Noise dither against banding in the faint glow, on the alpha too:
-    // the glow composites as a translucent colour, so where its wide tail
-    // crosses an 8-bit alpha step it would draw a contour on a flat page.
-    // The colour scales with the dithered alpha (premultiplied, hue kept)
-    // and gets its own noise. Pixels with nothing drawn stay exactly 0.
-    if (a <= 0.0) {
-        outColor = vec4(0.0);
-        return;
-    }
-    vec2 fc = gl_FragCoord.xy;
-    float n1 = fract(sin(dot(fc, vec2(12.9898, 78.233))) * 43758.5453) - 0.5;
-    float n2 = fract(sin(dot(fc, vec2(39.3468, 11.135))) * 24634.6345) - 0.5;
-    // Slightly under ±0.5 levels, so a vanishing tail can't round up to
-    // specks across the whole output rect.
-    float ad = clamp(a + n1 * 0.98 / 255.0, 0.0, 1.0);
-    col = clamp(col * (ad / a) + n2 / 255.0, 0.0, ad);
-    outColor = vec4(col, ad);
-}
-`;
 
 // ---------------------------------------------------------------------------
 // CPU: silhouette -> SDF + surface spawn points
@@ -1524,6 +656,32 @@ type Layers = {
 
 const NO_LAYERS: Layers = { bloom: null, shadow: null, shadowAmount: 0 };
 
+// A pass's draw options without the uniforms, to prepare and to draw.
+type PassOpts = Omit<EffectDrawOpts, "uniforms">;
+
+// Which passes can draw this frame. A pass the params turn off counts
+// as ready.
+type Passes = {
+    core: boolean;
+    fireflies: boolean;
+    bloom: boolean;
+    shadow: boolean;
+    all: boolean;
+};
+
+// Whether `float: true` targets are 16-bit, as the backend picks them.
+function halfFloatTargets(ctx: EffectContext): boolean {
+    const caps = ctx.capabilities;
+    return ctx.backend === "webgpu"
+        ? !(caps.float32Filterable && caps.float32Blendable)
+        : !caps.float32Filterable;
+}
+
+// The particle buffer: HDR colour + depth, multisampled with `antialias`.
+function makeScene(ctx: EffectContext, samples: 1 | 4): EffectRenderTarget {
+    return ctx.createRenderTarget({ float: true, depth: true, samples });
+}
+
 /**
  * Particles that flow over the surface of the element's silhouette,
  * extruded into 3D, and peel off it in curling wisps. Fibres are shaded
@@ -1608,6 +766,11 @@ export class SwirlParticleEffect implements Effect {
     #scene: EffectRenderTarget | null = null;
     // Samples #scene was created with: 4 with `antialias`.
     #sceneSamples: 1 | 4 = 1;
+    // The buffer `antialias` asks for, drawn once its shaders are ready.
+    #nextScene: EffectRenderTarget | null = null;
+    // Whether the particles have been drawn yet. Until then, the output
+    // stays transparent.
+    #shown = false;
     #bloom: BloomPyramid | null = null;
     // Scene size the bloom pyramid was made for.
     #bloomBase: [number, number] = [0, 0];
@@ -1622,7 +785,7 @@ export class SwirlParticleEffect implements Effect {
     #frameDt = 0;
     // Camera of the last drawn frame; "repel" pushes in its view.
     #cam: OrbitCameraView | null = null;
-    // Per particle colour, written once a frame (see FRAG_ATTR).
+    // Per particle colour, written once a frame (see the attr shader).
     #attrA: EffectRenderTarget | null = null;
 
     // Trail history: TRAIL_SAMPLES copies of the position texture, tiled in
@@ -1633,13 +796,10 @@ export class SwirlParticleEffect implements Effect {
     #histHead = TRAIL_SAMPLES - 1;
     #lastPush = -Infinity;
 
-    #gl: WebGL2RenderingContext | null = null;
-    #sdfRaw: WebGLTexture | null = null;
-    #spawnRaw: WebGLTexture | null = null;
-    #paletteRaw: WebGLTexture | null = null;
     #sdfTex: EffectTexture | null = null;
     #spawnTex: EffectTexture | null = null;
     #paletteTex: EffectTexture | null = null;
+    #paletteTexels = new Uint8Array(PALETTE_SIZE * 4);
     // The palette last baked: the value, and for stops, a flat copy of
     // their offsets and colours to catch edits in place.
     #paletteSrc: SwirlParticleParams["palette"] | null = null;
@@ -1685,27 +845,24 @@ export class SwirlParticleEffect implements Effect {
     }
 
     init(ctx: EffectContext): void {
-        this.#gl = ctx.gl;
-        this.#halfState = !ctx.gl.getExtension("OES_texture_float_linear");
-        this.#maxCount = maxCountFor(ctx.gl);
+        this.#halfState = halfFloatTargets(ctx);
+        this.#maxCount = maxCountFor(ctx.capabilities.maxTextureSize);
         const r = this.#resolve();
         this.#allocState(ctx, stateSizeFromCount(r.count), false);
-        this.#createScene(ctx);
+        this.#createScene(ctx, r.antialias ? 4 : 1);
+        // On WebGPU the element shows as HTML while the composite builds.
+        // WebGL hides it at add() and loads the shaders in render(), with
+        // the output transparent until then. The other passes start
+        // building in render().
+        if (ctx.backend === "webgpu") {
+            ctx.prepare({ wgsl: SHADERS.composite, target: ctx.target });
+        }
 
         this.#unsubRestored = ctx.onContextRestored(() => {
-            // Raw textures are gone; upload them again. A readback in
+            // Data textures upload themselves again. A readback in
             // flight was rejected; start over if it was the first.
             this.#source.contextRestored();
-            this.#gl = ctx.gl;
-            this.#halfState = !ctx.gl.getExtension("OES_texture_float_linear");
-            this.#sdfRaw = null;
-            this.#spawnRaw = null;
-            this.#paletteRaw = null;
-            this.#sdfTex = null;
-            this.#spawnTex = null;
-            this.#paletteTex = null;
-            this.#paletteSrc = null;
-            this.#pending = this.#pending ?? this.#shape;
+            this.#halfState = halfFloatTargets(ctx);
             // The state and trail history targets come back empty:
             // respawn and mark every history slot stale.
             this.#needsReset = true;
@@ -1718,19 +875,41 @@ export class SwirlParticleEffect implements Effect {
         return padOutputRect(padOf(this.params.pad, DEFAULT_PARAMS.pad), dims);
     }
 
-    // The particle buffer: HDR colour + depth, multisampled with
-    // `antialias`.
-    #createScene(ctx: EffectContext): EffectRenderTarget {
-        const samples = this.#r.antialias ? 4 : 1;
+    #createScene(ctx: EffectContext, samples: 1 | 4): EffectRenderTarget {
         this.#scene?.dispose();
-        const scene = ctx.createRenderTarget({
-            float: true,
-            depth: true,
-            samples,
-        });
+        this.#nextScene?.dispose();
+        this.#nextScene = null;
+        const scene = makeScene(ctx, samples);
         this.#scene = scene;
         this.#sceneSamples = samples;
         return scene;
+    }
+
+    // The buffer for this frame. An `antialias` change takes over once
+    // the particle shaders for its sample count are ready.
+    #sceneFor(ctx: EffectContext, samples: 1 | 4): EffectRenderTarget {
+        const scene = this.#scene as EffectRenderTarget;
+        if (samples === this.#sceneSamples) {
+            this.#nextScene?.dispose();
+            this.#nextScene = null;
+            return scene;
+        }
+        if (!this.#shown) {
+            return this.#createScene(ctx, samples);
+        }
+        this.#nextScene ??= makeScene(ctx, samples);
+        const next = this.#nextScene;
+        const ready =
+            this.#prepare(ctx, this.#bodyOpts(next)) &&
+            this.#prepare(ctx, this.#fireflyOpts(next));
+        if (!ready) {
+            return scene;
+        }
+        this.#nextScene = null;
+        scene.dispose();
+        this.#scene = next;
+        this.#sceneSamples = samples;
+        return next;
     }
 
     // (Re)allocate the per-particle targets, stateWidth² particles. With
@@ -1758,7 +937,7 @@ export class SwirlParticleEffect implements Effect {
             this.#spawnTex
         ) {
             ctx.draw({
-                frag: FRAG_SIM,
+                ...this.#simOpts(pos, vel),
                 uniforms: {
                     ...this.#simUniforms(ctx),
                     posTex: oldPos,
@@ -1770,7 +949,6 @@ export class SwirlParticleEffect implements Effect {
                     reset: 2,
                     dt: 0,
                 },
-                target: [pos, vel],
             });
         } else {
             this.#needsReset = true;
@@ -1799,12 +977,6 @@ export class SwirlParticleEffect implements Effect {
         }
         const r = this.#resolve();
 
-        // `antialias` changed: a new buffer with the other sample count.
-        const scene =
-            (r.antialias ? 4 : 1) === this.#sceneSamples
-                ? this.#scene
-                : this.#createScene(ctx);
-
         if (
             this.#source.phase === "idle" &&
             this.#channel !== null &&
@@ -1816,7 +988,8 @@ export class SwirlParticleEffect implements Effect {
         if (this.#source.phase !== "idle" || !this.#pending) {
             this.#source.update(ctx);
         }
-        if (this.#pending && this.#upload(ctx, this.#pending)) {
+        if (this.#pending) {
+            this.#upload(ctx, this.#pending);
             // The first shape spawns every particle. A new one takes over
             // without a reset: the particles flow onto it and respawn on
             // it. A still frame is simulated again from scratch.
@@ -1827,27 +1000,33 @@ export class SwirlParticleEffect implements Effect {
             this.#pending = null;
         }
         this.#updatePalette(ctx);
+        this.#syncGeometry(ctx);
 
-        const ready = !!(
+        // `antialias` changed: a buffer with the other sample count.
+        const scene = this.#sceneFor(ctx, r.antialias ? 4 : 1);
+        // Passes start building here, while the shape is still being read.
+        const passes = this.#passes(ctx, scene);
+        const dataReady = !!(
             this.#shape &&
             this.#sdfTex &&
             this.#spawnTex &&
             this.#paletteTex
         );
-        if (!ready) {
-            this.#layers = NO_LAYERS;
-        } else {
+        // The first frame waits for every pass it draws; later, a pass
+        // that is still building is left out until it is ready.
+        const canDraw = dataReady && (this.#shown ? passes.core : passes.all);
+        if (canDraw) {
             // `count` grew past the state: reallocate it.
             if (r.count > this.#stateWidth ** 2) {
                 this.#allocState(ctx, stateSizeFromCount(r.count), true);
             }
-            this.#syncGeometry(ctx);
             if (this.#still && r.count !== this.#stillCount) {
                 this.#needsReset = true;
             }
             // A still frame that's done is drawn again only when what it
             // shows changed.
-            const keyChanged = this.#still && this.#updateStillKey(ctx, scene);
+            const keyChanged =
+                this.#still && this.#updateStillKey(ctx, scene, passes);
             if (
                 !this.#still ||
                 !this.#stillDone ||
@@ -1861,33 +1040,189 @@ export class SwirlParticleEffect implements Effect {
                 this.#updateRepel(ctx, dt);
                 this.#simulate(ctx, dt);
                 this.#cam = this.#updateCamera(ctx, dt);
-                const shadow = this.#drawParticles(ctx, scene, this.#cam);
+                const shadow = this.#drawParticles(
+                    ctx,
+                    scene,
+                    this.#cam,
+                    passes,
+                );
                 this.#layers = {
-                    bloom: this.#drawBloom(ctx, scene),
+                    bloom: passes.bloom ? this.#drawBloom(ctx, scene) : null,
                     shadow: shadow ? shadow.tex : null,
                     shadowAmount: shadow ? shadow.amount : 0,
                 };
+                this.#shown = true;
             }
+        } else if (!this.#shown) {
+            this.#layers = NO_LAYERS;
+        }
+        // The stage output starts each frame cleared: transparent until
+        // the composite is ready.
+        if (!ctx.prepare({ wgsl: SHADERS.composite, target: ctx.target })) {
+            return;
         }
         const layers = this.#layers;
         ctx.draw({
-            frag: FRAG_COMPOSITE,
+            wgsl: SHADERS.composite,
             uniforms: {
                 scene,
                 bloomTex: layers.bloom ?? scene,
                 shadowTex: layers.shadow ?? scene,
-                hasScene: ready ? 1 : 0,
+                hasScene: this.#shown ? 1 : 0,
                 bloom: layers.bloom ? r.bloom : 0,
                 shadowAmount: layers.shadow ? layers.shadowAmount : 0,
                 shadowColor: r.shadowColor,
+                fragHeight: ctx.target
+                    ? ctx.target.height
+                    : ctx.dims.canvasPixel[1],
             },
             target: ctx.target,
         });
     }
 
+    // Whether a pass can draw now; starts building it if not. Null is a
+    // pass that doesn't draw.
+    #prepare(ctx: EffectContext, opts: PassOpts | null): boolean {
+        return !opts || ctx.prepare(opts);
+    }
+
+    // Which passes this frame can draw, for what the params ask for.
+    // Every pass the params don't ask for counts as ready.
+    #passes(ctx: EffectContext, scene: EffectRenderTarget): Passes {
+        const pos = this.#pos as EffectRenderTarget;
+        const vel = this.#vel as EffectRenderTarget;
+        const hist = this.#hist as EffectRenderTarget;
+        const attrA = this.#attrA as EffectRenderTarget;
+        // Each pass is asked every frame, so all of them start building.
+        const core = [
+            this.#prepare(ctx, this.#simOpts(pos, vel)),
+            this.#prepare(ctx, { wgsl: SHADERS.histClear, target: hist }),
+            this.#prepare(ctx, this.#histPushOpts(hist)),
+            this.#prepare(
+                ctx,
+                this.#nBody > 0 ? { wgsl: SHADERS.attr, target: attrA } : null,
+            ),
+            this.#prepare(ctx, this.#bodyOpts(scene)),
+        ].every(Boolean);
+        const fireflies = this.#prepare(ctx, this.#fireflyOpts(scene));
+
+        let bloom = true;
+        if (this.#r.bloom > 0) {
+            const { down, up } = this.#bloomPyramid(ctx, scene);
+            bloom = [
+                this.#prepare(ctx, {
+                    wgsl: SHADERS.bloomPrefilter,
+                    target: down[0],
+                }),
+                this.#prepare(
+                    ctx,
+                    down.length > 1
+                        ? { wgsl: SHADERS.bloomDown, target: down[1] }
+                        : null,
+                ),
+                this.#prepare(
+                    ctx,
+                    up.length > 0
+                        ? { wgsl: BLOOM_SHADERS.upsample, target: up[0] }
+                        : null,
+                ),
+            ].every(Boolean);
+        }
+
+        let shadow = true;
+        if (this.#shadowAmount() > 0) {
+            this.#shadowTargets(ctx, scene);
+            const shadowHist = this.#shadowHist as EffectRenderTarget;
+            const { a, b } = this.#shadowLevel(ctx, 0);
+            shadow = [
+                this.#prepare(ctx, this.#shadowOpts(a)),
+                this.#prepare(ctx, {
+                    wgsl: SHADERS.shadowAccum,
+                    target: shadowHist,
+                }),
+                this.#prepare(ctx, { wgsl: SHADERS.shadowBlur, target: b }),
+                this.#prepare(ctx, { wgsl: SHADERS.bloomDown, target: a }),
+            ].every(Boolean);
+        }
+        return {
+            core,
+            fireflies,
+            bloom,
+            shadow,
+            all: core && fireflies && bloom && shadow,
+        };
+    }
+
+    #simOpts(pos: EffectRenderTarget, vel: EffectRenderTarget): PassOpts {
+        return { wgsl: SHADERS.sim, target: [pos, vel] };
+    }
+
+    #histPushOpts(hist: EffectRenderTarget): PassOpts {
+        return {
+            wgsl: SHADERS.histPush,
+            geometry: this.#slotQuad,
+            target: hist,
+        };
+    }
+
+    #bodyOpts(scene: EffectRenderTarget): PassOpts | null {
+        const trails = this.#trails;
+        if (this.#nBody <= 0 || !trails) {
+            return null;
+        }
+        return {
+            wgsl: SHADERS.body,
+            // Without a streak only the head segment draws.
+            geometry: this.#r.streak > 0 ? trails : (this.#dots ?? trails),
+            target: scene,
+            depthTest: true,
+            blend: "none",
+        };
+    }
+
+    #fireflyOpts(scene: EffectRenderTarget): PassOpts | null {
+        const fireflies = this.#fireflies;
+        if (this.#nFire <= 0 || !fireflies) {
+            return null;
+        }
+        return {
+            wgsl: SHADERS.firefly,
+            geometry: fireflies,
+            target: scene,
+            depthTest: true,
+            depthWrite: false,
+            blend: "additive",
+        };
+    }
+
+    #shadowOpts(cover: EffectRenderTarget): PassOpts | null {
+        const heads = this.#heads;
+        if (!heads) {
+            return null;
+        }
+        return {
+            wgsl: SHADERS.shadow,
+            geometry: heads,
+            target: cover,
+            blend: "none",
+        };
+    }
+
+    // Opacity of the shadow this frame; 0 when off. A light from behind
+    // the page casts no shadow; fade it out as the light grazes the page.
+    #shadowAmount(): number {
+        const r = this.#r;
+        const amount = r.shadowOpacity * smoothstep(0, 0.25, r.light[2]);
+        return r.shadow && amount > 0 && this.#nBody > 0 ? amount : 0;
+    }
+
     // Writes what the still frame depends on into #stillKey; true when
     // something changed.
-    #updateStillKey(ctx: EffectContext, scene: EffectRenderTarget): boolean {
+    #updateStillKey(
+        ctx: EffectContext,
+        scene: EffectRenderTarget,
+        passes: Passes,
+    ): boolean {
         const r = this.#r;
         const key = this.#stillKey;
         let n = 0;
@@ -1915,6 +1250,10 @@ export class SwirlParticleEffect implements Effect {
         put(scene.width);
         put(scene.height);
         put(this.#sceneSamples);
+        // A pass that was still building is drawn once it is ready.
+        put(passes.fireflies);
+        put(passes.bloom);
+        put(passes.shadow);
         // The camera frames the element in the output rect: with
         // "fullscreen" the scene keeps its size when the element doesn't.
         const dims = ctx.dims;
@@ -1981,85 +1320,23 @@ export class SwirlParticleEffect implements Effect {
     }
 
     // Upload the SDF and spawn textures, replacing the current ones.
-    // False (and the current ones kept) when the GPU can't make them; the
-    // caller tries again next frame.
-    #upload(ctx: EffectContext, shape: ShapeData): boolean {
-        const gl = ctx.gl;
-        gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
-        gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
-        gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
-
+    #upload(ctx: EffectContext, shape: ShapeData): void {
+        this.#disposeShapeTextures();
         // Half float so it can be filtered linearly everywhere.
-        const sdf = gl.createTexture();
-        const spawn = gl.createTexture();
-        if (!sdf || !spawn) {
-            gl.deleteTexture(sdf);
-            gl.deleteTexture(spawn);
-            ctx.resetState();
-            return false;
-        }
-        gl.bindTexture(gl.TEXTURE_2D, sdf);
-        gl.texImage2D(
-            gl.TEXTURE_2D,
-            0,
-            gl.RGBA16F,
-            shape.sdfW,
-            shape.sdfH,
-            0,
-            gl.RGBA,
-            gl.FLOAT,
-            shape.sdf,
-        );
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-
-        gl.bindTexture(gl.TEXTURE_2D, spawn);
-        gl.texImage2D(
-            gl.TEXTURE_2D,
-            0,
-            gl.RGBA32F,
-            SPAWN_SIZE,
-            SPAWN_SIZE,
-            0,
-            gl.RGBA,
-            gl.FLOAT,
-            shape.spawn,
-        );
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-        gl.bindTexture(gl.TEXTURE_2D, null);
-        ctx.resetState();
-
-        this.#deleteShapeTextures();
-        this.#sdfRaw = sdf;
-        this.#spawnRaw = spawn;
-        this.#sdfTex = ctx.wrapTexture(sdf, {
+        this.#sdfTex = ctx.createDataTexture(shape.sdf, {
             size: [shape.sdfW, shape.sdfH],
+            format: "rgba16f",
             filter: "linear",
-            wrap: "clamp",
         });
-        this.#spawnTex = ctx.wrapTexture(spawn, {
+        this.#spawnTex = ctx.createDataTexture(shape.spawn, {
             size: [SPAWN_SIZE, SPAWN_SIZE],
-            filter: "nearest",
-            wrap: "clamp",
+            format: "rgba32f",
         });
-        return true;
     }
 
-    #deleteShapeTextures(): void {
-        if (this.#gl) {
-            for (const tex of [this.#sdfRaw, this.#spawnRaw]) {
-                if (tex) {
-                    this.#gl.deleteTexture(tex);
-                }
-            }
-        }
-        this.#sdfRaw = null;
-        this.#spawnRaw = null;
+    #disposeShapeTextures(): void {
+        this.#sdfTex?.dispose();
+        this.#spawnTex?.dispose();
         this.#sdfTex = null;
         this.#spawnTex = null;
     }
@@ -2092,63 +1369,13 @@ export class SwirlParticleEffect implements Effect {
         if (this.#paletteTex && this.#paletteUnchanged(palette)) {
             return;
         }
-        const gl = ctx.gl;
-        const texels = bakePalette(palette);
-        gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
-        gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
-        gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
-        let tex = this.#paletteRaw;
-        if (tex) {
-            gl.bindTexture(gl.TEXTURE_2D, tex);
-            gl.texSubImage2D(
-                gl.TEXTURE_2D,
-                0,
-                0,
-                0,
-                PALETTE_SIZE,
-                1,
-                gl.RGBA,
-                gl.UNSIGNED_BYTE,
-                texels,
-            );
+        this.#paletteTexels.set(bakePalette(palette));
+        if (this.#paletteTex) {
+            this.#paletteTex.update();
         } else {
-            tex = gl.createTexture();
-            gl.bindTexture(gl.TEXTURE_2D, tex);
-            gl.texImage2D(
-                gl.TEXTURE_2D,
-                0,
-                gl.RGBA8,
-                PALETTE_SIZE,
-                1,
-                0,
-                gl.RGBA,
-                gl.UNSIGNED_BYTE,
-                texels,
-            );
-            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-            gl.texParameteri(
-                gl.TEXTURE_2D,
-                gl.TEXTURE_WRAP_S,
-                gl.CLAMP_TO_EDGE,
-            );
-            gl.texParameteri(
-                gl.TEXTURE_2D,
-                gl.TEXTURE_WRAP_T,
-                gl.CLAMP_TO_EDGE,
-            );
-        }
-        gl.bindTexture(gl.TEXTURE_2D, null);
-        ctx.resetState();
-        if (!tex) {
-            return;
-        }
-        if (!this.#paletteTex) {
-            this.#paletteRaw = tex;
-            this.#paletteTex = ctx.wrapTexture(tex, {
+            this.#paletteTex = ctx.createDataTexture(this.#paletteTexels, {
                 size: [PALETTE_SIZE, 1],
                 filter: "linear",
-                wrap: "clamp",
             });
         }
         this.#paletteSrc = palette;
@@ -2193,11 +1420,9 @@ export class SwirlParticleEffect implements Effect {
             if (this.#fireflies) {
                 ctx.releaseGeometry(this.#fireflies);
             }
-            // One point per instance; the id is gl_InstanceID.
+            // One sprite quad per instance; the id is the instance index.
             this.#fireflies = {
-                mode: "points",
-                attributes: {},
-                drawRange: { start: 0, count: 1 },
+                attributes: { position: { data: QUAD_VERTS, itemSize: 2 } },
                 instanceCount: fireCap,
             };
             this.#fireCap = fireCap;
@@ -2265,7 +1490,7 @@ export class SwirlParticleEffect implements Effect {
         });
     }
 
-    // Uniforms of every FRAG_SIM draw but the state and the step.
+    // Uniforms of every sim draw but the state and the step.
     #simUniforms(ctx: EffectContext): EffectUniforms {
         const r = this.#r;
         const spawn = this.#spawnTex;
@@ -2325,7 +1550,7 @@ export class SwirlParticleEffect implements Effect {
         const base = this.#simUniforms(ctx);
         if (this.#needsReset) {
             ctx.draw({
-                frag: FRAG_SIM,
+                ...this.#simOpts(pos, vel),
                 uniforms: {
                     ...base,
                     posTex: pos,
@@ -2333,7 +1558,6 @@ export class SwirlParticleEffect implements Effect {
                     reset: 1,
                     dt: 0,
                 },
-                target: [pos, vel],
             });
             this.#resetHistory(ctx);
             this.#needsReset = false;
@@ -2345,7 +1569,7 @@ export class SwirlParticleEffect implements Effect {
             this.#simTime += dt;
             this.#steps = (this.#steps + 1) % 0x100000;
             ctx.draw({
-                frag: FRAG_SIM,
+                ...this.#simOpts(pos, vel),
                 uniforms: {
                     ...base,
                     posTex: pos,
@@ -2355,7 +1579,6 @@ export class SwirlParticleEffect implements Effect {
                     frameSeed: this.#steps,
                     dt,
                 },
-                target: [pos, vel],
             });
             this.#pushHistory(ctx);
         }
@@ -2387,7 +1610,7 @@ export class SwirlParticleEffect implements Effect {
     // Mark every history slot stale: a generation no particle has.
     #resetHistory(ctx: EffectContext): void {
         if (this.#hist) {
-            ctx.draw({ frag: FRAG_HIST_CLEAR, target: this.#hist });
+            ctx.draw({ wgsl: SHADERS.histClear, target: this.#hist });
         }
         this.#histTime.fill(-Infinity);
         this.#histHead = TRAIL_SAMPLES - 1;
@@ -2413,25 +1636,23 @@ export class SwirlParticleEffect implements Effect {
         const slot = (this.#histHead + 1) % TRAIL_SAMPLES;
         const col = slot % HIST_COLS;
         const row = Math.floor(slot / HIST_COLS);
-        const ndcX = (2 * col) / HIST_COLS - 1;
-        const ndcY = (2 * row) / HIST_ROWS - 1;
+        // Row 0 of the atlas is at the top, where clip y is 1.
+        const left = (2 * col) / HIST_COLS - 1;
+        const top = 1 - (2 * row) / HIST_ROWS;
         const sw = this.#stateWidth;
         ctx.draw({
-            vert: VERT_HIST,
-            frag: FRAG_HIST_PUSH,
-            geometry: this.#slotQuad,
+            ...this.#histPushOpts(hist),
             uniforms: {
                 posTex: pos,
                 velTex: vel,
                 slotRect: [
-                    ndcX,
-                    ndcY,
-                    ndcX + 2 / HIST_COLS,
-                    ndcY + 2 / HIST_ROWS,
+                    left,
+                    top - 2 / HIST_ROWS,
+                    left + 2 / HIST_COLS,
+                    top,
                 ],
                 slotOrigin: [col * sw, row * sw],
             },
-            target: hist,
         });
         this.#histHead = slot;
         this.#histTime[slot] = this.#simTime;
@@ -2460,33 +1681,21 @@ export class SwirlParticleEffect implements Effect {
         ctx: EffectContext,
         scene: EffectRenderTarget,
         cam: OrbitCameraView,
+        passes: Passes,
     ): { tex: EffectRenderTarget; amount: number } | null {
         const pos = this.#pos;
         const vel = this.#vel;
         const shape = this.#shape;
         const attrA = this.#attrA;
         const hist = this.#hist;
-        const trails = this.#trails;
-        const heads = this.#heads;
-        const fireflies = this.#fireflies;
-        if (
-            !pos ||
-            !vel ||
-            !shape ||
-            !this.#paletteTex ||
-            !attrA ||
-            !hist ||
-            !trails ||
-            !heads ||
-            !fireflies
-        ) {
+        if (!pos || !vel || !shape || !this.#paletteTex || !attrA || !hist) {
             return null;
         }
         const r = this.#r;
         const camDist = cam.camDist;
         const uniforms = {
-            ...this.#shapeUniforms(),
             posTex: pos,
+            stateWidth: this.#stateWidth,
             viewRot: cam.viewRot,
             camDist,
             camNear: camDist * NEAR_K,
@@ -2502,9 +1711,11 @@ export class SwirlParticleEffect implements Effect {
         if (this.#nBody > 0) {
             // Colour per particle, shared by all segments of its trail.
             ctx.draw({
-                frag: FRAG_ATTR,
+                wgsl: SHADERS.attr,
                 uniforms: {
-                    ...uniforms,
+                    ...this.#shapeUniforms(),
+                    posTex: pos,
+                    viewRot: cam.viewRot,
                     velTex: vel,
                     count: r.count,
                     time: this.#simTime,
@@ -2533,23 +1744,14 @@ export class SwirlParticleEffect implements Effect {
             idEnd: r.count,
             streak: r.streak,
         };
-        if (this.#nBody > 0) {
-            ctx.draw({
-                vert: VERT_BODY,
-                frag: FRAG_BODY,
-                // Without a streak only the head segment draws.
-                geometry: r.streak > 0 ? trails : (this.#dots ?? trails),
-                uniforms: trail,
-                target: scene,
-                depthTest: true,
-                blend: "none",
-            });
+        const body = this.#bodyOpts(scene);
+        if (body) {
+            ctx.draw({ ...body, uniforms: trail });
         }
-        if (this.#nFire > 0) {
+        const fireflies = passes.fireflies ? this.#fireflyOpts(scene) : null;
+        if (fireflies) {
             ctx.draw({
-                vert: VERT_FIREFLY,
-                frag: FRAG_FIREFLY,
-                geometry: fireflies,
+                ...fireflies,
                 uniforms: {
                     ...uniforms,
                     idOffset: 0,
@@ -2558,29 +1760,44 @@ export class SwirlParticleEffect implements Effect {
                     fireflyIntensity: r.fireflyIntensity,
                     fireflyColor: r.fireflyColor,
                 },
-                target: scene,
-                depthTest: true,
-                depthWrite: false,
-                blend: "additive",
             });
         }
 
-        // A light from behind the page casts no shadow; fade it out as
-        // the light grazes the page.
-        const light = r.light;
-        const amount = r.shadowOpacity * smoothstep(0, 0.25, light[2]);
-        if (!r.shadow || !(amount > 0) || this.#nBody === 0) {
+        const amount = this.#shadowAmount();
+        if (!(amount > 0)) {
             // Free the targets; the average starts afresh when the
             // shadow comes back.
             this.#disposeShadow();
             return null;
         }
-        const tex = this.#drawShadow(ctx, scene, heads, {
+        const light = r.light;
+        const tex = this.#drawShadow(ctx, scene, passes, {
             ...trail,
             shadowLight: [light[0], light[1], Math.max(light[2], 0.02)],
             shadowDepth: r.shadowDistance - r.depth / 2,
         });
         return tex ? { tex, amount } : null;
+    }
+
+    // The running average of the coverage, and the chain's base size, for
+    // this scene size.
+    #shadowTargets(
+        ctx: EffectContext,
+        scene: EffectRenderTarget,
+    ): EffectRenderTarget {
+        const bw = Math.max(1, Math.floor(scene.width / 2));
+        const bh = Math.max(1, Math.floor(scene.height / 2));
+        if (bw !== this.#shadowBase[0] || bh !== this.#shadowBase[1]) {
+            this.#disposeShadow();
+            this.#shadowBase = [bw, bh];
+        }
+        this.#shadowHist ??= ctx.createRenderTarget({
+            size: [bw, bh],
+            float: true,
+            persistent: true,
+            filter: "linear",
+        });
+        return this.#shadowHist;
     }
 
     // Level `i` of the shadow chain, allocated on first use.
@@ -2612,37 +1829,21 @@ export class SwirlParticleEffect implements Effect {
     #drawShadow(
         ctx: EffectContext,
         scene: EffectRenderTarget,
-        heads: EffectGeometry,
+        passes: Passes,
         uniforms: EffectUniforms,
     ): EffectRenderTarget | null {
-        const bw = Math.max(1, Math.floor(scene.width / 2));
-        const bh = Math.max(1, Math.floor(scene.height / 2));
-        if (bw !== this.#shadowBase[0] || bh !== this.#shadowBase[1]) {
-            this.#disposeShadow();
-            this.#shadowBase = [bw, bh];
-        }
-        if (!this.#shadowHist) {
-            this.#shadowHist = ctx.createRenderTarget({
-                size: [bw, bh],
-                float: true,
-                persistent: true,
-                filter: "linear",
-            });
-        }
-        const hist = this.#shadowHist;
+        const hist = this.#shadowTargets(ctx, scene);
         const cover = this.#shadowLevel(ctx, 0).a;
+        const coverOpts = this.#shadowOpts(cover);
+        // Still building: no shadow until it is ready.
+        if (!passes.shadow || !coverOpts) {
+            return null;
+        }
 
         // The vertex shader works in scene px; NDC maps them onto this
         // smaller target as is.
         ctx.clear(cover);
-        ctx.draw({
-            vert: VERT_SHADOW,
-            frag: FRAG_SHADOW_COVER,
-            geometry: heads,
-            uniforms,
-            target: cover,
-            blend: "none",
-        });
+        ctx.draw({ ...coverOpts, uniforms });
 
         // Average out the holes that move from frame to frame. Frame-rate
         // independent; a still frame has nothing to average.
@@ -2651,7 +1852,7 @@ export class SwirlParticleEffect implements Effect {
                 ? 1 - Math.exp(-this.#frameDt / SHADOW_TAU)
                 : 1;
         ctx.draw({
-            frag: FRAG_SHADOW_ACCUM,
+            wgsl: SHADERS.shadowAccum,
             uniforms: { curTex: cover, histTex: hist, amount },
             target: hist,
         });
@@ -2673,7 +1874,7 @@ export class SwirlParticleEffect implements Effect {
         for (let i = 1; i <= level; i++) {
             const src = levelSrc(i - 1);
             ctx.draw({
-                frag: FRAG_BLOOM_DOWN,
+                wgsl: SHADERS.bloomDown,
                 uniforms: {
                     srcTex: src,
                     texel: [1 / src.width, 1 / src.height],
@@ -2689,12 +1890,12 @@ export class SwirlParticleEffect implements Effect {
         const { a, b } = this.#shadowLevel(ctx, level);
         const radius = Math.min(Math.ceil(sigma * 3), 24);
         ctx.draw({
-            frag: FRAG_SHADOW_BLUR,
+            wgsl: SHADERS.shadowBlur,
             uniforms: { srcTex: src, dir: [1 / src.width, 0], sigma, radius },
             target: b,
         });
         ctx.draw({
-            frag: FRAG_SHADOW_BLUR,
+            wgsl: SHADERS.shadowBlur,
             uniforms: { srcTex: b, dir: [0, 1 / b.height], sigma, radius },
             target: a,
         });
@@ -2721,18 +1922,8 @@ export class SwirlParticleEffect implements Effect {
         this.#bloomBase = [0, 0];
     }
 
-    // The bloom of the sparkles: prefilter, a downsample chain, then
-    // upsample and add back. Null, and no targets kept, at `bloom` 0.
-    // It has to happen here, not in a chained BloomEffect: the composite
-    // soft-clips the HDR sparkles, so a later effect never sees them.
-    #drawBloom(
-        ctx: EffectContext,
-        scene: EffectRenderTarget,
-    ): EffectRenderTarget | null {
-        if (!(this.#r.bloom > 0)) {
-            this.#disposeBloom();
-            return null;
-        }
+    // The bloom targets for this scene size.
+    #bloomPyramid(ctx: EffectContext, scene: EffectRenderTarget): BloomPyramid {
         if (
             !this.#bloom ||
             scene.width !== this.#bloomBase[0] ||
@@ -2747,9 +1938,25 @@ export class SwirlParticleEffect implements Effect {
             );
             this.#bloomBase = [scene.width, scene.height];
         }
-        const down = this.#bloom.down;
+        return this.#bloom;
+    }
+
+    // The bloom of the sparkles: prefilter, a downsample chain, then
+    // upsample and add back. Null, and no targets kept, at `bloom` 0.
+    // It has to happen here, not in a chained BloomEffect: the composite
+    // soft-clips the HDR sparkles, so a later effect never sees them.
+    #drawBloom(
+        ctx: EffectContext,
+        scene: EffectRenderTarget,
+    ): EffectRenderTarget | null {
+        if (!(this.#r.bloom > 0)) {
+            this.#disposeBloom();
+            return null;
+        }
+        const pyramid = this.#bloomPyramid(ctx, scene);
+        const down = pyramid.down;
         ctx.draw({
-            frag: FRAG_BLOOM_PREFILTER,
+            wgsl: SHADERS.bloomPrefilter,
             uniforms: {
                 scene,
                 texel: [1 / scene.width, 1 / scene.height],
@@ -2759,7 +1966,7 @@ export class SwirlParticleEffect implements Effect {
         for (let i = 1; i < down.length; i++) {
             const src = down[i - 1];
             ctx.draw({
-                frag: FRAG_BLOOM_DOWN,
+                wgsl: SHADERS.bloomDown,
                 uniforms: {
                     srcTex: src,
                     texel: [1 / src.width, 1 / src.height],
@@ -2767,7 +1974,7 @@ export class SwirlParticleEffect implements Effect {
                 target: down[i],
             });
         }
-        return upsampleBloomPyramid(ctx, this.#bloom, (_i, small) => ({
+        return upsampleBloomPyramid(ctx, pyramid, (_i, small) => ({
             texelSize: [1 / small.width, 1 / small.height],
             weightLarge: 1,
             weightSmall: BLOOM_SCATTER,
@@ -2778,18 +1985,17 @@ export class SwirlParticleEffect implements Effect {
         this.#camera.dispose();
         this.#unsubRestored?.();
         this.#unsubRestored = null;
-        this.#deleteShapeTextures();
-        if (this.#gl && this.#paletteRaw) {
-            this.#gl.deleteTexture(this.#paletteRaw);
-        }
-        this.#paletteRaw = null;
+        this.#disposeShapeTextures();
+        this.#paletteTex?.dispose();
         this.#paletteTex = null;
-        this.#gl = null;
         this.#pos?.dispose();
         this.#vel?.dispose();
         this.#attrA?.dispose();
         this.#hist?.dispose();
         this.#scene?.dispose();
+        this.#nextScene?.dispose();
+        this.#nextScene = null;
+        this.#shown = false;
         this.#disposeShadow();
         this.#disposeBloom();
         this.#pos = null;

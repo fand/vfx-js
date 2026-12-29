@@ -7,7 +7,7 @@ import type { VFXConfig } from "./store.js";
 export interface VFXProviderProps extends VFXConfig {
     children?: React.ReactNode;
     /**
-     * Wrapper element that the WebGL canvas will be appended to.
+     * Wrapper element that the canvas will be appended to.
      * The wrapper element should have `position: relative` and `overflow: hidden`.
      * @see {@link @vfx-js/core!VFXOpts.wrapper} for details.
      */
@@ -31,6 +31,7 @@ export const VFXProvider: React.FC<VFXProviderProps> = (props) => {
                 postEffect: props.postEffect,
                 wrapper: props.wrapper?.current ?? undefined,
                 autoplay,
+                backend: props.backend,
             });
         } catch {
             // WebGL unavailable — render children without effects
@@ -49,6 +50,7 @@ export const VFXProvider: React.FC<VFXProviderProps> = (props) => {
         props.postEffect,
         props.wrapper,
         autoplay,
+        props.backend,
     ]);
 
     return (

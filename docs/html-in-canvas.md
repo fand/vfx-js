@@ -153,7 +153,7 @@ The wrapper sizes and places the box, and keeps following media queries and resi
 
 ## How It Works
 
-Under the hood, the element is captured via the browser's `drawElementImage` API and rendered with WebGL shaders — an alternative to the default dom-to-canvas path (SVG foreignObject serialization).
+Under the hood, the element is captured via the browser's `drawElementImage` API and rendered with VFX-JS shaders (WebGL, or WebGPU with `backend: "webgpu"`) — an alternative to the default dom-to-canvas path (SVG foreignObject serialization).
 
 ### Wrapping
 
@@ -184,12 +184,34 @@ Per the [WICG spec](https://github.com/WICG/html-in-canvas), `drawElementImage` 
 ```
 canvas.onpaint → drawElementImage(child) → copy to OffscreenCanvas → clearRect
                                                         ↓
-                                            VFXPlayer uses as WebGL texture
+                                            VFXPlayer uses as GPU texture
 ```
 
 The final `clearRect` empties the canvas so it appears invisible — no `opacity:0` needed.
 
 Re-capture is triggered by `canvas.requestPaint()`, called from a ResizeObserver on the canvas whenever its dimensions change.
+
+### On WebGPU
+
+The WebGPU backend uses the same capture: `drawElementImage` into the
+wrapper's 2D context, a copy to an `OffscreenCanvas`, then
+`copyExternalImageToTexture`. Textures come out the same as on WebGL (same
+size, orientation, premultiplied alpha and color).
+
+Chrome 159 also has `GPUQueue.drawElementImageToTexture({ source: child },
+{ texture })`, which copies a drawable child straight into a GPU texture.
+It works with any device as long as the wrapper canvas has a context (the
+2D one VFX-JS makes is enough). VFX-JS does not use it:
+
+- Measured on an M4 Max (1200×800 element, headless Chrome on Metal), it is
+  not faster: 2.0 ms from the call to the GPU being done, against 1.5–1.7 ms
+  for the 2D path.
+- It skips the 2D canvas, so it would lose the nested canvas fix below.
+- The 2D capture is also what the wrapper shows while the element is not
+  drawn by the overlay: while its pipelines build, after a lost device, and
+  while frozen by a transition. Until the overlay draws the element, every
+  new capture stays on the wrapper canvas, so the element shows as plain
+  HTML instead of a blank box.
 
 ### Nested canvases
 
@@ -249,7 +271,7 @@ child resizes → child RO → set canvas CSS height
 
 The WebGL-level `texElementImage2D` API can bind a DOM element directly as a GPU texture with zero intermediate copies. Three.js's `HTMLTexture` uses this approach. However, it requires the element to be a **child of the WebGL canvas itself** (`layoutsubtree` on the WebGL canvas). VFX-JS's architecture places a separate WebGL overlay canvas over the page, with elements remaining in normal document flow. Moving elements into the WebGL canvas would remove them from flow and make all non-VFX content invisible (since `layoutsubtree` suppresses child painting).
 
-The current approach uses per-element wrapper canvases with `drawElementImage` → OffscreenCanvas → `CanvasTexture`. This preserves document flow at the cost of a GPU→CPU→GPU round-trip per capture.
+The current approach uses per-element wrapper canvases with `drawElementImage` → OffscreenCanvas → GPU texture. This preserves document flow at the cost of a GPU→CPU→GPU round-trip per capture.
 
 ## Limitations
 
