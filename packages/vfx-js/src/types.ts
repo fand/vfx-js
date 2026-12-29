@@ -760,6 +760,18 @@ export type EffectRenderTargetOpts = {
     float?: boolean;
 
     /**
+     * Color format. Overrides `float`.
+     * Leave it out to pick RGBA8/16F/32F as before.
+     * Half-float formats keep HDR values and use less memory.
+     * R/RG formats drop unused channels: missing RGB reads 0, alpha reads 1.
+     * `readPixels` still returns four RGBA values per pixel.
+     * `rg32f` keeps 32-bit precision. It needs EXT_float_blend, and
+     * OES_texture_float_linear for linear filtering or mipmaps.
+     * It throws when they are missing, and never falls back to lower precision.
+     */
+    format?: "rgba8" | "r16f" | "rg16f" | "rgba16f" | "rg32f";
+
+    /**
      * Whether the target content should persist across frames (Default: `false`).
      * Useful for feedback effects like trails or motion blur.
      */
@@ -806,7 +818,7 @@ export type EffectRenderTargetOpts = {
      * The target still samples and blits like a normal texture.
      * It uses about 5 times the memory, or 10 times with `depth: true`.
      * If the GPU can't take 4 samples for the format, it uses 1 and warns.
-     * With `float: true`, asking for 4 samples always gives 16-bit float,
+     * Without an explicit `format`, `float: true` with 4 samples gives 16-bit float,
      * also when the GPU falls back to 1.
      * Other values are ignored with a warning.
      */
@@ -896,6 +908,34 @@ export type EffectClearOpts = {
 export type EffectReadPixelsOpts = {
     /** Return rows top-down (canvas / `ImageData` order) instead of bottom-up. Default: `false`. */
     flipY?: boolean;
+};
+
+/**
+ * A shader pair compiled ahead of the draw.
+ * Create one with {@link EffectContext.createProgram}.
+ *
+ * Its compile runs in the background where the browser supports it.
+ * Drawing the same sources before it is ready waits for the compile.
+ *
+ * Programs are shared and owned by the VFX instance: there is nothing to dispose.
+ */
+export type EffectProgram = {
+    /**
+     * Resolves when the program can draw without a wait.
+     * Rejects when the shaders fail to compile or a pending program is disposed.
+     */
+    readonly ready: Promise<void>;
+
+    /** Whether the program can draw without a wait now. */
+    readonly isReady: boolean;
+};
+
+/** Options for {@link EffectContext.createProgram}. */
+export type EffectProgramOpts = {
+    frag: string;
+
+    /** Default: the same vertex shader as `ctx.draw()` without `vert`. */
+    vert?: string;
 };
 
 export type EffectDrawOpts = {
@@ -1077,6 +1117,21 @@ export type EffectContext = {
             filter?: EffectTextureFilter;
         },
     ): EffectTexture;
+
+    /**
+     * Start compiling a shader pair in the background.
+     * Then draw it with the same sources: `ctx.draw({ frag, vert })`.
+     *
+     * Use it for a large shader, or one an effect switches to later:
+     * wait for `program.ready` in `init()`, or keep drawing another
+     * shader until `program.isReady`.
+     *
+     * Valid in `init()`, `update()` and `render()`.
+     * The same sources give the same program. Without parallel-compilation
+     * support, creation compiles synchronously. After context restoration,
+     * check readiness again before drawing.
+     */
+    createProgram(opts: EffectProgramOpts): EffectProgram;
 
     /**
      * Run a draw call.

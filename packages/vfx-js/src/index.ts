@@ -42,6 +42,8 @@ export type {
     EffectDims,
     EffectDrawOpts,
     EffectGeometry,
+    EffectProgram,
+    EffectProgramOpts,
     EffectQuad,
     EffectReadPixelsOpts,
     EffectRenderTarget,
